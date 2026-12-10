@@ -1,0 +1,267 @@
+// MorionMarket — Supabase adapter.
+// The app keeps one state object in memory. When Supabase keys are set in config.js,
+// this file loads every table into that state and writes changes back to the database.
+// With no keys, the site runs in local demo mode and nothing here is used.
+
+window.MMDB = (function () {
+  let client = null;
+  let online = false;
+  let pushTimer = null;
+  let pushing = false;
+  let pendingPush = false;
+
+  const cfg = () => window.MM_CONFIG || {};
+  const hasKeys = () => !!(cfg().SUPABASE_URL && cfg().SUPABASE_ANON_KEY);
+
+  async function init() {
+    if (!hasKeys()) return false;
+    const mod = await import('https://esm.sh/@supabase/supabase-js@2');
+    client = mod.createClient(cfg().SUPABASE_URL, cfg().SUPABASE_ANON_KEY);
+    online = true;
+    const { data } = await client.auth.getSession();
+    if (data && data.session && data.session.user) {
+      state.session = { email: data.session.user.email, role: 'buyer' };
+    }
+    await refresh();
+    client.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        state.session = null;
+        saveLocal();
+      }
+    });
+    return true;
+  }
+
+  function mapStore(r, products, reviews) {
+    return {
+      id: r.id, name: r.name, cat: r.cat, town: r.town, barangay: r.barangay || '',
+      tagline: r.tagline || '', photo: r.photo || '',
+      featured: !!r.featured, hidden: !!r.hidden, paused: !!r.paused,
+      rating: Number(r.rating) || 0, ownerEmail: r.owner_email || '',
+      products: products.filter(p => p.store_id === r.id)
+        .sort((a, b) => (a.position || 0) - (b.position || 0))
+        .map(p => [p.name, Number(p.price)]),
+      reviews: reviews.filter(v => v.store_id === r.id).map(v => ({
+        by: v.by_name, stars: v.stars, text: v.text, date: v.created_at
+      }))
+    };
+  }
+
+  async function refresh() {
+    if (!online) return false;
+    const get = async table => {
+      const { data, error } = await client.from(table).select('*');
+      if (error) throw error;
+      return data || [];
+    };
+    const [settings, stores, products, reviews, requests, riders, drivers, deliveries, rides, favorites, profiles] =
+      await Promise.all([
+        get('site_settings'), get('stores'), get('products'), get('reviews'),
+        get('store_requests'), get('riders'), get('drivers'),
+        get('deliveries'), get('rides'), get('favorites'), get('profiles')
+      ]);
+
+    if (settings && settings[0] && settings[0].data) {
+      state.site = { ...state.site, ...settings[0].data };
+    }
+    state.stores = stores.map(s => mapStore(s, products, reviews));
+    state.requests = requests.map(r => ({
+      id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
+      cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
+      status: r.status, reason: r.reason || '', date: r.created_at
+    }));
+    state.riders = riders.map(r => ({
+      email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+      plate: r.plate, status: r.status, reason: r.reason || '',
+      rating: Number(r.rating) || 0, joined: r.joined
+    }));
+    state.drivers = drivers.map(r => ({
+      email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+      plate: r.plate, status: r.status, reason: r.reason || '',
+      rating: Number(r.rating) || 0, joined: r.joined
+    }));
+    state.deliveries = deliveries.map(d => ({
+      id: d.id, storeId: d.store_id, storeName: d.store_name, buyerEmail: d.buyer_email,
+      buyerName: d.buyer_name, phone: d.phone, town: d.town, address: d.address,
+      note: d.note, fee: d.fee, total: d.total, status: d.status,
+      riderEmail: d.rider_email, date: d.created_at
+    }));
+    state.rides = rides.map(r => ({
+      id: r.id, buyerEmail: r.buyer_email, buyerName: r.buyer_name, phone: r.phone,
+      from: r.from_town, to: r.to_town, vehicle: r.vehicle, fare: r.fare,
+      status: r.status, driverEmail: r.driver_email, date: r.created_at
+    }));
+    state.favorites = favorites.map(f => ({ email: f.user_email, id: f.store_id }));
+
+    // People list: profiles plus the emails we can see in the data.
+    const people = new Map();
+    people.set(ADMIN_EMAIL, { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    profiles.forEach(p => people.set(p.email, { email: p.email, name: p.name, pass: '', role: p.role || 'buyer' }));
+    state.stores.forEach(s => {
+      if (s.ownerEmail && !people.has(s.ownerEmail)) {
+        people.set(s.ownerEmail, { email: s.ownerEmail, name: s.ownerEmail.split('@')[0], pass: '', role: 'seller' });
+      }
+    });
+    state.riders.forEach(r => { if (!people.has(r.email)) people.set(r.email, { email: r.email, name: r.name, pass: '', role: 'rider' }); });
+    state.drivers.forEach(r => { if (!people.has(r.email)) people.set(r.email, { email: r.email, name: r.name, pass: '', role: 'driver' }); });
+    state.users = [...people.values()];
+
+    if (state.session && state.session.email) {
+      const me = state.users.find(u => u.email === state.session.email);
+      state.session.role = isAdminEmail(state.session.email) ? 'admin' : (me ? me.role : 'buyer');
+    }
+    saveLocal();
+    if (state.session && isAdminEmail(state.session.email)) {
+      const me = state.users.find(u => u.email === ADMIN_EMAIL);
+      if (!me) state.users.push({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    }
+    return true;
+  }
+
+  /* ---------- auth ---------- */
+  async function signIn(email, pass) {
+    if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
+    const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
+    if (error) return { ok: false, error: error.message };
+    state.session = { email: data.user.email, role: 'buyer' };
+    await refresh();
+    return { ok: true };
+  }
+
+  async function signUp(email, pass, name) {
+    if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
+    const { data, error } = await client.auth.signUp({
+      email, password: pass, options: { data: { name: name || email } }
+    });
+    if (error) return { ok: false, error: error.message };
+    if (!data.session) {
+      return { ok: false, error: 'Check your email for the confirm link, then sign in.' };
+    }
+    state.session = { email: data.user.email, role: 'buyer' };
+    await client.from('profiles').upsert({
+      id: data.user.id, email: data.user.email, name: name || email, role: 'buyer'
+    });
+    await refresh();
+    return { ok: true };
+  }
+
+  async function signOut() {
+    if (online) { try { await client.auth.signOut(); } catch (e) { /* ignore */ } }
+    state.session = null;
+    saveLocal();
+    return true;
+  }
+
+  /* ---------- write back ---------- */
+  function queuePush() {
+    if (!online) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => push(state), 700);
+  }
+
+  const idList = arr => '(' + arr.map(x => String(x).replace(/[(),]/g, '')).join(',') + ')';
+
+  async function push(s) {
+    if (!online) return;
+    if (pushing) { pendingPush = true; return; }
+    pushing = true;
+    try {
+      const storeIds = s.stores.map(x => x.id);
+      await client.from('site_settings').upsert({ id: 1, data: s.site });
+
+      await client.from('stores').upsert(s.stores.map(x => ({
+        id: x.id, name: x.name, cat: x.cat, town: x.town, barangay: x.barangay,
+        tagline: x.tagline, photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
+        paused: !!x.paused, rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null
+      })));
+      if (storeIds.length) {
+        await client.from('stores').delete().not('id', 'in', idList(storeIds));
+      }
+
+      if (storeIds.length) {
+        await client.from('products').delete().in('store_id', storeIds);
+        await client.from('reviews').delete().in('store_id', storeIds);
+      }
+      const products = [];
+      const reviews = [];
+      s.stores.forEach(x => {
+        (x.products || []).forEach((p, i) => products.push({
+          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: i
+        }));
+        (x.reviews || []).forEach(v => reviews.push({
+          store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
+          created_at: v.date || new Date().toISOString().slice(0, 10)
+        }));
+      });
+      if (products.length) await client.from('products').insert(products);
+      if (reviews.length) await client.from('reviews').insert(reviews);
+
+      await client.from('store_requests').upsert(s.requests.map(r => ({
+        id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
+        cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
+        status: r.status, reason: r.reason || '', created_at: r.date
+      })));
+      if (s.requests.length) {
+        await client.from('store_requests').delete().not('id', 'in', idList(s.requests.map(r => r.id)));
+      }
+
+      await client.from('riders').upsert(s.riders.map(r => ({
+        email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+        plate: r.plate, status: r.status, reason: r.reason || '',
+        rating: Number(r.rating) || 0, joined: r.joined
+      })));
+      await client.from('drivers').upsert(s.drivers.map(r => ({
+        email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+        plate: r.plate, status: r.status, reason: r.reason || '',
+        rating: Number(r.rating) || 0, joined: r.joined
+      })));
+
+      await client.from('deliveries').upsert(s.deliveries.map(d => ({
+        id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
+        buyer_name: d.buyerName, phone: d.phone, town: d.town, address: d.address,
+        note: d.note || '', fee: Number(d.fee) || 0, total: Number(d.total) || 0,
+        status: d.status, rider_email: d.riderEmail || '', created_at: d.date
+      })));
+      if (s.deliveries.length) {
+        await client.from('deliveries').delete().not('id', 'in', idList(s.deliveries.map(d => d.id)));
+      }
+
+      await client.from('rides').upsert(s.rides.map(r => ({
+        id: r.id, buyer_email: r.buyerEmail || '', buyer_name: r.buyerName, phone: r.phone,
+        from_town: r.from, to_town: r.to, vehicle: r.vehicle, fare: Number(r.fare) || 0,
+        status: r.status, driver_email: r.driverEmail || '', created_at: r.date
+      })));
+      if (s.rides.length) {
+        await client.from('rides').delete().not('id', 'in', idList(s.rides.map(r => r.id)));
+      }
+
+      const me = s.session && s.session.email;
+      if (me) {
+        await client.from('favorites').delete().eq('user_email', me);
+        const mine = s.favorites.filter(f => f.email === me);
+        if (mine.length) {
+          await client.from('favorites').insert(mine.map(f => ({ user_email: f.email, store_id: f.id })));
+        }
+      }
+    } catch (err) {
+      console.warn('MorionMarket: sync failed', err);
+    } finally {
+      pushing = false;
+      if (pendingPush) { pendingPush = false; queuePush(); }
+    }
+  }
+
+  return {
+    hasKeys, init, refresh, signIn, signUp, signOut, queuePush,
+    get online() { return online; },
+    get client() { return client; },
+    async uploadPhoto(file) {
+      if (!online || !client) throw new Error('Supabase is not set up.');
+      const path = 'stores/' + Date.now() + '-' + file.name.replace(/[^\w.-]/g, '_');
+      const { error } = await client.storage.from('store-photos').upload(path, file, { upsert: true });
+      if (error) throw error;
+      const { data } = client.storage.from('store-photos').getPublicUrl(path);
+      return data.publicUrl;
+    }
+  };
+})();
