@@ -336,6 +336,7 @@ window.MMDB = (function () {
     // storage policy can check who owns it.
     async uploadPhoto(blob, folder) {
       if (!online || !client) throw new Error('Supabase is not set up.');
+      if (!blob) throw new Error('That image could not be saved.');
       const { data: sess } = await client.auth.getSession();
       const uid = sess && sess.session && sess.session.user ? sess.session.user.id : '';
       if (!uid) throw new Error('Sign in again to upload a photo.');
@@ -355,7 +356,9 @@ window.MMDB = (function () {
       const marker = '/storage/v1/object/public/store-photos/';
       const at = String(url).indexOf(marker);
       if (at < 0) return false;
-      const path = decodeURIComponent(String(url).slice(at + marker.length).split('?')[0]);
+      let path = '';
+      try { path = decodeURIComponent(String(url).slice(at + marker.length).split('?')[0]); }
+      catch (e) { return false; }
       if (!path) return false;
       const { error } = await client.storage.from('store-photos').remove([path]);
       if (error) {

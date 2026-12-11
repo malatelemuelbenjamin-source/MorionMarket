@@ -255,6 +255,8 @@ function admOps() {
 /* ---------- design ---------- */
 function admDesign() {
   const s = state.site;
+  // Hero photos that the admin uploaded. The stock photos have their own picker.
+  const uploadedHeroes = (s.heroPhotos || []).filter(src => !PHOTOS.some(p => p.src === src));
   return `<form id="designForm">
     <div class="admin-grid">
       <div class="panel">
@@ -288,6 +290,13 @@ function admDesign() {
           ${PHOTOS.map(p => `<button type="button" class="photo ${s.heroPhotos.includes(p.src) ? 'on' : ''}" data-photo-hero="${p.src}">
             <img src="${p.src}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
         </div>
+        ${uploadedHeroes.length ? `<p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">My uploaded hero photos</p>
+        <div class="photo-grid">
+          ${uploadedHeroes.map(src => `<div class="photo on">
+            <img src="${esc(src)}" alt="Uploaded hero photo">
+            <button type="button" class="btn sm bad" data-drophero="${esc(src)}" style="width:100%;border-radius:0">Remove</button>
+          </div>`).join('')}
+        </div>` : ''}
         <button type="button" class="btn sm line" data-upload="hero">📷 Upload my own hero photo</button>
         <p class="formnote">Tap a photo to add or remove it from the hero. An uploaded photo is added to the rotation. Three is the limit.</p>
       </div>
@@ -302,6 +311,14 @@ function admDesign() {
 function attachDesignForm() {
   const form = $('#designForm');
   if (!form) return;
+  $$('[data-drophero]', form).forEach(btn => btn.addEventListener('click', () => {
+    const src = btn.dataset.drophero;
+    state.site.heroPhotos = (state.site.heroPhotos || []).filter(x => x !== src);
+    save();
+    dropImage(src);
+    paintAdmin();
+    toast('Hero photo removed.');
+  }));
   $$('[data-photo-hero]', form).forEach(btn => {
     btn.addEventListener('click', () => {
       const src = btn.dataset.photoHero;
@@ -569,7 +586,14 @@ document.addEventListener('click', e => {
     if (s) { s.hidden = !s.hidden; save(); paintAdmin(); }
   } else if (act === 'delstore') {
     if (confirm('Delete this store and its reviews?')) {
-      state.stores = state.stores.filter(s => s.id !== id); save(); paintAdmin();
+      const gone = state.stores.find(s => s.id === id);
+      state.stores = state.stores.filter(s => s.id !== id);
+      save(); paintAdmin();
+      // The store is gone, so its photos must leave Storage too.
+      if (gone) {
+        const files = [gone.photo].concat(gone.photos || [], (gone.products || []).map(p => p[2]));
+        files.forEach(url => { if (url) dropImage(url); });
+      }
     }
   } else if (act === 'deluser') {
     if (confirm('Remove this account?')) {

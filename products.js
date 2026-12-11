@@ -116,8 +116,9 @@ document.addEventListener('click', async e => {
     const act = prod.dataset.prod;
     if (act === 'del') {
       if (confirm('Delete this product?')) {
-        s.products.splice(i, 1);
+        const gone = s.products.splice(i, 1)[0];
         save(); render(); refreshProductModal();
+        if (gone && gone[2]) dropImage(gone[2]);
         toast('Product deleted.');
       }
       return;

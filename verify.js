@@ -394,6 +394,19 @@ document.addEventListener('click', async e => {
   if (!t) return;
   e.preventDefault();
   const what = t.dataset.upload;
+
+  // Check the owner and the limit first. A blocked upload must not leave a file.
+  if (what === 'hero' && !isAdmin()) return;
+  const store = what === 'hero' ? null
+    : myStore() || (isAdmin() ? state.stores.find(s => s.id === t.dataset.store) : null);
+  if (what !== 'hero' && !store) { toast('Open this from your seller page.', 'bad'); return; }
+  if (what === 'hero' && (state.site.heroPhotos || []).length >= 3) {
+    toast('Three hero photos is the limit. Remove one first.', 'bad'); return;
+  }
+  if (what === 'gallery' && (store.photos || []).length >= 4) {
+    toast('Four photos is the limit. Remove one first.', 'bad'); return;
+  }
+
   const file = await pickImage(what === 'cover' || what === 'hero' ? 'environment' : '');
   if (!file) return;
   try {
@@ -403,9 +416,7 @@ document.addEventListener('click', async e => {
       folder: what === 'hero' ? 'hero' : what === 'gallery' ? 'gallery' : 'covers'
     });
     if (what === 'hero') {
-      if (!isAdmin()) return;
       state.site.heroPhotos = state.site.heroPhotos || [];
-      if (state.site.heroPhotos.length >= 3) { toast('Three hero photos is the limit. Remove one first.', 'bad'); return; }
       state.site.heroPhotos.push(data);
       save();
       if (typeof paintAdmin === 'function') paintAdmin();
@@ -413,8 +424,6 @@ document.addEventListener('click', async e => {
       toast('Hero photo added.', 'ok');
       return;
     }
-    const store = myStore() || (isAdmin() ? state.stores.find(s => s.id === t.dataset.store) : null);
-    if (!store) { toast('Open this from your seller page.', 'bad'); return; }
     if (what === 'cover') {
       const old = store.photo;
       store.photo = data;
@@ -425,7 +434,6 @@ document.addEventListener('click', async e => {
       return;
     }
     store.photos = store.photos || [];
-    if (store.photos.length >= 4) { toast('Four photos is the limit. Remove one first.', 'bad'); return; }
     store.photos.push(data);
     save();
     render();
