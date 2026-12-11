@@ -160,6 +160,8 @@ Then run the schema again.
 
 Any static host works. No build step, no server, no `package.json`.
 
+The live repository is [malatelemuelbenjamin-source/MorionMarket](https://github.com/malatelemuelbenjamin-source/MorionMarket).
+
 **Vercel (from GitHub):**
 
 1. Push this folder to the repository root. `index.html` must sit at the top level.
