@@ -1,0 +1,784 @@
+// MorionMarket — views, routing, sign-in and store browsing.
+
+/* ---------- header ---------- */
+function renderHeader() {
+  const u = currentUser();
+  const slot = $('#authSlot');
+  if (u) {
+    const initials = (u.name || u.email).trim().slice(0, 1).toUpperCase();
+    const role = roleOf(u);
+    const portalLink = role === 'seller' ? '<a href="#/seller">My store</a>'
+      : role === 'rider' ? '<a href="#/rider">Rider jobs</a>'
+      : role === 'driver' ? '<a href="#/drive">Sakay jobs</a>' : '';
+    slot.innerHTML = portalLink + `<a href="#/account">Account</a><span class="auth-chip">
+      <span class="avatar">${esc(initials)}</span>
+      <span class="who">${esc((u.name || u.email).split(' ')[0])}<small>${esc(u.role || 'buyer')}</small></span>
+      ${isAdmin() ? '<a class="admin-pill" href="#/admin">Admin</a>' : ''}
+      <button class="btn sm line" data-signout>Sign out</button>
+    </span>`;
+  } else {
+    slot.innerHTML = '<button class="btn sm line" id="navSignin">Sign in</button>';
+  }
+  const promo = $('#promoBar');
+  if (state.site.promoOn && state.site.promo) {
+    promo.hidden = false;
+    $('#promoText').textContent = state.site.promo;
+  } else {
+    promo.hidden = true;
+  }
+  $('#footGcash').textContent = state.site.gcash;
+}
+
+/* ---------- routing ---------- */
+function routeInfo() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [path, qs] = raw.split('?');
+  return { path: path || '', params: new URLSearchParams(qs || '') };
+}
+
+function render() {
+  if (window.__mmTimer) { clearInterval(window.__mmTimer); window.__mmTimer = null; }
+  applyAccent();
+  renderHeader();
+  const { path, params } = routeInfo();
+  const view = $('#view');
+  const parts = path.split('/');
+
+  if (path === '') view.innerHTML = viewHome();
+  else if (parts[0] === 'stores') view.innerHTML = viewStores(params);
+  else if (parts[0] === 'store' && parts[1]) view.innerHTML = viewStore(parts[1]);
+  else if (path === 'account') view.innerHTML = viewAccount();
+  else if (path === 'seller') view.innerHTML = viewSeller();
+  else if (path === 'rider') view.innerHTML = viewRider();
+  else if (path === 'drive') view.innerHTML = viewDrive();
+  else if (path === 'sakay') view.innerHTML = viewSakay();
+  else if (path === 'deliver') view.innerHTML = viewDeliver(params);
+  else if (path === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
+  else view.innerHTML = notFound();
+
+  window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+  if (path === 'stores') paintStores(params);
+  if (path === 'admin' && isAdmin() && typeof adminMounted === 'function') adminMounted();
+  if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(path) && typeof portalMounted === 'function') portalMounted();
+  if (path === '') startCountdown();
+  if (parts[0] === 'store') attachReviewForm(parts[1]);
+}
+
+function notFound() {
+  return `<section class="block wrap"><div class="panel" style="text-align:center">
+    <p style="font-size:52px;margin:0">🎭</p>
+    <h2>Page not found</h2>
+    <p style="color:var(--muted)">That page is not here. Go back to the market.</p>
+    <a class="btn" href="#/">Back to home</a>
+  </div></section>`;
+}
+
+/* ---------- shared cards ---------- */
+function storeCard(s) {
+  const c = catOf(s.cat);
+  const rating = storeRating(s);
+  const rs = storeReviews(s);
+  const low = cheapest(s);
+  const fav = isFav(s.id);
+  const cover = s.photo
+    ? `style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.35)),url('${esc(s.photo)}')"`
+    : '';
+  return `<article class="store">
+    <button class="fav" data-fav="${s.id}" aria-label="${fav ? 'Remove from favorites' : 'Save store'}">${fav ? '♥' : '♡'}</button>
+    <div class="cover" ${cover}>${s.photo ? '' : c.ico}</div>
+    <div class="body">
+      <span class="tag">${esc(c.name)}</span>
+      <h3><a href="#/store/${s.id}">${esc(s.name)}</a></h3>
+      <p class="tagline">${esc(s.tagline)}</p>
+      <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'}${
+        rs.length ? ` · ${rs.length} review${rs.length > 1 ? 's' : ''}` : ' · no reviews yet'
+      }</span></div>
+      <p class="loc">📍 ${esc(s.barangay)}, ${esc(s.town)}</p>
+      ${low ? `<p class="from">from <b>${peso(low[1])}</b></p>` : ''}
+      <a class="btn sm" href="#/store/${s.id}">View store</a>
+    </div>
+  </article>`;
+}
+
+function townCard(name) {
+  const n = liveStores().filter(s => s.town === name).length;
+  return `<button class="town ${n ? 'has' : ''}" data-town="${esc(name)}">📍 ${esc(name)} <span class="n">${n}</span></button>`;
+}
+
+function catCard(c) {
+  const n = liveStores().filter(s => s.cat === c.key).length;
+  return `<button class="cat" data-cat="${c.key}"><span class="ico">${c.ico}</span>
+    <span><b>${esc(c.name)}</b><small>${esc(c.fil)} · ${n} ${n === 1 ? 'store' : 'stores'}</small></span></button>`;
+}
+
+/* ---------- home ---------- */
+function viewHome() {
+  const s = state.site;
+  const live = liveStores();
+  const photos = (s.heroPhotos && s.heroPhotos.length ? s.heroPhotos : [IMGS.moriones]).slice(0, 3);
+  const featured = live.filter(x => x.featured).slice(0, 4);
+  const newest = live.filter(x => !x.featured).slice(-3).reverse();
+  const townsWithStores = TOWNS.filter(t => live.some(x => x.town === t)).length;
+  const products = live.reduce((a, x) => a + (x.products ? x.products.length : 0), 0);
+
+  return `
+  <section class="hero">
+    <div class="hero-bg">${photos.map(p => `<i style="background-image:url('${esc(p)}')"></i>`).join('')}</div>
+    <div class="wrap hero-in">
+      <p class="pill">${esc(s.badge)}</p>
+      <h1>${esc(s.headline)} <em>${esc(s.headline2)}</em></h1>
+      <p class="hero-lead">${esc(s.sub)}</p>
+      <form class="search" id="heroSearch">
+        <label class="sr" for="heroQ">Search</label>
+        <input id="heroQ" type="search" placeholder="Search a store, product or barangay…" autocomplete="off">
+        <button class="btn" type="submit">Search</button>
+      </form>
+      <div class="chips">
+        <span style="align-self:center;font-size:12.5px;color:#f7dcc7;margin-right:2px">Trending:</span>
+        <button class="chip" data-q="bigas">Bigas</button>
+        <button class="chip" data-q="isda">Isda</button>
+        <button class="chip" data-q="pandesal">Pandesal</button>
+        <button class="chip" data-q="hardware">Hardware</button>
+        <button class="chip" data-q="laundry">Laundry</button>
+      </div>
+      <div class="hero-cta">
+        <a class="btn sun" href="#/stores">Browse stores</a>
+        <button class="btn ghost" data-sell="1">Open my stall — ${peso(s.price)}/month</button>
+      </div>
+      <div class="stat-row">
+        <div class="stat"><b>${live.length}</b><small>stores online</small></div>
+        <div class="stat"><b>${townsWithStores}</b><small>towns covered</small></div>
+        <div class="stat"><b>${products}</b><small>products listed</small></div>
+        <div class="stat"><b>${peso(s.price)}</b><small>seller membership</small></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap">
+    <div class="block-head">
+      <h2>📍 Find your town</h2>
+      <p>Six towns, one market. Pick your town to see nearby stores.</p>
+    </div>
+    <div class="towns">${TOWNS.map(townCard).join('')}</div>
+  </section>
+
+  <section class="block wrap">
+    <div class="deal">
+      <div class="deal-body">
+        <span class="kicker">Deal of the day</span>
+        <h2>${esc(s.dealText)}</h2>
+        <p>Fresh from the pier, and the price holds until midnight.</p>
+        <div><span class="price">${peso(s.dealPrice)}</span><span class="old">${peso(s.dealOld)}</span></div>
+        <div class="countdown" id="dealCountdown">
+          <div><span data-hh>00</span><small>hours</small></div>
+          <div><span data-mm>00</span><small>mins</small></div>
+          <div><span data-ss>00</span><small>secs</small></div>
+        </div>
+        <a class="btn sun" href="#/stores?deals=1">See low-budget finds</a>
+      </div>
+      <div class="deal-img" style="background-image:linear-gradient(rgba(58,10,18,.15),rgba(58,10,18,.4)),url('${IMGS.poctoy}')"></div>
+    </div>
+  </section>
+
+  <section class="block wrap">
+    <div class="block-head row">
+      <div><h2>Search by category</h2><p>From karne to hardware, all in one page.</p></div>
+      <a class="btn sm line" href="#/stores">See all stores</a>
+    </div>
+    <div class="cats">${CATS.slice(0, 12).map(catCard).join('')}</div>
+  </section>
+
+  <section class="block wrap">
+    <div class="block-head row">
+      <div><h2>Featured suki</h2><p>Stores with good ratings and fast replies.</p></div>
+      <a class="btn sm line" href="#/stores">See all →</a>
+    </div>
+    <div class="stores">${featured.map(storeCard).join('')}</div>
+  </section>
+
+  <section class="block wrap">
+    <div class="block-head"><h2>New this week</h2><p>Fresh sellers who just joined the market.</p></div>
+    <div class="stores">${newest.map(storeCard).join('')}</div>
+  </section>
+
+  <section class="block wrap">
+    <div class="block-head"><h2>Marinduque, up close</h2><p>The festival, the sea and the mountain around our market.</p></div>
+    <div class="disc">
+      <figure><img src="${IMGS.moriones}" alt="Moriones festival mask in Marinduque" loading="lazy"><figcaption><b>Moriones</b>The mask and helmet of the Lenten festival, the heart of our brand.</figcaption></figure>
+      <figure><img src="${IMGS.cathedral}" alt="Boac Cathedral" loading="lazy"><figcaption><b>Boac Cathedral</b>The old church at the center of the capital town.</figcaption></figure>
+      <figure><img src="${IMGS.poctoy}" alt="Poctoy Pier in Torrijos" loading="lazy"><figcaption><b>Poctoy Pier, Torrijos</b>Boats, fish and the road to the white beach.</figcaption></figure>
+      <figure><img src="${IMGS.malindig}" alt="Mount Malindig" loading="lazy"><figcaption><b>Mount Malindig</b>The green giant that watches over the island.</figcaption></figure>
+      <figure><img src="${IMGS.coast}" alt="Coast of Marinduque" loading="lazy"><figcaption><b>Island coast</b>Quiet beaches minutes away from the market.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="block wrap" id="delivery">
+    <div class="split">
+      <div class="split-ico">🛵</div>
+      <div>
+        <h2>Morion Padala — delivery around the town</h2>
+        <p>Tap <b>Deliver with Morion Padala</b> at checkout. A local rider picks up your order, sends updates, and you pay cash or GCash when it arrives. Rider fee starts at <b>₱20</b> inside the town center.</p>
+        <div class="split-actions">
+          <a class="btn" href="#/deliver">Order now</a>
+          <a class="btn line" href="#/rider">Become a rider</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap">
+    <div class="split">
+      <div class="split-ico">🏍️</div>
+      <div>
+        <h2>Morion Sakay — rides to the next town</h2>
+        <p>Tricycle, habal-habal or van. See the fare before you book and pay the driver at the end. All drivers are listed with a plate number and a rating.</p>
+        <div class="split-actions">
+          <a class="btn" href="#/sakay">Book a ride</a>
+          <a class="btn line" href="#/drive">Drive with Morion Sakay</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap">
+    <div class="trust">
+      <div class="card"><b>💸 Low budget, always</b><p>Buying is free. Sellers pay ${peso(s.price)} a month, and that is all.</p></div>
+      <div class="card"><b>🤝 Straight to the suki</b><p>Chat and pay the owner. No middleman, no hidden fee.</p></div>
+      <div class="card"><b>📍 Near you</b><p>Filter by town and barangay. Same-day pickup or delivery.</p></div>
+    </div>
+  </section>
+
+  <section class="block wrap">
+    <div class="two">
+      <div class="card">
+        <h2>🛍️ For buyers — free</h2>
+        <ol class="steps">
+          <li><b>Create a free account.</b> Save your favorite stores.</li>
+          <li><b>Compare.</b> See photos, prices and reviews from other buyers.</li>
+          <li><b>Order or ask.</b> Message the store or call the number on the page.</li>
+          <li><b>Rate the store.</b> A good review helps the suki grow.</li>
+        </ol>
+        <a class="btn" href="#/stores">Start browsing</a>
+      </div>
+      <div class="card">
+        <h2>🏪 For sellers — ${peso(s.price)}/month</h2>
+        <ol class="steps">
+          <li><b>Send your store request.</b> Name, town and contact number.</li>
+          <li><b>Wait for approval.</b> Our admin reviews every request.</li>
+          <li><b>Pay ${peso(s.price)} by GCash.</b> ${esc(s.gcash)}.</li>
+          <li><b>Go live for 30 days.</b> Add products, prices and photos any time.</li>
+        </ol>
+        <button class="btn sun" data-sell="1">Open my online stall</button>
+      </div>
+    </div>
+  </section>`;
+}
+
+function startCountdown() {
+  const box = $('#dealCountdown');
+  if (!box) return;
+  const tick = () => {
+    const now = new Date();
+    const end = new Date(now);
+    end.setHours(24, 0, 0, 0);
+    let diff = Math.max(0, end - now);
+    const hh = String(Math.floor(diff / 3600000)).padStart(2, '0');
+    const mm = String(Math.floor(diff / 60000) % 60).padStart(2, '0');
+    const ss = String(Math.floor(diff / 1000) % 60).padStart(2, '0');
+    const el = $('#dealCountdown');
+    if (!el) { clearInterval(window.__mmTimer); return; }
+    $('[data-hh]', el).textContent = hh;
+    $('[data-mm]', el).textContent = mm;
+    $('[data-ss]', el).textContent = ss;
+  };
+  tick();
+  window.__mmTimer = setInterval(tick, 1000);
+}
+
+/* ---------- stores list ---------- */
+function viewStores(params) {
+  const q = params.get('q') || '';
+  const town = params.get('town') || '';
+  const cat = params.get('cat') || '';
+  const deals = params.get('deals') === '1';
+  return `<section class="block wrap">
+    <div class="block-head">
+      <h2>${deals ? 'Low-budget finds' : 'All stores'}</h2>
+      <p>${deals ? 'Stores with an item under ₱100.' : 'Every store and stall of MorionMarket.'}</p>
+    </div>
+    <form class="filters" id="filterForm">
+      <input type="search" id="fq" placeholder="Search store, product or barangay…" value="${esc(q)}">
+      <select id="ftown">
+        <option value="">All towns</option>
+        ${TOWNS.map(t => `<option value="${esc(t)}" ${town === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+      </select>
+      <select id="fcat">
+        <option value="">All categories</option>
+        ${CATS.map(c => `<option value="${c.key}" ${cat === c.key ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+      </select>
+      <select id="fsort">
+        <option value="rating">Top rated</option>
+        <option value="cheap">Lowest price</option>
+        <option value="name">Name A–Z</option>
+      </select>
+    </form>
+    <div class="stores" id="storeGrid"></div>
+    <p class="empty" id="storeEmpty" hidden>No store matches this search. Try another town or category.</p>
+  </section>`;
+}
+
+function paintStores(params) {
+  const grid = $('#storeGrid');
+  if (!grid) return;
+  const p = params || routeInfo().params;
+  const deals = p.get('deals') === '1';
+  const q = ($('#fq')?.value || p.get('q') || '').trim().toLowerCase();
+  const town = $('#ftown')?.value ?? (p.get('town') || '');
+  const cat = $('#fcat')?.value ?? (p.get('cat') || '');
+  const sort = $('#fsort')?.value || 'rating';
+
+  let list = liveStores().filter(s => {
+    if (town && s.town !== town) return false;
+    if (cat && s.cat !== cat) return false;
+    if (deals && !(s.products || []).some(pr => Number(pr[1]) <= 100)) return false;
+    if (q) {
+      const hay = [s.name, s.tagline, s.barangay, s.town, catOf(s.cat).name, catOf(s.cat).fil,
+        ...(s.products || []).map(pr => pr[0])].join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (sort === 'rating') list.sort((a, b) => storeRating(b) - storeRating(a));
+  if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+  if (sort === 'cheap') list.sort((a, b) => {
+    const av = cheapest(a), bv = cheapest(b);
+    return (av ? av[1] : 1e9) - (bv ? bv[1] : 1e9);
+  });
+
+  grid.innerHTML = list.map(storeCard).join('');
+  const empty = $('#storeEmpty');
+  if (empty) empty.hidden = list.length > 0;
+}
+
+/* ---------- store page ---------- */
+function viewStore(id) {
+  const s = state.stores.find(x => x.id === id && !x.hidden);
+  if (!s) return notFound();
+  const c = catOf(s.cat);
+  const rating = storeRating(s);
+  const rs = storeReviews(s);
+  const fav = isFav(s.id);
+  const cover = s.photo
+    ? `style="background-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.45)),url('${esc(s.photo)}')"`
+    : '';
+  return `<section class="block wrap">
+    <p style="margin:0 0 12px"><a href="#/stores">← All stores</a></p>
+    <div class="store-hero">
+      <div class="store-cover" ${cover}>${s.photo ? '' : c.ico}</div>
+      <div class="store-head">
+        <span class="tag">${esc(c.name)} · ${esc(c.fil)}</span>
+        <h1>${esc(s.name)}</h1>
+        <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'} · ${rs.length} review${rs.length === 1 ? '' : 's'}</span></div>
+        <p style="margin:.5em 0 0;color:var(--muted)">${esc(s.tagline)}</p>
+        <div class="store-meta">
+          <span>📍 ${esc(s.barangay)}, ${esc(s.town)}, Marinduque</span>
+          <span>🕘 Open today</span>
+          <span>💸 Low-budget picks</span>
+        </div>
+        <div class="split-actions" style="margin-top:14px">
+          <button class="btn" data-contact="${s.id}">Message seller</button>
+          <button class="btn line" data-fav="${s.id}">${fav ? '♥ Saved' : '♡ Save store'}</button>
+          <a class="btn line" href="#/deliver?store=${s.id}">Deliver with COM Rider</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="two" style="margin-top:16px">
+      <div class="panel">
+        <h2>Products &amp; prices</h2>
+        <div class="products">
+          ${(s.products || []).map(pr => `<div class="product"><span>${esc(pr[0])}</span><b>${peso(pr[1])}</b></div>`).join('') || '<p style="color:var(--muted)">No products listed yet.</p>'}
+        </div>
+      </div>
+      <div class="panel">
+        <div class="reviews-head">
+          <h2 style="margin:0">Reviews</h2>
+          <span class="stars">${stars(rating)} ${rs.length ? rating.toFixed(1) : ''}</span>
+        </div>
+        <div id="reviewList" style="margin-top:12px">
+          ${rs.length ? rs.slice().reverse().map(r => `<div class="review"><div class="who2">${esc(r.by)}</div>
+             <div class="stars">${stars(r.stars)}</div><p>${esc(r.text)}</p></div>`).join('')
+            : '<p style="color:var(--muted)">No reviews yet. Be the first.</p>'}
+        </div>
+        <form id="reviewForm" data-store="${s.id}" style="margin-top:10px">
+          <div class="grid2">
+            <label class="field"><span>Your rating</span>
+              <select name="stars"><option value="5">★★★★★ Excellent</option><option value="4">★★★★ Good</option><option value="3">★★★ OK</option><option value="2">★★ Poor</option><option value="1">★ Bad</option></select>
+            </label>
+            <label class="field"><span>Your name</span><input name="by" placeholder="e.g. Ana" value="${esc(currentUser() ? currentUser().name : '')}" required></label>
+          </div>
+          <label class="field"><span>Your review</span><textarea name="text" maxlength="300" placeholder="How was the store?" required></textarea></label>
+          <button class="btn sm" type="submit">Post review</button>
+        </form>
+      </div>
+    </div>
+  </section>`;
+}
+
+function attachReviewForm(id) {
+  const form = $('#reviewForm');
+  if (!form) return;
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const s = state.stores.find(x => x.id === id);
+    if (!s) return;
+    const fd = new FormData(form);
+    const by = String(fd.get('by') || '').trim();
+    const text = String(fd.get('text') || '').trim();
+    if (!by || !text) { toast('Add your name and a short review.', 'bad'); return; }
+    s.reviews = s.reviews || [];
+    s.reviews.push({ by, stars: Number(fd.get('stars')) || 5, text, date: new Date().toISOString().slice(0, 10) });
+    save();
+    toast('Salamat! Your review is posted.', 'ok');
+    render();
+  });
+}
+
+/* ---------- account ---------- */
+function viewAccount() {
+  const u = currentUser();
+  if (!u) {
+    return `<section class="block wrap"><div class="panel" style="text-align:center">
+      <h2>Sign in to see your account</h2>
+      <p style="color:var(--muted)">Save stores, follow your requests and post reviews.</p>
+      <button class="btn" id="accSignin">Sign in</button>
+    </div></section>`;
+  }
+  const favs = state.stores.filter(s => isFav(s.id) && !s.hidden);
+  const myReq = state.requests.filter(r => String(r.email).toLowerCase() === u.email.toLowerCase());
+  const badge = st => `<span class="badge ${st}">${st}</span>`;
+  return `<section class="block wrap">
+    <div class="acc-head">
+      <span class="avatar" style="width:52px;height:52px;flex:0 0 52px;font-size:20px">${esc((u.name || u.email).slice(0, 1).toUpperCase())}</span>
+      <div><h2 style="margin:0">${esc(u.name || 'Buyer')}</h2>
+        <p style="margin:0;color:var(--muted)">${esc(u.email)} · ${esc(u.role || 'buyer')}</p></div>
+      <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+        ${isAdmin() ? '<a class="btn sm" href="#/admin">Admin dashboard</a>' : ''}
+        <button class="btn line sm" data-signout>Sign out</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Saved stores (${favs.length})</h2>
+      <div class="rowlist">
+        ${favs.length ? favs.map(s => `<div class="mini">
+          <span class="thumb" ${s.photo ? `style="background-image:url('${esc(s.photo)}')"` : ''}>${s.photo ? '' : catOf(s.cat).ico}</span>
+          <div><b>${esc(s.name)}</b><small>${esc(catOf(s.cat).name)} · ${esc(s.town)}</small></div>
+          <div class="spacer"><a class="btn sm line" href="#/store/${s.id}">Open</a>
+            <button class="btn sm line" data-fav="${s.id}">Remove</button></div>
+        </div>`).join('') : '<p style="color:var(--muted)">No saved stores yet. Tap ♡ on any store.</p>'}
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>My store requests</h2>
+      <div class="rowlist">
+        ${myReq.length ? myReq.map(r => `<div class="mini">
+          <span class="thumb">${catOf(r.cat).ico}</span>
+          <div><b>${esc(r.store)}</b><small>${esc(r.town)} · sent ${esc(r.date)}</small></div>
+          <div class="spacer">${badge(r.status)}</div>
+        </div>`).join('') : '<p style="color:var(--muted)">No request yet.</p>'}
+      </div>
+      <button class="btn sm sun" data-sell="1" style="margin-top:12px">New store request</button>
+    </div>
+
+    <div class="panel">
+      <div class="block-head row" style="margin-bottom:10px">
+        <div><h2 style="margin:0">My deliveries</h2><p>COM Rider jobs for your orders.</p></div>
+        <a class="btn sm line" href="#/deliver">Order a delivery</a>
+      </div>
+      <div class="rowlist">
+        ${(() => {
+          const mine = state.deliveries.filter(d => d.buyerEmail === u.email);
+          return mine.length ? mine.slice().reverse().map(d => `<div class="mini">
+            <span class="thumb">🛵</span>
+            <div><b>${esc(d.storeName)}</b><small>${esc(d.address)}, ${esc(d.town)} · ${STATUS_LABEL[d.status] || d.status}</small></div>
+            <div class="spacer"><b>${peso(d.total + d.fee)}</b></div>
+          </div>`).join('') : '<p style="color:var(--muted)">No delivery order yet.</p>';
+        })()}
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="block-head row" style="margin-bottom:10px">
+        <div><h2 style="margin:0">My COM Sakay rides</h2><p>Your booked rides and their status.</p></div>
+        <a class="btn sm line" href="#/sakay">Book a ride</a>
+      </div>
+      <div class="rowlist">
+        ${(() => {
+          const mine = state.rides.filter(r => r.buyerEmail === u.email);
+          return mine.length ? mine.slice().reverse().map(r => `<div class="mini">
+            <span class="thumb">${vehOf(r.vehicle).ico}</span>
+            <div><b>${esc(r.from)} → ${esc(r.to)}</b><small>${vehOf(r.vehicle).name} · ${RIDE_LABEL[r.status] || r.status} · ${esc(r.date)}</small></div>
+            <div class="spacer"><b>${peso(r.fare)}</b></div>
+          </div>`).join('') : '<p style="color:var(--muted)">No ride yet.</p>';
+        })()}
+      </div>
+    </div>
+  </section>`;
+}
+
+/* ---------- favorites ---------- */
+function isFav(id) {
+  const u = currentUser();
+  if (!u) return false;
+  return state.favorites.some(f => f.email === u.email && f.id === id);
+}
+
+function toggleFav(id) {
+  const u = currentUser();
+  if (!u) { requireSignIn('Sign in to save stores.'); return; }
+  const i = state.favorites.findIndex(f => f.email === u.email && f.id === id);
+  if (i >= 0) { state.favorites.splice(i, 1); toast('Removed from saved stores.'); }
+  else { state.favorites.push({ email: u.email, id }); toast('Saved to your account.', 'ok'); }
+  save();
+  render();
+}
+
+/* ---------- sign in / create account ---------- */
+function requireSignIn(msg) {
+  openAuth('in', msg);
+}
+
+function openAuth(tab, note) {
+  const t = tab === 'up' ? 'up' : 'in';
+  openModal(`
+    <div class="modal-body">
+      <h3>Welcome to MorionMarket</h3>
+      <p class="sub">${esc(note || 'Buyers join free. Sellers pay ' + peso(state.site.price) + ' a month.')}</p>
+      <div class="auth-tabs">
+        <button type="button" data-authtab="in" class="${t === 'in' ? 'on' : ''}">Sign in</button>
+        <button type="button" data-authtab="up" class="${t === 'up' ? 'on' : ''}">Create account</button>
+      </div>
+      <form id="authForm" data-mode="${t}">
+        <label class="field" data-only="up"><span>Your name</span><input name="name" placeholder="Juan Dela Cruz"></label>
+        <label class="field"><span>Email</span><input name="email" type="email" placeholder="you@email.com" required></label>
+        <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 4 characters" required></label>
+        <p class="formnote">Demo sign-in: details stay in this browser only. Do not use a real password.</p>
+        <div class="modal-actions"><button class="btn" type="submit">${t === 'up' ? 'Create account' : 'Sign in'}</button></div>
+      </form>
+    </div>`);
+  const form = $('#authForm');
+  const setTab = mode => {
+    form.dataset.mode = mode;
+    $$('[data-authtab]').forEach(b => b.classList.toggle('on', b.dataset.authtab === mode));
+    const onlyUp = $('[data-only="up"]', form);
+    onlyUp.hidden = mode !== 'up';
+    form.querySelector('[type=submit]').textContent = mode === 'up' ? 'Create account' : 'Sign in';
+  };
+  setTab(t);
+  $$('[data-authtab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.authtab)));
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const email = String(fd.get('email') || '').trim().toLowerCase();
+    const pass = String(fd.get('pass') || '');
+    const name = String(fd.get('name') || '').trim();
+    const mode = form.dataset.mode;
+    if (!email || pass.length < 4) { toast('Use a valid email and a password of 4 or more characters.', 'bad'); return; }
+
+    // Live mode: Supabase handles the account and the session.
+    if (window.MMDB && MMDB.online) {
+      const out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
+      if (!out.ok) { toast(out.error || 'Sign in failed.', 'bad'); return; }
+      const owner = isAdminEmail(email);
+      if (!state.users.some(u => u.email === email)) {
+        state.users.push({ email, name: name || email.split('@')[0], pass: '', role: owner ? 'admin' : 'buyer' });
+      }
+      const me = state.users.find(u => u.email === email) || { email, name: name || email, role: 'buyer' };
+      state.session = { email, role: owner ? 'admin' : roleOf(me) };
+      saveLocal();
+      closeModal();
+      renderHeader();
+      toast(owner ? 'Admin access is on.' : `Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
+      if (owner) go('#/admin'); else render();
+      return;
+    }
+
+    let user = state.users.find(u => u.email === email);
+    const owner = isAdminEmail(email);
+
+    if (mode === 'up') {
+      if (user) { toast('This email is already registered. Sign in instead.', 'bad'); return; }
+      user = { email, name: name || email.split('@')[0], pass, role: owner ? 'admin' : 'buyer' };
+      state.users.push(user);
+    } else {
+      if (!user) {
+        if (owner) {
+          user = { email, name: 'Lemuel Benjamin Malate', pass, role: 'admin' };
+          state.users.push(user);
+        } else {
+          toast('No account for this email. Create one first.', 'bad');
+          return;
+        }
+      } else if (!owner && user.pass && user.pass !== pass) {
+        toast('Wrong password. Try again.', 'bad');
+        return;
+      }
+      if (owner) { user.role = 'admin'; user.pass = user.pass || pass; }
+      if (!owner && !user.pass) user.pass = pass;
+    }
+
+    state.session = { email: user.email, role: user.role };
+    save();
+    closeModal();
+    renderHeader();
+    toast(owner ? 'Admin access is on.' : `Welcome, ${user.name.split(' ')[0]}!`, 'ok');
+    if (owner) go('#/admin');
+    else render();
+  });
+}
+
+/* ---------- sell request ---------- */
+function openSell() {
+  const u = currentUser();
+  openModal(`
+    <div class="modal-body">
+      <h3>Open your online stall</h3>
+      <p class="sub">Send this form. The admin reviews every request, then you pay ${peso(state.site.price)} by GCash and your store goes live.</p>
+      <form id="sellForm">
+        <div class="grid2">
+          <label class="field"><span>Store name</span><input name="store" required placeholder="e.g. Aling Rosa Karnehan"></label>
+          <label class="field"><span>Your name</span><input name="owner" required value="${esc(u ? u.name : '')}" placeholder="Owner name"></label>
+          <label class="field"><span>Email</span><input name="email" type="email" required value="${esc(u ? u.email : '')}" placeholder="you@email.com"></label>
+          <label class="field"><span>Contact number</span><input name="phone" required placeholder="0917 000 0000"></label>
+          <label class="field"><span>Category</span><select name="cat">${CATS.map(c => `<option value="${c.key}">${esc(c.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
+          <label class="field"><span>Barangay</span><input name="barangay" required placeholder="e.g. Poblacion"></label>
+        </div>
+        <label class="field"><span>What do you sell?</span><textarea name="tagline" required maxlength="120" placeholder="Short line about your store"></textarea></label>
+        <p class="formnote">You can track the status in your account page.</p>
+        <div class="modal-actions"><button class="btn sun" type="submit">Send request</button></div>
+      </form>
+    </div>`);
+  $('#sellForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = e.target;
+    const fd = new FormData(f);
+    const req = {
+      id: uid('r'), store: String(fd.get('store')).trim(), owner: String(fd.get('owner')).trim(),
+      email: String(fd.get('email')).trim().toLowerCase(), phone: String(fd.get('phone')).trim(),
+      cat: String(fd.get('cat')), town: String(fd.get('town')), barangay: String(fd.get('barangay')).trim(),
+      tagline: String(fd.get('tagline')).trim(), status: 'pending', date: new Date().toISOString().slice(0, 10)
+    };
+    state.requests.push(req);
+    save();
+    closeModal();
+    toast('Request sent. The admin will review it.', 'ok');
+    if (location.hash === '#/account') render();
+  });
+}
+
+/* ---------- seller contact ---------- */
+function openContact(id) {
+  const s = state.stores.find(x => x.id === id);
+  if (!s) return;
+  openModal(`<div class="modal-body">
+    <h3>${esc(s.name)}</h3>
+    <p class="sub">${esc(catOf(s.cat).name)} · ${esc(s.barangay)}, ${esc(s.town)}</p>
+    <div class="product" style="margin-bottom:8px"><span>Call or text</span><b>0917 000 0000</b></div>
+    <div class="product"><span>Pay</span><b>GCash / Cash</b></div>
+    <p class="formnote" style="margin-top:12px">Demo page: the number above is a sample. Owners add their own contact later.</p>
+    <div class="modal-actions"><button class="btn" type="button" id="contactOk">Got it</button></div>
+  </div>`);
+  $('#contactOk').addEventListener('click', closeModal);
+}
+
+/* ---------- events (set once) ---------- */
+document.addEventListener('click', e => {
+  const t = e.target;
+
+  const sellBtn = t.closest('[data-sell]');
+  if (sellBtn) { e.preventDefault(); openSell(); return; }
+
+  const cat = t.closest('[data-cat]');
+  if (cat) { go('#/stores?cat=' + encodeURIComponent(cat.dataset.cat)); return; }
+
+  const town = t.closest('[data-town]');
+  if (town) { go('#/stores?town=' + encodeURIComponent(town.dataset.town)); return; }
+
+  const fav = t.closest('[data-fav]');
+  if (fav) { e.preventDefault(); toggleFav(fav.dataset.fav); return; }
+
+  const contacts = t.closest('[data-contact]');
+  if (contacts) { openContact(contacts.dataset.contact); return; }
+
+  const qchip = t.closest('[data-q]');
+  if (qchip) { go('#/stores?q=' + encodeURIComponent(qchip.dataset.q)); return; }
+
+  if (t.closest('#navSignin') || t.closest('#footSignin') || t.closest('#accSignin')) {
+    e.preventDefault(); openAuth('in'); return;
+  }
+  if (t.closest('[data-signout]')) {
+    e.preventDefault();
+    if (window.MMDB && MMDB.online) MMDB.signOut();
+    state.session = null; saveLocal(); toast('Signed out.'); go('#/'); render(); return;
+  }
+  if (t.closest('#footSell') || t.closest('#navSell')) { openSell(); return; }
+  if (t.closest('#modalClose') || t === $('#modal')) { closeModal(); return; }
+  if (t.closest('#promoClose')) { state.site.promoOn = false; save(); $('#promoBar').hidden = true; return; }
+});
+
+document.addEventListener('submit', e => {
+  if (e.target.id === 'heroSearch') {
+    e.preventDefault();
+    const q = $('#heroQ').value.trim();
+    go('#/stores' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  }
+  if (e.target.id === 'filterForm') {
+    e.preventDefault();
+    const p = new URLSearchParams();
+    const q = $('#fq').value.trim();
+    if (q) p.set('q', q);
+    if ($('#ftown').value) p.set('town', $('#ftown').value);
+    if ($('#fcat').value) p.set('cat', $('#fcat').value);
+    if (routeInfo().params.get('deals') === '1' && !p.toString()) p.set('deals', '1');
+    go('#/stores' + (p.toString() ? '?' + p.toString() : ''));
+  }
+});
+
+document.addEventListener('input', e => {
+  if (['fq', 'ftown', 'fcat', 'fsort'].includes(e.target.id)) paintStores();
+});
+document.addEventListener('change', e => {
+  if (['ftown', 'fcat', 'fsort'].includes(e.target.id)) paintStores();
+});
+
+const burger = $('#burger'), nav = $('#nav');
+burger.addEventListener('click', () => {
+  const open = nav.classList.toggle('open');
+  burger.setAttribute('aria-expanded', String(open));
+});
+nav.addEventListener('click', e => {
+  if (e.target.closest('a,button')) {
+    nav.classList.remove('open');
+    burger.setAttribute('aria-expanded', 'false');
+  }
+});
+
+window.addEventListener('hashchange', render);
+
+(async function boot() {
+  if (window.MMDB && MMDB.hasKeys()) {
+    try {
+      await MMDB.init();
+      toast('Connected to the live database.', 'ok');
+    } catch (err) {
+      console.warn('Supabase:', err && err.message ? err.message : err);
+      toast('Database offline. Running in local demo mode.', 'bad');
+    }
+  }
+  renderHeader();
+  render();
+})();
