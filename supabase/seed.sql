@@ -24,13 +24,13 @@ insert into public.site_settings (id, data) values (1, jsonb_build_object(
 on conflict (id) do update set data = excluded.data, updated_at = now();
 
 insert into public.stores (id, name, cat, town, barangay, tagline, phone, photo, featured, hidden, paused, rating, owner_email) values
-  ('s1', 'Aling Nena Karnehan', 'meat', 'Boac', 'San Miguel', 'Fresh pork and chicken every morning', '0917 214 3355', '', true, false, false, 4.8, 'alingnena@morion.market'),
-  ('s2', 'Sari-sari ni Mang Tonio', 'grocery', 'Boac', 'Isok', 'Everyday needs, mura lang', '0918 342 7781', '', false, false, false, 4.7, null),
+  ('s1', 'Aling Nena Karnehan', 'meat', 'Boac', 'San Miguel', 'Fresh pork and chicken every morning', '0917 214 3355', 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg/1280px-Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg', true, false, false, 4.8, 'alingnena@morion.market'),
+  ('s2', 'Sari-sari ni Mang Tonio', 'grocery', 'Boac', 'Isok', 'Everyday needs, mura lang', '0918 342 7781', 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f3/Isang_sari-sari_store_sa_Maynila.jpg/1280px-Isang_sari-sari_store_sa_Maynila.jpg', false, false, false, 4.7, null),
   ('s3', 'Boac Bigasan', 'rice', 'Boac', 'Poblacion', 'Local and imported rice by the sack', '0917 486 2093', '', true, false, false, 4.9, null),
-  ('s4', 'Kusina ni Lola Fely', 'resto', 'Boac', 'Tanza', 'Home-cooked ulam and merienda', '0920 615 4478', '', false, false, false, 4.6, 'lolafely@morion.market'),
-  ('s5', 'Gasan Fish Port Stall', 'fish', 'Gasan', 'Bahi', 'Fresh catch from the pier', '0918 552 1130', '', false, false, false, 4.8, null),
+  ('s4', 'Kusina ni Lola Fely', 'resto', 'Boac', 'Tanza', 'Home-cooked ulam and merienda', '0920 615 4478', 'https://upload.wikimedia.org/wikipedia/commons/thumb/9/93/Carinderia_Cebu_City_003.jpg/1280px-Carinderia_Cebu_City_003.jpg', false, false, false, 4.6, 'lolafely@morion.market'),
+  ('s5', 'Gasan Fish Port Stall', 'fish', 'Gasan', 'Bahi', 'Fresh catch from the pier', '0918 552 1130', 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/42/Fresh_Fish_Varieties_on_Ice.jpg/1280px-Fresh_Fish_Varieties_on_Ice.jpg', false, false, false, 4.8, null),
   ('s6', 'Mogpog Gulayan', 'veg', 'Mogpog', 'Matandang Gasan', 'Vegetables from our own garden', '0919 733 2604', '', false, false, false, 4.5, null),
-  ('s7', 'Torrijos Panaderia', 'bakery', 'Torrijos', 'Poblacion', 'Hot pandesal from 4 in the morning', '0917 908 5521', '', false, false, false, 4.9, null),
+  ('s7', 'Torrijos Panaderia', 'bakery', 'Torrijos', 'Poblacion', 'Hot pandesal from 4 in the morning', '0917 908 5521', 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Bakery_Fair_2023_of_Philippines_31.jpg/1280px-Bakery_Fair_2023_of_Philippines_31.jpg', false, false, false, 4.9, null),
   ('s8', 'Santa Cruz Hardware', 'hardware', 'Santa Cruz', 'Alobo', 'Tools, paint and building materials', '0921 344 8890', '', false, false, false, 4.4, null),
   ('s9', 'Buenavista Laundry Hub', 'laundry', 'Buenavista', 'Bagacay', 'Wash, dry and fold, same day', '0918 127 6634', '', true, false, false, 4.7, null),
   ('s10', 'Poctoy Pasalubong', 'pasalubong', 'Torrijos', 'Poctoy', 'Souvenirs and sweets for the trip home', '0920 445 7712', 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a8/Poctoy_Pier_2014.jpg/1280px-Poctoy_Pier_2014.jpg', false, false, false, 4.6, 'poctoy@morion.market')
