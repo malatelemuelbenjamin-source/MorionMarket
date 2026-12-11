@@ -48,6 +48,10 @@ create table if not exists public.stores (
 );
 
 alter table public.stores add column if not exists phone text not null default '';
+-- Trust: the admin checks the documents and gives the badge.
+alter table public.stores add column if not exists verified boolean not null default false;
+alter table public.stores add column if not exists verify jsonb not null default '{}'::jsonb;
+alter table public.stores add column if not exists photos jsonb not null default '[]'::jsonb;
 
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
@@ -56,6 +60,9 @@ create table if not exists public.products (
   price int not null default 0,
   position int not null default 0
 );
+
+-- Each product can show the seller's own photo.
+alter table public.products add column if not exists photo text not null default '';
 
 create table if not exists public.reviews (
   id uuid primary key default gen_random_uuid(),
@@ -108,6 +115,63 @@ create table if not exists public.drivers (
   rating numeric(2,1) not null default 0,
   joined date not null default current_date
 );
+
+alter table public.riders add column if not exists verified boolean not null default false;
+alter table public.riders add column if not exists verify jsonb not null default '{}'::jsonb;
+alter table public.drivers add column if not exists verified boolean not null default false;
+alter table public.drivers add column if not exists verify jsonb not null default '{}'::jsonb;
+
+/* ---------- private documents ----------
+   The ID pictures, permits and selfies live in their own table.
+   A seller, rider or driver can read only their own rows. The admin reads all.
+   Nobody else can read a row, so no ID photo is public anymore.
+   The status and the badge stay in the stores, riders and drivers rows. */
+create table if not exists public.verification_docs (
+  owner_kind text not null check (owner_kind in ('store', 'rider', 'driver')),
+  owner_key text not null,
+  owner_email text not null default '',
+  doc_key text not null,
+  file_name text not null default '',
+  data text not null,
+  uploaded_at date not null default current_date,
+  primary key (owner_kind, owner_key, doc_key)
+);
+
+create index if not exists verification_docs_owner_idx
+  on public.verification_docs (owner_kind, owner_key);
+
+/* Older rows kept the pictures inside the public verify column. Remove them. */
+update public.stores set verify = verify - 'docs' where verify ? 'docs';
+update public.riders set verify = verify - 'docs' where verify ? 'docs';
+update public.drivers set verify = verify - 'docs' where verify ? 'docs';
+
+/* Only the owner account can give the verified badge. */
+create or replace function public.guard_verified()
+returns trigger
+language plpgsql
+as $$
+begin
+  if not public.is_admin() then
+    if tg_op = 'UPDATE' then
+      new.verified := old.verified;
+    else
+      new.verified := false;
+    end if;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists stores_guard_verified on public.stores;
+create trigger stores_guard_verified before insert or update on public.stores
+  for each row execute function public.guard_verified();
+
+drop trigger if exists riders_guard_verified on public.riders;
+create trigger riders_guard_verified before insert or update on public.riders
+  for each row execute function public.guard_verified();
+
+drop trigger if exists drivers_guard_verified on public.drivers;
+create trigger drivers_guard_verified before insert or update on public.drivers
+  for each row execute function public.guard_verified();
 
 /* ---------- COM Rider deliveries ---------- */
 create table if not exists public.deliveries (
@@ -259,6 +323,23 @@ create policy "drivers self write" on public.drivers
 create policy "drivers update" on public.drivers
   for update using (public.is_admin() or email = auth.jwt() ->> 'email')
   with check (public.is_admin() or email = auth.jwt() ->> 'email');
+
+-- verification documents: the admin and the owner of the file only
+alter table public.verification_docs enable row level security;
+
+drop policy if exists "verification docs read" on public.verification_docs;
+drop policy if exists "verification docs insert" on public.verification_docs;
+drop policy if exists "verification docs update" on public.verification_docs;
+drop policy if exists "verification docs delete" on public.verification_docs;
+create policy "verification docs read" on public.verification_docs
+  for select using (public.is_admin() or owner_email = auth.jwt() ->> 'email');
+create policy "verification docs insert" on public.verification_docs
+  for insert with check (public.is_admin() or owner_email = auth.jwt() ->> 'email');
+create policy "verification docs update" on public.verification_docs
+  for update using (public.is_admin() or owner_email = auth.jwt() ->> 'email')
+  with check (public.is_admin() or owner_email = auth.jwt() ->> 'email');
+create policy "verification docs delete" on public.verification_docs
+  for delete using (public.is_admin() or owner_email = auth.jwt() ->> 'email');
 
 -- deliveries
 drop policy if exists "deliveries read" on public.deliveries;

@@ -30,7 +30,15 @@ function viewSeller() {
   const role = roleOf(u);
   const store = myStore() || (role === 'admin' ? state.stores[0] : null);
   if (!store) {
-    if (role !== 'seller' && role !== 'admin') {
+    if (role === 'admin') {
+      return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
+        <p style="font-size:46px;margin:0">🛠️</p>
+        <h2>No store yet</h2>
+        <p style="color:var(--muted)">The market has no store. Approve a seller request, or add a store from the admin dashboard.</p>
+        <a class="btn" href="#/admin">Open the admin dashboard</a>
+      </div></section>`;
+    }
+    if (role !== 'seller') {
       return portalDenied('Seller portal', 'This portal is for approved store owners. Send a store request first.');
     }
     return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
@@ -69,22 +77,10 @@ function viewSeller() {
       ${statBox('sales', peso(sales))}
     </div>
 
+    ${verifyCard('store', store)}
+
     <div class="admin-grid">
-      <div class="panel">
-        <div class="block-head row" style="margin-bottom:10px">
-          <div><h2 style="margin:0">Products &amp; prices</h2><p>One product per row with its price.</p></div>
-          <button class="btn sm" data-prod="add" data-store="${store.id}">Add product</button>
-        </div>
-        <div class="rowlist">
-          ${(store.products || []).length ? store.products.map((p, i) => `<div class="mini">
-            <span class="thumb">${c.ico}</span>
-            <div><b>${esc(p[0])}</b><small>${peso(p[1])}</small></div>
-            <div class="spacer">
-              <button class="btn sm line" data-prod="edit" data-store="${store.id}" data-i="${i}">Edit</button>
-              <button class="btn sm line" data-prod="del" data-store="${store.id}" data-i="${i}">Delete</button>
-            </div></div>`).join('') : '<p style="color:var(--muted)">No product yet. Add your first one.</p>'}
-        </div>
-      </div>
+      ${productsPanel(store)}
 
       <div class="panel">
         <h2>Store settings</h2>
@@ -94,11 +90,15 @@ function viewSeller() {
           <p class="formnote">Buyers see this number in the store page and in the message window.</p>
           <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
           <input type="hidden" name="photo" id="sellerPhoto" value="${esc(store.photo)}">
-          <div class="photo-grid">
-            ${PHOTOS.map(p => `<button type="button" class="photo ${store.photo === p.src ? 'on' : ''}" data-spick="${p.src}">
-              <img src="${p.src}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
-            <button type="button" class="photo ${store.photo ? '' : 'on'}" data-spick="">
-              <span style="display:grid;place-items:center;height:70px;font-size:26px">🎭</span><span>Emoji cover</span></button>
+          <div class="upload-row">
+            <button type="button" class="btn sm line" data-upload="cover">📷 Upload a photo of my store</button>
+            <button type="button" class="btn sm line" data-spick="">Use an emoji cover</button>
+            <span class="formnote">Use your own photo. A photo from your phone is fine. We make it small.</span>
+          </div>
+          <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">My store gallery (up to 4)</p>
+          <div class="gallery small">
+            ${(store.photos || []).map((p, i) => `<div class="gphoto"><img src="${p}" alt="Store photo ${i + 1}"><button type="button" class="gx" data-delphoto="${i}" aria-label="Remove photo">×</button></div>`).join('')}
+            <button type="button" class="gadd" data-upload="gallery">＋ Add photo</button>
           </div>
           <label class="field"><span><input type="checkbox" name="paused" style="width:auto" ${store.paused ? 'checked' : ''}> Pause new orders (store stays visible)</span></label>
           <button class="btn" type="submit">Save settings</button>
@@ -120,34 +120,34 @@ function viewSeller() {
 }
 
 /* ================= RIDER ================= */
+/* Any signed-in account can apply. The application form is the first step for a new rider. */
+function riderApplyPage(u) {
+  return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
+    <h2>Become a Morion Rider</h2>
+    <p style="color:var(--muted);margin-top:0">Deliver market orders around Marinduque. Fee is kept by you. Admin reviews every application before the first job.</p>
+    <form id="riderApply">
+      <div class="grid2">
+        <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
+        <label class="field"><span>Mobile number</span><input name="phone" required placeholder="0917 000 0000"></label>
+        <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field"><span>Vehicle</span><select name="vehicle"><option>Motorcycle</option><option>Tricycle</option><option>Bicycle</option></select></label>
+        <label class="field"><span>Plate number</span><input name="plate" required placeholder="ND 1234"></label>
+      </div>
+      <p class="formnote">Rider fee goes straight to you. MorionMarket keeps ₱0 from the delivery fee. We send the answer to ${esc(u.email)}.</p>
+      <button class="btn" type="submit">Send application</button>
+    </form>
+  </div></section>`;
+}
+
 function viewRider() {
   const u = currentUser();
   if (!u) return portalGate('Rider portal', 'Sign in to take delivery jobs for MorionMarket.', 'New riders apply free. Admin checks every rider.');
   const role = roleOf(u);
-  if (!['rider', 'admin'].includes(role)) {
-    return portalDenied('Rider portal', 'Your account is not a rider account. Apply below and the admin will review you.');
-  }
   const rec = riderRecord(u.email);
   if (role === 'admin' && !rec) {
     return portalDenied('Rider portal', 'Admin view: this page shows the rider dashboard of a rider account.');
   }
-  if (!rec) {
-    return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
-      <h2>Become a Morion Rider</h2>
-      <p style="color:var(--muted);margin-top:0">Deliver market orders around Marinduque. Fee is kept by you. Admin reviews every application before the first job.</p>
-      <form id="riderApply">
-        <div class="grid2">
-          <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
-          <label class="field"><span>Mobile number</span><input name="phone" required placeholder="0917 000 0000"></label>
-          <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
-          <label class="field"><span>Vehicle</span><select name="vehicle"><option>Motorcycle</option><option>Tricycle</option><option>Bicycle</option></select></label>
-          <label class="field"><span>Plate number</span><input name="plate" required placeholder="ND 1234"></label>
-        </div>
-        <p class="formnote">Rider fee goes straight to you. MorionMarket keeps ₱0 from the delivery fee.</p>
-        <button class="btn" type="submit">Send application</button>
-      </form>
-    </div></section>`;
-  }
+  if (!rec) return riderApplyPage(u);
   if (rec.status !== 'approved') {
     return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
       <p style="font-size:44px;margin:0">${rec.status === 'declined' ? '😕' : '⏳'}</p>
@@ -157,6 +157,24 @@ function viewRider() {
         : 'The admin will check your details. You can take jobs once you are approved.'}</p>
       ${rec.status === 'declined' ? '<button class="btn" data-riderapply="1">Apply again</button>' : '<a class="btn line" href="#/">Back to the market</a>'}
     </div></section>`;
+  }
+
+  if (verifyOf(rec).status !== 'approved') {
+    return `<section class="block wrap">
+      <div class="acc-head">
+        <div>
+          <span class="kicker">Rider dashboard</span>
+          <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} 🛵</h2>
+          <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${esc(rec.vehicle)} · ${esc(rec.plate)}</p>
+        </div>
+        <div style="margin-left:auto">${verifyStatusBadge(rec)}</div>
+      </div>
+      <div class="panel" style="background:linear-gradient(120deg,#fff7ea,#fff)">
+        <h2 style="margin-top:0">Send your documents to start</h2>
+        <p style="color:var(--muted);margin-top:0">The admin checks every file. Delivery jobs open only after the ✔ badge is on. Your rider account is already approved.</p>
+      </div>
+      ${verifyCard('rider', rec)}
+    </section>`;
   }
 
   const mine = state.deliveries.filter(d => d.riderEmail === u.email);
@@ -171,7 +189,7 @@ function viewRider() {
         <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} 🛵</h2>
         <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${esc(rec.vehicle)} · ${esc(rec.plate)}</p>
       </div>
-      <div style="margin-left:auto"><span class="badge approved">approved rider</span></div>
+      <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="badge approved">approved rider</span>${verifyBadge(rec, 'Verified rider')}</div>
     </div>
 
     <div class="stats">
@@ -218,30 +236,33 @@ function viewRider() {
 }
 
 /* ================= SAKAY DRIVER ================= */
+/* Any signed-in account can apply as a Sakay driver. */
+function driverApplyPage(u) {
+  return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
+    <h2>Drive with COM Sakay</h2>
+    <p style="color:var(--muted);margin-top:0">Tricycle, habal-habal or van. Fees are kept by the driver. Admin reviews every application.</p>
+    <form id="driverApply" data-vehicle="${esc(vehOf(VEHICLES[0].key).key)}">
+      <div class="grid2">
+        <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
+        <label class="field"><span>Mobile number</span><input name="phone" required placeholder="0917 000 0000"></label>
+        <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field"><span>Vehicle</span><select name="vehicle">${VEHICLES.map(v => `<option value="${v.key}">${v.name}</option>`).join('')}</select></label>
+        <label class="field"><span>Plate number</span><input name="plate" required placeholder="TR 1234"></label>
+      </div>
+      <p class="formnote">We send the answer to ${esc(u.email)}.</p>
+      <button class="btn" type="submit">Send application</button>
+    </form>
+  </div></section>`;
+}
+
 function viewDrive() {
   const u = currentUser();
   if (!u) return portalGate('Sakay driver portal', 'Sign in to take ride bookings as a driver.', 'New drivers apply free. Admin checks every driver.');
   const role = roleOf(u);
-  if (!['driver', 'admin'].includes(role)) {
-    return portalDenied('Sakay driver portal', 'Your account is not a driver account. Apply on the COM Sakay page.');
-  }
   const rec = driverRecord(u.email);
   if (!rec) {
     if (role === 'admin') return portalDenied('Sakay driver portal', 'Admin view: this page shows the driver dashboard of a driver account.');
-    return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
-      <h2>Drive with COM Sakay</h2>
-      <p style="color:var(--muted);margin-top:0">Tricycle, habal-habal or van. Fees are kept by the driver. Admin reviews every application.</p>
-      <form id="driverApply" data-vehicle="${esc(vehOf(VEHICLES[0].key).key)}">
-        <div class="grid2">
-          <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
-          <label class="field"><span>Mobile number</span><input name="phone" required placeholder="0917 000 0000"></label>
-          <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
-          <label class="field"><span>Vehicle</span><select name="vehicle">${VEHICLES.map(v => `<option value="${v.key}">${v.name}</option>`).join('')}</select></label>
-          <label class="field"><span>Plate number</span><input name="plate" required placeholder="TR 1234"></label>
-        </div>
-        <button class="btn" type="submit">Send application</button>
-      </form>
-    </div></section>`;
+    return driverApplyPage(u);
   }
   if (rec.status !== 'approved') {
     return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
@@ -252,6 +273,24 @@ function viewDrive() {
         : 'The admin will check your details. You can take rides once you are approved.'}</p>
       ${rec.status === 'declined' ? '<button class="btn" data-driverapply="1">Apply again</button>' : '<a class="btn line" href="#/sakay">Back to COM Sakay</a>'}
     </div></section>`;
+  }
+
+  if (verifyOf(rec).status !== 'approved') {
+    return `<section class="block wrap">
+      <div class="acc-head">
+        <div>
+          <span class="kicker">Sakay driver dashboard</span>
+          <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} ${vehOf(rec.vehicle).ico}</h2>
+          <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${esc(vehOf(rec.vehicle).name)} · ${esc(rec.plate)}</p>
+        </div>
+        <div style="margin-left:auto">${verifyStatusBadge(rec)}</div>
+      </div>
+      <div class="panel" style="background:linear-gradient(120deg,#fff7ea,#fff)">
+        <h2 style="margin-top:0">Send your documents to start</h2>
+        <p style="color:var(--muted);margin-top:0">The admin checks your license and the OR/CR. Ride bookings open only after the ✔ badge is on.</p>
+      </div>
+      ${verifyCard('driver', rec)}
+    </section>`;
   }
 
   const v = vehOf(rec.vehicle);
@@ -267,7 +306,7 @@ function viewDrive() {
         <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} ${v.ico}</h2>
         <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${v.name} · ${esc(rec.plate)}</p>
       </div>
-      <div style="margin-left:auto"><span class="badge approved">approved driver</span></div>
+      <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="badge approved">approved driver</span>${verifyBadge(rec, 'Verified driver')}</div>
     </div>
 
     <div class="stats">
@@ -355,6 +394,11 @@ function viewSakay() {
           </div>
         </div>
         <div class="panel">
+          <h2>On the map</h2>
+          <div class="map" data-map="route"></div>
+          <p class="formnote">Map © OpenStreetMap contributors. The line follows the town centers.</p>
+        </div>
+        <div class="panel">
           <h2>Drive with COM Sakay</h2>
           <p style="color:var(--muted);margin-top:0">Use your tricycle, habal-habal or van. Keep every fare.</p>
           ${roleOf(currentUser()) === 'driver' ? '<a class="btn" href="#/drive">Open driver portal</a>'
@@ -398,6 +442,11 @@ function viewDeliver(params) {
       </div>
       <div>
         <div class="panel">
+          <h2>On the map</h2>
+          <div class="map" data-map="drop"></div>
+          <p class="formnote">Map © OpenStreetMap contributors.</p>
+        </div>
+        <div class="panel">
           <h2>How it works</h2>
           <ol class="steps">
             <li><b>Send the order.</b> Pick a store and your address.</li>
@@ -427,6 +476,7 @@ function sakayUpdateFare() {
   const km = from === to ? 3 : townKm(from, to);
   $('#sakayKm').textContent = km + ' km';
   $('#sakayFare').textContent = peso(rideFare(v, from, to));
+  if (typeof mountMaps === 'function') mountMaps();
 }
 
 function deliverUpdateFee() {
@@ -435,6 +485,7 @@ function deliverUpdateFee() {
   const s = state.stores.find(x => x.id === form.storeId.value);
   const fee = s ? deliveryFee(s.town, form.town.value) : 25;
   $('#deliverFee').textContent = peso(fee);
+  if (typeof mountMaps === 'function') mountMaps();
 }
 
 function portalMounted() {
@@ -549,40 +600,6 @@ document.addEventListener('click', e => {
     const [a, b] = route.dataset.route.split('|');
     const form = $('#sakayBook');
     if (form) { form.from.value = a; form.to.value = b; sakayUpdateFare(); }
-    return;
-  }
-
-  // seller products
-  const prod = t.closest('[data-prod]');
-  if (prod) {
-    e.preventDefault();
-    const s = state.stores.find(x => x.id === prod.dataset.store);
-    if (!s) return;
-    const i = prod.dataset.i != null ? Number(prod.dataset.i) : -1;
-    const act = prod.dataset.prod;
-    if (act === 'del') {
-      if (confirm('Delete this product?')) {
-        s.products.splice(i, 1); save(); render(); toast('Product deleted.');
-      }
-      return;
-    }
-    const p = i >= 0 ? s.products[i] : ['', ''];
-    openModal(`<div class="modal-body">
-      <h3>${i >= 0 ? 'Edit product' : 'Add product'}</h3>
-      <form id="prodForm" data-store="${s.id}" data-i="${i}">
-        <label class="field"><span>Product name</span><input name="name" required value="${esc(p[0])}"></label>
-        <label class="field"><span>Price (₱)</span><input name="price" type="number" min="0" required value="${p[1] !== '' ? esc(p[1]) : ''}"></label>
-        <div class="modal-actions"><button class="btn" type="submit">Save</button></div>
-      </form></div>`, false);
-    $('#prodForm').addEventListener('submit', ev => {
-      ev.preventDefault();
-      const fd = new FormData(ev.target);
-      const name = String(fd.get('name')).trim();
-      const price = Number(fd.get('price')) || 0;
-      if (i >= 0) s.products[i] = [name, price];
-      else s.products.push([name, price]);
-      save(); closeModal(); render(); toast('Product saved.', 'ok');
-    });
     return;
   }
 

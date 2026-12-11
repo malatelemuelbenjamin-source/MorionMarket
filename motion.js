@@ -1,0 +1,28 @@
+// MorionMarket — page motion.
+// A short entrance for each page, and a small stagger for the blocks on it.
+// The CSS does the work. This file only restarts the entrance and sets the delay.
+
+(function () {
+  const view = document.getElementById('view');
+  if (!view) return;
+
+  function enter() {
+    view.classList.remove('view-in');
+    void view.offsetWidth; // restart the entrance animation
+    view.classList.add('view-in');
+  }
+
+  function stagger() {
+    const blocks = view.querySelectorAll('.panel, .store, .mini, .admin-item, .statbox, .review');
+    blocks.forEach((el, i) => el.style.setProperty('--d', String(Math.min(i, 8))));
+  }
+
+  enter();
+  stagger();
+
+  // The router and the admin tabs replace the page content. Watch for that.
+  new MutationObserver(list => {
+    if (list.some(m => m.target === view)) enter();
+    stagger();
+  }).observe(view, { childList: true, subtree: true });
+})();

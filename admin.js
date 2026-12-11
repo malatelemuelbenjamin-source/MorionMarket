@@ -19,6 +19,7 @@ function viewAdmin() {
     <div class="tabbar" id="admTabs">
       <button class="tab" data-tab="overview">Overview</button>
       <button class="tab" data-tab="requests">Requests <span id="reqCount">${state.requests.filter(r => r.status === 'pending').length}</span></button>
+      <button class="tab" data-tab="verify">Verification <span id="verCount"></span></button>
       <button class="tab" data-tab="stores">Stores</button>
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
       <button class="tab" data-tab="design">Site design</button>
@@ -38,8 +39,11 @@ function paintAdmin() {
   $$('#admTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === adminTab));
   const rc = $('#reqCount');
   if (rc) rc.textContent = state.requests.filter(r => r.status === 'pending').length;
+  const vc = $('#verCount');
+  if (vc) vc.textContent = pendingVerifyCount();
   panel.innerHTML = adminTab === 'overview' ? admOverview()
     : adminTab === 'requests' ? admRequests()
+    : adminTab === 'verify' ? admVerify()
     : adminTab === 'stores' ? admStores()
     : adminTab === 'ops' ? admOps()
     : adminTab === 'design' ? admDesign()
@@ -137,7 +141,7 @@ function appSection(title, list, kind) {
       ${list.length ? list.map(a => `<div class="admin-item">
         <span class="thumb">${kind === 'rider' ? '🛵' : vehOf(a.vehicle).ico}</span>
         <div class="info">
-          <b>${esc(a.name)}</b> <span class="badge ${a.status}">${esc(a.status)}</span>
+          <b>${esc(a.name)}</b> <span class="badge ${a.status}">${esc(a.status)}</span> ${verifyStatusBadge(a)}
           <p>${esc(a.email)} · ${esc(a.phone)}</p>
           <p>${esc(a.town)} · ${esc(kind === 'rider' ? a.vehicle : vehOf(a.vehicle).name)} · ${esc(a.plate)} · joined ${esc(a.joined)}</p>
           ${a.reason ? `<p>Reason: ${esc(a.reason)}</p>` : ''}
@@ -147,6 +151,44 @@ function appSection(title, list, kind) {
           ${a.status !== 'declined' ? `<button class="btn sm bad" data-adm="declineapp" data-kind="${kind}" data-email="${esc(a.email)}">Decline</button>` : ''}
         </div>
       </div>`).join('') : '<p style="color:var(--muted)">No application yet.</p>'}
+    </div>
+  </div>`;
+}
+
+/* ---------- verification ---------- */
+function pendingVerifyCount() {
+  return state.stores.filter(s => verifyOf(s).status === 'pending').length
+    + state.riders.filter(r => verifyOf(r).status === 'pending').length
+    + state.drivers.filter(r => verifyOf(r).status === 'pending').length;
+}
+
+function admVerify() {
+  const rank = st => (st === 'pending' ? 0 : st === 'approved' ? 1 : st === 'rejected' ? 2 : 3);
+  const stores = state.stores.slice().sort((a, b) => rank(verifyOf(a).status) - rank(verifyOf(b).status));
+  const riders = state.riders.slice().sort((a, b) => rank(verifyOf(a).status) - rank(verifyOf(b).status));
+  const drivers = state.drivers.slice().sort((a, b) => rank(verifyOf(a).status) - rank(verifyOf(b).status));
+  return `<div class="panel">
+    <h2>Verification centre</h2>
+    <p class="hint">The owner of the platform gives the ✔ badge. A store or rider with a badge has a complete file, and you checked it. Pending files show first.</p>
+    <div class="vbar" style="margin:10px 0 4px"><i style="width:${Math.min(100, pendingVerifyCount() * 12)}%"></i></div>
+    <p class="vhint">${pendingVerifyCount()} file set${pendingVerifyCount() === 1 ? '' : 's'} waiting for you</p>
+  </div>
+  <div class="panel">
+    <h2>Stores</h2>
+    <div class="admin-list">
+      ${stores.map(s => adminVerifyList('store', s, `${catOf(s.cat).name} · ${s.barangay}, ${s.town}${s.ownerEmail ? ' · ' + s.ownerEmail : ' · no owner account'}`)).join('')}
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Riders (COM Rider)</h2>
+    <div class="admin-list">
+      ${riders.map(r => adminVerifyList('rider', r, `${r.town} · ${r.vehicle} · ${r.plate} · ${r.email}`)).join('') || '<p style="color:var(--muted)">No rider yet.</p>'}
+    </div>
+  </div>
+  <div class="panel">
+    <h2>Sakay drivers</h2>
+    <div class="admin-list">
+      ${drivers.map(r => adminVerifyList('driver', r, `${r.town} · ${vehOf(r.vehicle).name} · ${r.plate} · ${r.email}`)).join('') || '<p style="color:var(--muted)">No driver yet.</p>'}
     </div>
   </div>`;
 }
@@ -162,7 +204,7 @@ function admStores() {
       ${state.stores.map(s => `<div class="admin-item">
         <span class="thumb" ${s.photo ? `style="background-image:url('${esc(s.photo)}')"` : ''}>${s.photo ? '' : catOf(s.cat).ico}</span>
         <div class="info">
-          <b>${esc(s.name)}</b>
+          <b>${esc(s.name)}</b> ${verifyBadge(s)}
           <span class="badge ${s.hidden ? 'hidden' : 'live'}">${s.hidden ? 'hidden' : 'live'}</span>
           ${s.featured ? '<span class="badge approved">featured</span>' : ''}
           <p>${esc(catOf(s.cat).name)} · ${esc(s.barangay)}, ${esc(s.town)} · ${storeRating(s).toFixed(1)}★</p>
@@ -171,8 +213,10 @@ function admStores() {
         </div>
         <div class="acts">
           <button class="btn sm" data-adm="editstore" data-id="${s.id}">Edit</button>
+          <button class="btn sm line" data-admproducts="${s.id}">Products</button>
           <button class="btn sm line" data-adm="togglefeature" data-id="${s.id}">${s.featured ? 'Unfeature' : 'Feature'}</button>
           <button class="btn sm line" data-adm="togglehide" data-id="${s.id}">${s.hidden ? 'Show' : 'Hide'}</button>
+          <button class="btn sm ${isVerified(s) ? 'line' : 'ok'}" data-vbadge="${isVerified(s) ? 'off' : 'on'}" data-kind="store" data-key="${s.id}">${isVerified(s) ? 'Remove badge' : 'Give badge'}</button>
           <button class="btn sm bad" data-adm="delstore" data-id="${s.id}">Delete</button>
         </div>
       </div>`).join('')}
@@ -244,7 +288,8 @@ function admDesign() {
           ${PHOTOS.map(p => `<button type="button" class="photo ${s.heroPhotos.includes(p.src) ? 'on' : ''}" data-photo-hero="${p.src}">
             <img src="${p.src}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
         </div>
-        <p class="formnote">Tap a photo to add or remove it from the hero.</p>
+        <button type="button" class="btn sm line" data-upload="hero">📷 Upload my own hero photo</button>
+        <p class="formnote">Tap a photo to add or remove it from the hero. An uploaded photo is added to the rotation. Three is the limit.</p>
       </div>
     </div>
     <div class="modal-actions" style="justify-content:flex-start">
@@ -347,6 +392,7 @@ function storeForm(s) {
         <textarea name="products" placeholder="Pork belly (1 kg) | 260">${esc((s && s.products ? s.products : []).map(p => `${p[0]} | ${p[1]}`).join('\n'))}</textarea></label>
       <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
       <input type="hidden" name="photo" id="photoInput" value="${esc(src)}">
+      <button type="button" class="btn sm line" id="storePhotoUp" style="margin-bottom:8px">📷 Upload a cover photo</button>
       <div class="photo-grid">
         ${PHOTOS.map(p => `<button type="button" class="photo ${src === p.src ? 'on' : ''}" data-pick="${p.src}">
           <img src="${p.src}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
@@ -373,12 +419,30 @@ function openStoreForm(id) {
     $$('[data-pick]').forEach(b => b.classList.toggle('on', b === btn));
   }));
   $('#formCancel').addEventListener('click', closeModal);
+  $('#storePhotoUp').addEventListener('click', async () => {
+    const file = await pickImage('environment');
+    if (!file) return;
+    try {
+      const data = await shrinkImage(file, 1200, 0.62);
+      $('#photoInput').value = data;
+      $$('[data-pick]').forEach(b => b.classList.remove('on'));
+      toast('Cover photo ready. Tap Save store.', 'ok');
+    } catch (err) {
+      toast(err.message || 'That photo could not be read.', 'bad');
+    }
+  });
   $('#storeForm').addEventListener('submit', e => {
     e.preventDefault();
     const f = e.target;
     const fd = new FormData(f);
+    const existing = f.dataset.id ? state.stores.find(x => x.id === f.dataset.id) : null;
+    const oldList = existing ? (existing.products || []) : [];
+    // Keep the photo of each product that is still in the list.
     const products = String(fd.get('products') || '').split('\n').map(line => line.split('|').map(x => x.trim()))
-      .filter(a => a[0]).map(a => [a[0], Number(a[1]) || 0]);
+      .filter(a => a[0]).map(a => {
+        const old = oldList.find(p => String(p[0]).toLowerCase() === a[0].toLowerCase());
+        return [a[0], Number(a[1]) || 0, old ? (old[2] || '') : ''];
+      });
     const data = {
       name: String(fd.get('name')).trim(),
       cat: String(fd.get('cat')),
@@ -391,7 +455,6 @@ function openStoreForm(id) {
       hidden: !!fd.get('hidden'),
       products
     };
-    const existing = f.dataset.id && state.stores.find(x => x.id === f.dataset.id);
     if (existing) { Object.assign(existing, data); toast('Store updated.', 'ok'); }
     else {
       state.stores.push({ id: uid('s'), rating: 4.5, reviews: [], ...data });

@@ -1,0 +1,239 @@
+/* MorionMarket — product cards, the moving photo strip and the store cover. */
+
+/* ---------- store cover: slow, soft zoom ---------- */
+.cover-anim { animation: coverZoom 20s ease-in-out infinite alternate; }
+@keyframes coverZoom {
+  from { transform: scale(1); }
+  to { transform: scale(1.08); }
+}
+
+/* ---------- product cards ---------- */
+.pgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.pcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  animation: pcardIn .5s cubic-bezier(.2, .7, .3, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 55ms);
+  transition: transform .28s ease, box-shadow .28s ease, border-color .28s ease;
+}
+.pcard:hover {
+  transform: translateY(-6px) rotate(-.5deg);
+  border-color: rgba(176, 32, 47, .35);
+  box-shadow: 0 18px 32px -20px rgba(58, 10, 18, .6);
+}
+@keyframes pcardIn {
+  from { opacity: 0; transform: translateY(14px) scale(.97); }
+  to { opacity: 1; transform: none; }
+}
+
+.pimg {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #fdf1e2, #f7e0cb);
+}
+.pimg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform .55s ease;
+}
+.pcard:hover .pimg img { transform: scale(1.09); }
+
+.pemoji {
+  font-size: 40px;
+  animation: pBob 3.6s ease-in-out infinite;
+}
+@keyframes pBob {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-6px) rotate(3deg); }
+}
+
+.pbody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  padding: 10px 12px 12px;
+}
+.pbody h3 {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+.pfoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+}
+.pprice {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #fdf1e2;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 800;
+}
+.porder {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  white-space: nowrap;
+}
+.porder:hover { text-decoration: underline; }
+
+/* light sweep on hover */
+.pshine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, .55) 50%, transparent 60%);
+  transform: translateX(-120%);
+}
+.pcard:hover .pshine { animation: pSweep .9s ease; }
+@keyframes pSweep { to { transform: translateX(120%); } }
+
+/* ---------- the moving photo strip ---------- */
+.pshow {
+  position: relative;
+  height: 142px;
+  max-width: 100%;
+  overflow: hidden;
+  margin: 12px 0 2px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff7ea;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent);
+}
+.ptrack {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  width: max-content;
+  animation: pSlide 40s linear infinite;
+}
+.pshow:hover .ptrack { animation-play-state: paused; }
+@keyframes pSlide {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.phalf {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+}
+.pslide {
+  flex: 0 0 118px;
+  width: 118px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.pslide img {
+  display: block;
+  width: 100%;
+  height: 86px;
+  object-fit: cover;
+}
+.pslide span {
+  display: block;
+  padding: 6px 8px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A grid item must be allowed to shrink, or the strip pushes the page wide. */
+.two > .panel { min-width: 0; }
+
+/* ---------- the manage list (seller and admin) ---------- */
+.prow-list { display: grid; gap: 8px; }
+.prow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.pthumb {
+  flex: 0 0 46px;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #fdf1e2;
+  font-size: 22px;
+}
+.pthumb img { width: 100%; height: 100%; object-fit: cover; }
+.pinfo { display: flex; flex-direction: column; min-width: 0; }
+.pinfo b { font-size: 13.5px; }
+.pinfo small { color: var(--muted); }
+.pacts {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ---------- empty market ---------- */
+.empty-market {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.em-art {
+  flex: 0 0 auto;
+  width: 96px;
+  height: 96px;
+  display: grid;
+  place-items: center;
+  border-radius: 26px;
+  background: linear-gradient(140deg, #fdf1e2, #f6dcc4);
+  font-size: 46px;
+  animation: emFloat 4.5s ease-in-out infinite;
+}
+@keyframes emFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+@media (max-width: 640px) {
+  .pgrid { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 10px; }
+  .pemoji { font-size: 34px; }
+  .pshow { height: 128px; }
+  .pslide { flex-basis: 104px; width: 104px; }
+  .pslide img { height: 76px; }
+  .empty-market { flex-direction: column; align-items: flex-start; }
+  .em-art { width: 72px; height: 72px; border-radius: 20px; font-size: 34px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-anim, .pcard, .pemoji, .ptrack, .em-art, .pcard:hover .pshine { animation: none; }
+  .pcard:hover { transform: none; }
+  .pcard:hover .pimg img { transform: none; }
+}

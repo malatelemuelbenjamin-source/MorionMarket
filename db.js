@@ -9,6 +9,7 @@ window.MMDB = (function () {
   let pushTimer = null;
   let pushing = false;
   let pendingPush = false;
+  let lastDocsSig = '';
 
   const cfg = () => window.MM_CONFIG || {};
   const hasKeys = () => !!(cfg().SUPABASE_URL && cfg().SUPABASE_ANON_KEY);
@@ -32,15 +33,25 @@ window.MMDB = (function () {
     return true;
   }
 
+  // The public rows keep only the status of the check. The pictures live in
+  // verification_docs, a table that only the admin and the owner can read.
+  function publicVerify(v) {
+    const o = Object.assign({ status: 'none' }, v || {});
+    delete o.docs;
+    return o;
+  }
+
   function mapStore(r, products, reviews) {
     return {
       id: r.id, name: r.name, cat: r.cat, town: r.town, barangay: r.barangay || '',
       tagline: r.tagline || '', phone: r.phone || '', photo: r.photo || '',
       featured: !!r.featured, hidden: !!r.hidden, paused: !!r.paused,
+      verified: !!r.verified, verify: publicVerify(r.verify),
+      photos: Array.isArray(r.photos) ? r.photos : [],
       rating: Number(r.rating) || 0, ownerEmail: r.owner_email || '',
       products: products.filter(p => p.store_id === r.id)
         .sort((a, b) => (a.position || 0) - (b.position || 0))
-        .map(p => [p.name, Number(p.price)]),
+        .map(p => [p.name, Number(p.price), p.photo || '']),
       reviews: reviews.filter(v => v.store_id === r.id).map(v => ({
         by: v.by_name, stars: v.stars, text: v.text, date: v.created_at
       }))
@@ -73,12 +84,14 @@ window.MMDB = (function () {
     state.riders = riders.map(r => ({
       email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
       plate: r.plate, status: r.status, reason: r.reason || '',
-      rating: Number(r.rating) || 0, joined: r.joined
+      rating: Number(r.rating) || 0, joined: r.joined,
+      verified: !!r.verified, verify: publicVerify(r.verify)
     }));
     state.drivers = drivers.map(r => ({
       email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
       plate: r.plate, status: r.status, reason: r.reason || '',
-      rating: Number(r.rating) || 0, joined: r.joined
+      rating: Number(r.rating) || 0, joined: r.joined,
+      verified: !!r.verified, verify: publicVerify(r.verify)
     }));
     state.deliveries = deliveries.map(d => ({
       id: d.id, storeId: d.store_id, storeName: d.store_name, buyerEmail: d.buyer_email,
@@ -92,6 +105,27 @@ window.MMDB = (function () {
       status: r.status, driverEmail: r.driver_email, date: r.created_at
     }));
     state.favorites = favorites.map(f => ({ email: f.user_email, id: f.store_id }));
+
+    // Documents: the database sends only the rows this account may read.
+    // The admin gets every row. A seller, rider or driver gets only their own.
+    let docs = [];
+    try {
+      const res = await client.from('verification_docs').select('*');
+      if (res.error) console.warn('MorionMarket: documents not ready', res.error.message);
+      else docs = res.data || [];
+    } catch (e) { /* the table is not created yet */ }
+    const attachDocs = (kind, key, rec) => {
+      rec.verify = rec.verify || { status: 'none' };
+      rec.verify.docs = {};
+      docs.filter(d => d.owner_kind === kind && d.owner_key === key).forEach(d => {
+        rec.verify.docs[d.doc_key] = {
+          name: d.file_name || 'photo.jpg', data: d.data || '', at: d.uploaded_at || ''
+        };
+      });
+    };
+    state.stores.forEach(s => attachDocs('store', s.id, s));
+    state.riders.forEach(r => attachDocs('rider', r.email, r));
+    state.drivers.forEach(r => attachDocs('driver', r.email, r));
 
     // People list: profiles plus the emails we can see in the data.
     const people = new Map();
@@ -166,13 +200,17 @@ window.MMDB = (function () {
     if (pushing) { pendingPush = true; return; }
     pushing = true;
     try {
+      const me = s.session && s.session.email;
+      const admin = isAdminEmail(me);
       const storeIds = s.stores.map(x => x.id);
       await client.from('site_settings').upsert({ id: 1, data: s.site });
 
       await client.from('stores').upsert(s.stores.map(x => ({
         id: x.id, name: x.name, cat: x.cat, town: x.town, barangay: x.barangay,
         tagline: x.tagline, phone: x.phone || '', photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
-        paused: !!x.paused, rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null
+        paused: !!x.paused, rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null,
+        verified: !!x.verified, verify: publicVerify(x.verify),
+        photos: Array.isArray(x.photos) ? x.photos : []
       })));
       if (storeIds.length) {
         await client.from('stores').delete().not('id', 'in', idList(storeIds));
@@ -186,7 +224,8 @@ window.MMDB = (function () {
       const reviews = [];
       s.stores.forEach(x => {
         (x.products || []).forEach((p, i) => products.push({
-          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: i
+          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: i,
+          photo: p[2] || ''
         }));
         (x.reviews || []).forEach(v => reviews.push({
           store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
@@ -208,13 +247,51 @@ window.MMDB = (function () {
       await client.from('riders').upsert(s.riders.map(r => ({
         email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
         plate: r.plate, status: r.status, reason: r.reason || '',
-        rating: Number(r.rating) || 0, joined: r.joined
+        rating: Number(r.rating) || 0, joined: r.joined,
+        verified: !!r.verified, verify: publicVerify(r.verify)
       })));
       await client.from('drivers').upsert(s.drivers.map(r => ({
         email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
         plate: r.plate, status: r.status, reason: r.reason || '',
-        rating: Number(r.rating) || 0, joined: r.joined
+        rating: Number(r.rating) || 0, joined: r.joined,
+        verified: !!r.verified, verify: publicVerify(r.verify)
       })));
+
+      // The files go to their own table, one row per file.
+      // A seller or rider can write only their own rows. The admin can write all.
+      if (me) {
+        const docRows = (kind, key, ownerEmail, rec) => {
+          const list = (rec.verify && rec.verify.docs) || {};
+          return Object.keys(list).map(k => ({
+            owner_kind: kind, owner_key: key, owner_email: ownerEmail || '',
+            doc_key: k, file_name: list[k].name || '', data: list[k].data || '',
+            uploaded_at: list[k].at || new Date().toISOString().slice(0, 10)
+          })).filter(d => d.data && (admin || d.owner_email === me));
+        };
+        const rows = [];
+        s.stores.forEach(x => rows.push(...docRows('store', x.id, x.ownerEmail, x)));
+        s.riders.forEach(r => rows.push(...docRows('rider', r.email, r.email, r)));
+        s.drivers.forEach(r => rows.push(...docRows('driver', r.email, r.email, r)));
+        const sig = rows.map(d => d.owner_kind + '|' + d.owner_key + '|' + d.doc_key + '|' + d.data).join(';');
+        if (sig !== lastDocsSig) {
+          try {
+            // Save the current files first. Then remove the rows that are gone.
+            if (rows.length) await client.from('verification_docs').upsert(rows);
+            const keep = new Set(rows.map(d => d.owner_kind + '|' + d.owner_key + '|' + d.doc_key));
+            let mine = client.from('verification_docs').select('owner_kind,owner_key,doc_key');
+            if (!admin) mine = mine.eq('owner_email', me);
+            const { data: have } = await mine;
+            for (const old of have || []) {
+              if (keep.has(old.owner_kind + '|' + old.owner_key + '|' + old.doc_key)) continue;
+              await client.from('verification_docs').delete()
+                .eq('owner_kind', old.owner_kind).eq('owner_key', old.owner_key).eq('doc_key', old.doc_key);
+            }
+            lastDocsSig = sig;
+          } catch (err) {
+            console.warn('MorionMarket: document sync skipped', err && err.message);
+          }
+        }
+      }
 
       await client.from('deliveries').upsert(s.deliveries.map(d => ({
         id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
@@ -235,7 +312,6 @@ window.MMDB = (function () {
         await client.from('rides').delete().not('id', 'in', idList(s.rides.map(r => r.id)));
       }
 
-      const me = s.session && s.session.email;
       if (me) {
         await client.from('favorites').delete().eq('user_email', me);
         const mine = s.favorites.filter(f => f.email === me);

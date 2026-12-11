@@ -1,0 +1,66 @@
+/* MorionMarket — verified badge, document upload, photo gallery and the map. */
+
+.vbadge{display:inline-flex;align-items:center;gap:4px;background:linear-gradient(135deg,#159a5b,#0a7a45);color:#fff;
+  font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;white-space:nowrap;letter-spacing:.02em;
+  box-shadow:0 2px 6px rgba(10,122,69,.25)}
+.vbadge::before{content:"✔";font-size:10px;line-height:1}
+.tagrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+
+.vcard{margin-bottom:16px;border-color:#e3d3c1}
+.vnote{font-size:13.5px;margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#f7f5f2;color:var(--ink)}
+.vnote.ok{background:#e9f8ef;color:#0a6a3d}
+.vnote.pend{background:#fff5da;color:#7a5200}
+.vnote.bad{background:#fdeaea;color:#a12020}
+.vbar{height:8px;background:#efe7de;border-radius:999px;overflow:hidden}
+.vbar i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--brand));border-radius:999px;transition:width .25s}
+.vhint{font-size:12px;color:var(--muted);margin:6px 0 12px}
+
+.doclist{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.docrow{display:flex;gap:10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:#fff;flex-wrap:wrap}
+.dthumb{width:52px;height:52px;flex:0 0 52px;border-radius:9px;background:#f6f1ea;display:grid;place-items:center;font-size:22px;overflow:hidden}
+.dthumb img{width:100%;height:100%;object-fit:cover}
+.dinfo{flex:1;min-width:150px}
+.dinfo b{display:block;font-size:13.5px;line-height:1.35}
+.dinfo small{color:var(--muted);font-size:12px}
+.req{background:#fde8d6;color:var(--brand);font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;margin-left:4px;text-transform:uppercase}
+.opt{background:#eef2f0;color:#4c6b5c;font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;margin-left:4px;text-transform:uppercase}
+.dacts{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.docbig{width:100%;max-height:70vh;object-fit:contain;border-radius:12px;background:#f6f1ea;display:block;margin:6px 0 10px}
+
+.vsummary{border:1px solid #cfe9d9;background:#f2fbf5;border-radius:12px;padding:12px 14px;font-size:13px}
+.vsummary b{color:#0a6a3d}
+.vsummary ul{margin:8px 0 4px;padding-left:18px;color:var(--muted);font-size:12.5px}
+.vsummary small{color:var(--muted)}
+.docmini{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.dmini{border:1px solid var(--line);border-radius:8px;background:#fff;padding:0;overflow:hidden;width:88px;cursor:zoom-in;font-family:inherit}
+.dmini img{width:100%;height:56px;object-fit:cover;display:block}
+.dmini span{display:block;font-size:9.5px;color:var(--muted);padding:3px;line-height:1.2}
+.vitem{align-items:flex-start}
+
+.upload-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:2px 0 12px}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:14px 0}
+.gallery img{width:100%;height:150px;object-fit:cover;border-radius:14px;cursor:zoom-in;border:1px solid var(--line);background:#f6f1ea}
+.gallery.small{grid-template-columns:repeat(auto-fill,minmax(90px,1fr));margin:6px 0 12px}
+.gallery.small img{height:86px;border-radius:10px}
+.gphoto{position:relative}
+.gx{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:50%;border:0;background:rgba(0,0,0,.62);color:#fff;font-size:14px;line-height:1;cursor:pointer;padding:0}
+.gadd{height:86px;border:2px dashed var(--line);border-radius:10px;background:#fff;color:var(--muted);font-size:12px;cursor:pointer;font-family:inherit}
+
+.map{height:340px;border-radius:16px;border:1px solid var(--line);background:#eef3ee;position:relative;isolation:isolate}
+.map .leaflet-container{font-family:inherit;border-radius:16px}
+.mmpin{display:grid;place-items:center}
+.mmpin span{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--brand);color:#fff;
+  font-size:13px;box-shadow:0 3px 8px rgba(0,0,0,.3);border:2px solid #fff}
+.mmpin.ok span{background:#0a7a45}
+.mmpin.town span{background:var(--gold);color:#3a0a12;width:26px;height:26px}
+.mpop{font-family:'Poppins',system-ui,sans-serif;min-width:170px}
+.mpop b{display:block;font-size:14px;color:#2b2320}
+.mpop small{display:block;color:#666;font-size:11.5px;margin-top:2px}
+.mpop .mpok{color:#0a7a45;font-weight:700}
+.mpop .btn{margin-top:8px}
+
+@media (max-width:560px){
+  .map{height:260px}
+  .dacts{margin-left:0;width:100%}
+  .gallery img{height:120px}
+}

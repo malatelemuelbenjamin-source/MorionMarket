@@ -10,7 +10,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Merriweather:wght@700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 <link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="trust.css?v=1">
+<link rel="stylesheet" href="shop.css?v=3">
+<link rel="stylesheet" href="design.css?v=4">
 <link rel="stylesheet" href="phone.css?v=1">
 </head>
 <body>
@@ -36,6 +40,7 @@
       <a href="#/stores?deals=1">Deals</a>
       <a href="#/sakay">Sakay</a>
       <a href="#/deliver">Deliver</a>
+      <a href="#/map">Map</a>
       <button class="link" id="navSell">Sell</button>
       <span id="authSlot"></span>
     </nav>
@@ -52,7 +57,7 @@
     </div>
     <div>
       <h4>Membership</h4>
-      <p class="membership"><b>₱99 / month</b><br>GCash · <span id="footGcash">0917 000 0000</span></p>
+      <p class="membership"><b>₱99 / month</b><br>GCash · <span id="footGcash">ask the admin</span></p>
       <button class="btn sun sm" id="footSell">Open my online stall</button>
     </div>
     <div>
@@ -63,6 +68,7 @@
         <li><a href="#/sakay">Book a COM Sakay ride</a></li>
         <li><a href="#/rider">Become a COM Rider</a></li>
         <li><a href="#/drive">Drive with COM Sakay</a></li>
+        <li><a href="#/map">Map of the market</a></li>
         <li><button class="link" id="footSignin">Sign in</button></li>
         <li><a href="#/">Back to home</a></li>
       </ul>
@@ -71,7 +77,6 @@
   <div class="wrap foot-note">
     <p id="footNote">Demo mode: data is saved in this browser only. Password sign-in here is not secure.</p>
     <p>Photos from Wikimedia Commons: <a href="https://commons.wikimedia.org/wiki/File:Moriones_of_Marinduque.jpg" target="_blank" rel="noopener">Moriones of Marinduque</a> by Ranieljosecastaneda (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Boac_Cathedral_Marinduque.jpg" target="_blank" rel="noopener">Boac Cathedral</a> by Ranieljosecastaneda (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Poctoy_Pier_2014.jpg" target="_blank" rel="noopener">Poctoy Pier, Torrijos</a> by Albert777MAX (CC0) · <a href="https://commons.wikimedia.org/wiki/File:Malindigsun2.jpg" target="_blank" rel="noopener">Mount Malindig</a> by Lovebus (CC BY 3.0) · <a href="https://commons.wikimedia.org/wiki/File:Marinduque_1.JPG" target="_blank" rel="noopener">Marinduque coast</a> by P199 (CC BY-SA 3.0) · <a href="https://commons.wikimedia.org/wiki/File:Tricycle_In_Boac.JPG" target="_blank" rel="noopener">Tricycle in Boac</a> by Totoyba2 (CC BY-SA 3.0)</p>
-    <p>Store photos from Wikimedia Commons: <a href="https://commons.wikimedia.org/wiki/File:Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg" target="_blank" rel="noopener">Meat Section in Iloilo Terminal Public Market</a> by OnlyJanz (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Isang_sari-sari_store_sa_Maynila.jpg" target="_blank" rel="noopener">Isang sari-sari store sa Maynila</a> by Sayubis (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Carinderia_Cebu_City_003.jpg" target="_blank" rel="noopener">Carinderia Cebu City</a> by Martin Michlmayr (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Fresh_Fish_Varieties_on_Ice.jpg" target="_blank" rel="noopener">Fresh Fish Varieties on Ice</a> by QueenCityCebu (CC BY-SA 4.0) · <a href="https://commons.wikimedia.org/wiki/File:Bakery_Fair_2023_of_Philippines_31.jpg" target="_blank" rel="noopener">Bakery Fair 2023 of the Philippines</a> by Zarate123 (CC BY-SA 4.0)</p>
   </div>
 </footer>
 
@@ -82,12 +87,17 @@
   <div id="modalBody"></div>
 </dialog>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="config.js?v=1"></script>
-<script src="data.js?v=7"></script>
-<script src="db.js?v=1"></script>
-<script src="app.js?v=10"></script>
-<script src="portals.js?v=4"></script>
-<script src="admin.js?v=7"></script>
+<script src="data.js?v=9"></script>
+<script src="db.js?v=4"></script>
+<script src="verify.js?v=4"></script>
+<script src="maps.js?v=1"></script>
+<script src="products.js?v=2"></script>
+<script src="app.js?v=14"></script>
+<script src="portals.js?v=7"></script>
+<script src="admin.js?v=9"></script>
 <script src="phone.js?v=1"></script>
+<script src="motion.js?v=3"></script>
 </body>
 </html>

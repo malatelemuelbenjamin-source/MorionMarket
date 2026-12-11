@@ -21,6 +21,11 @@ Built as a static site (HTML, CSS, plain JavaScript) with **Supabase** for the d
 | `data.js` | Towns, categories, demo data, fare helpers, local cache |
 | `app.js` | Views, routing, sign-in, favorites, store pages, buyer account |
 | `portals.js` | Seller, rider, COM Sakay driver, delivery booking, ride booking |
+| `verify.js` | Document upload, verification card and the verified badge |
+| `products.js` | Product list, product photos and the product cards |
+| `shop.css` | Product cards, the moving photo strip and the store cover |
+| `maps.js` | OpenStreetMap maps (Leaflet): market, store, ride route, delivery |
+| `trust.css` | Styles for the badge, the documents, the photo gallery and the map |
 | `admin.js` | Hidden admin dashboard |
 | `config.js` | **Put your Supabase URL and anon key here** |
 | `db.js` | Supabase adapter: auth, load, save, photo upload |
@@ -82,6 +87,54 @@ The `store-photos` bucket is created by `schema.sql` and is public for reading. 
 
 ---
 
+## Verified badge and documents
+
+The admin is the only one who can give the ✔ verified badge.
+
+- **Store:** Mayor's or business permit, owner valid ID, selfie with the ID, store front photo and barangay clearance. DTI registration is optional.
+- **COM Rider:** valid ID, driver's license, OR/CR of the motorcycle and a selfie with the license. Barangay or police clearance is optional.
+- **COM Sakay driver:** the same files, plus the franchise as an optional file.
+
+How it works:
+
+1. The seller, rider or driver opens the portal and uploads each file from a phone or a computer. The site shrinks every photo before it saves it.
+2. The **Send to the admin** button stays off until every required file is present.
+3. The admin opens **Admin → Verification**, looks at the photos, then presses **Approve and give badge** or **Reject** with a reason.
+4. A rider or a Sakay driver sees the job list only after the badge is on.
+5. Buyers see the badge on the store card and on the store page, with the list of checked documents.
+
+The admin can also give or remove a badge from **Admin → Stores**. `schema.sql` adds a trigger, so a seller can never set `verified` on their own row.
+
+### Where the documents are kept
+
+The live database stores the ID photos, permits and selfies in their own table, `verification_docs`. Row level security is on:
+
+- The **admin** can read every row.
+- A **seller, rider or driver** can read and write only the rows that belong to their own email.
+- **Buyers and guests** cannot read the table at all, so no ID photo is public.
+
+Only the badge and the status stay in the public `stores`, `riders` and `drivers` rows: `verified` plus `verify` with the sent date, the review date and the reason. The store page lists the types of document that the admin checked, but it never shows a file.
+
+In demo mode the files stay in your browser only, inside `localStorage`. Nothing leaves the device.
+
+Sellers upload their own cover photo and up to four gallery photos from **My store → Store settings**.
+
+## Products and photos
+
+Every product has a name, a price and its own photo. No stock photo is used.
+
+- **Seller:** open **My store → Products & prices**. Add a product, then press **Add photo** on its row and pick a photo of the real item. The site makes the photo small before it saves it.
+- **Admin:** open **Admin → Stores → Products** on any store. The admin can add, edit, delete and change the photo of every product in every store.
+- **Buyer:** the store page shows the products as cards. A photo card zooms a little on hover, and the photo strip above the cards moves slowly. The strip stops when the pointer is on it, and it does not move at all when the device asks for less motion.
+
+Product photos are shop photos, so they are public. They are stored in `products.photo`.
+
+The market starts empty. `data.js` and `supabase/seed.sql` ship no sample store, so every store on the site is real and approved by the admin.
+
+## Maps
+
+Maps use **Leaflet** and the tiles of **OpenStreetMap**. They show the market page (`#/map`), every store page, the COM Sakay route and the delivery drop-off. The pin sits on the town center, not on the exact door. Keep the OpenStreetMap credit line on every map.
+
 ## Admin access rules
 
 - The dashboard has no public link and no public page.
@@ -100,9 +153,18 @@ Then run the schema again.
 
 ## Deploy
 
-Any static host works. No build step.
+Any static host works. No build step, no server, no `package.json`.
 
-**Netlify / Vercel:** drag the folder into the dashboard, or connect the GitHub repo and set no build command, publish directory `/`.
+**Vercel (from GitHub):**
+
+1. Push this folder to the repository root. `index.html` must sit at the top level.
+2. In Vercel press **Add New → Project** and import the repository.
+3. Framework preset: **Other**. Build command: leave empty. Output directory: leave empty.
+4. Press **Deploy**. Vercel serves the files as they are.
+
+`vercel.json` is included, so clean URLs and two safe headers are set for you. The site uses hash routes (`#/store/s1`), so no rewrite rule is needed.
+
+**Netlify:** drag the folder into the dashboard, or connect the repo and set no build command, publish directory `/`.
 
 **GitHub Pages:** Settings → Pages → Source: `Deploy from a branch`, branch `main`, folder `/ (root)`.
 
@@ -115,14 +177,18 @@ Any static host works. No build step.
 - Passwords are handled by Supabase Auth. The site never stores them.
 - Row Level Security is on for every table. Admin-only writes are checked in the database.
 - Guests may send a store request, a delivery request and a ride request. They cannot read other buyers' orders.
-- Delete the sample rows from the admin dashboard or with SQL when the real sellers join.
 - If email confirmation is on, new buyers must confirm their email before the first sign-in. You can turn it off in **Authentication → Providers → Email**.
 
 ---
 
 ## Demo mode (no keys)
 
-Data lives in `localStorage` under `morionmarket_v3`. Demo sign-in passwords are `demo1234` for the sample seller, rider and driver accounts. This is for preview only, not for real use.
+Data lives in `localStorage` under `morionmarket_v4`. The market starts empty, with no sample store and no sample account.
+
+- Sign in with the owner email `lemuelbenjamin.malate@gmail.com` and any password to open the admin dashboard.
+- A buyer can create an account, send a store request, and the admin approves it. The new store then belongs to that email.
+
+This is for preview only, not for real use.
 
 ---
 

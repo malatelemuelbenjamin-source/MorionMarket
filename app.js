@@ -12,7 +12,7 @@ function renderHeader() {
       : role === 'driver' ? '<a href="#/drive">Sakay jobs</a>' : '';
     slot.innerHTML = portalLink + `<a href="#/account">Account</a><span class="auth-chip">
       <span class="avatar">${esc(initials)}</span>
-      <span class="who">${esc((u.name || u.email).split(' ')[0])}<small>${esc(u.role || 'buyer')}</small></span>
+      <span class="who">${esc((u.name || u.email).split(' ')[0])}<small>${esc(roleOf(u))}</small></span>
       ${isAdmin() ? '<a class="admin-pill" href="#/admin">Admin</a>' : ''}
       <button class="btn sm line" data-signout>Sign out</button>
     </span>`;
@@ -26,7 +26,7 @@ function renderHeader() {
   } else {
     promo.hidden = true;
   }
-  $('#footGcash').textContent = state.site.gcash;
+  $('#footGcash').textContent = state.site.gcash || 'ask the admin';
   const note = $('#footNote');
   if (note) {
     note.textContent = (window.MMDB && MMDB.online)
@@ -59,6 +59,7 @@ function render() {
   else if (path === 'drive') view.innerHTML = viewDrive();
   else if (path === 'sakay') view.innerHTML = viewSakay();
   else if (path === 'deliver') view.innerHTML = viewDeliver(params);
+  else if (path === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
   else if (path === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
   else view.innerHTML = notFound();
 
@@ -68,6 +69,7 @@ function render() {
   if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(path) && typeof portalMounted === 'function') portalMounted();
   if (path === '') startCountdown();
   if (parts[0] === 'store') attachReviewForm(parts[1]);
+  if (typeof mountMaps === 'function') mountMaps();
 }
 
 function notFound() {
@@ -93,7 +95,7 @@ function storeCard(s) {
     <button class="fav" data-fav="${s.id}" aria-label="${fav ? 'Remove from favorites' : 'Save store'}">${fav ? '♥' : '♡'}</button>
     <div class="cover" ${cover}>${s.photo ? '' : c.ico}</div>
     <div class="body">
-      <span class="tag">${esc(c.name)}</span>
+      <div class="tagrow"><span class="tag">${esc(c.name)}</span>${verifyBadge(s, 'Verified')}</div>
       <h3><a href="#/store/${s.id}">${esc(s.name)}</a></h3>
       <p class="tagline">${esc(s.tagline)}</p>
       <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'}${
@@ -118,12 +120,30 @@ function catCard(c) {
 }
 
 /* ---------- home ---------- */
+function emptyMarketPanel() {
+  return `<section class="block wrap">
+    <div class="panel empty-market">
+      <div class="em-art">🏪</div>
+      <div>
+        <span class="kicker">Bagong merkado</span>
+        <h2 style="margin:4px 0 6px">Wala pang store dito. Ikaw ang una.</h2>
+        <p style="color:var(--muted);margin:0 0 14px">MorionMarket has no sample store on purpose. Every store here is real, and the admin approves it first. Send your request and become the first suki in your town.</p>
+        <div class="split-actions">
+          <button class="btn" data-sell="1">Open my stall — ${peso(state.site.price)}/month</button>
+          <a class="btn line" href="#/account">Create a buyer account</a>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
 function viewHome() {
   const s = state.site;
   const live = liveStores();
   const photos = (s.heroPhotos && s.heroPhotos.length ? s.heroPhotos : [IMGS.moriones]).slice(0, 3);
   const featured = live.filter(x => x.featured).slice(0, 4);
   const newest = live.filter(x => !x.featured).slice(-3).reverse();
+  const verified = live.filter(isVerified);
   const townsWithStores = TOWNS.filter(t => live.some(x => x.town === t)).length;
   const products = live.reduce((a, x) => a + (x.products ? x.products.length : 0), 0);
 
@@ -160,6 +180,8 @@ function viewHome() {
     </div>
   </section>
 
+  ${live.length ? '' : emptyMarketPanel()}
+
   <section class="block wrap">
     <div class="block-head">
       <h2>📍 Find your town</h2>
@@ -168,7 +190,7 @@ function viewHome() {
     <div class="towns">${TOWNS.map(townCard).join('')}</div>
   </section>
 
-  <section class="block wrap">
+  ${live.length && (s.dealText || s.dealPrice > 0) ? `<section class="block wrap">
     <div class="deal">
       <div class="deal-body">
         <span class="kicker">Deal of the day</span>
@@ -184,7 +206,7 @@ function viewHome() {
       </div>
       <div class="deal-img" style="background-image:linear-gradient(rgba(58,10,18,.15),rgba(58,10,18,.4)),url('${IMGS.poctoy}')"></div>
     </div>
-  </section>
+  </section>` : ''}
 
   <section class="block wrap">
     <div class="block-head row">
@@ -194,18 +216,26 @@ function viewHome() {
     <div class="cats">${CATS.slice(0, 12).map(catCard).join('')}</div>
   </section>
 
-  <section class="block wrap">
+  ${featured.length ? `<section class="block wrap">
     <div class="block-head row">
       <div><h2>Featured suki</h2><p>Stores with good ratings and fast replies.</p></div>
       <a class="btn sm line" href="#/stores">See all →</a>
     </div>
     <div class="stores">${featured.map(storeCard).join('')}</div>
-  </section>
+  </section>` : ''}
 
-  <section class="block wrap">
+  ${verified.length ? `<section class="block wrap">
+    <div class="block-head row">
+      <div><h2>✔ Verified suki</h2><p>Business permit, owner ID, selfie and store photo, checked by the admin.</p></div>
+      <a class="btn sm line" href="#/map">Open the map</a>
+    </div>
+    <div class="stores">${verified.slice(0, 4).map(storeCard).join('')}</div>
+  </section>` : ''}
+
+  ${newest.length ? `<section class="block wrap">
     <div class="block-head"><h2>New this week</h2><p>Fresh sellers who just joined the market.</p></div>
     <div class="stores">${newest.map(storeCard).join('')}</div>
-  </section>
+  </section>` : ''}
 
   <section class="block wrap">
     <div class="block-head"><h2>Marinduque, up close</h2><p>The festival, the sea and the mountain around our market.</p></div>
@@ -251,6 +281,7 @@ function viewHome() {
       <div class="card"><b>💸 Low budget, always</b><p>Buying is free. Sellers pay ${peso(s.price)} a month, and that is all.</p></div>
       <div class="card"><b>🤝 Straight to the suki</b><p>Chat and pay the owner. No middleman, no hidden fee.</p></div>
       <div class="card"><b>📍 Near you</b><p>Filter by town and barangay. Same-day pickup or delivery.</p></div>
+      <div class="card"><b>✔ Verified badge</b><p>The admin checks the business permit, the ID and the store photo before the badge goes on.</p></div>
     </div>
   </section>
 
@@ -271,7 +302,7 @@ function viewHome() {
         <ol class="steps">
           <li><b>Send your store request.</b> Name, town and contact number.</li>
           <li><b>Wait for approval.</b> Our admin reviews every request.</li>
-          <li><b>Pay ${peso(s.price)} by GCash.</b> ${esc(s.gcash)}.</li>
+          <li><b>Pay ${peso(s.price)} by GCash.</b>${s.gcash ? ' ' + esc(s.gcash) + '.' : ''}</li>
           <li><b>Go live for 30 days.</b> Add products, prices and photos any time.</li>
         </ol>
         <button class="btn sun" data-sell="1">Open my online stall</button>
@@ -364,7 +395,12 @@ function paintStores(params) {
 
   grid.innerHTML = list.map(storeCard).join('');
   const empty = $('#storeEmpty');
-  if (empty) empty.hidden = list.length > 0;
+  if (empty) {
+    empty.hidden = list.length > 0;
+    empty.textContent = !list.length && !liveStores().length
+      ? 'No store yet. A seller sends the request from the home page, and the admin approves it.'
+      : 'No store matches this search. Try another town or category.';
+  }
 }
 
 /* ---------- store page ---------- */
@@ -381,31 +417,55 @@ function viewStore(id) {
   return `<section class="block wrap">
     <p style="margin:0 0 12px"><a href="#/stores">← All stores</a></p>
     <div class="store-hero">
-      <div class="store-cover" ${cover}>${s.photo ? '' : c.ico}</div>
+      <div class="store-cover${s.photo ? ' cover-anim' : ''}" ${cover}>${s.photo ? '' : c.ico}</div>
       <div class="store-head">
         <span class="tag">${esc(c.name)} · ${esc(c.fil)}</span>
         <h1>${esc(s.name)}</h1>
+        ${isVerified(s) ? `<p style="margin:.2em 0 .5em">${verifyBadge(s, 'Verified seller')}</p>` : ''}
         <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'} · ${rs.length} review${rs.length === 1 ? '' : 's'}</span></div>
         <p style="margin:.5em 0 0;color:var(--muted)">${esc(s.tagline)}</p>
         <div class="store-meta">
           <span>📍 ${esc(s.barangay)}, ${esc(s.town)}, Marinduque</span>
-          <span>🕘 Open today</span>
+          <span class="open-dot">Open today</span>
           <span>💸 Low-budget picks</span>
         </div>
         <div class="split-actions" style="margin-top:14px">
           <button class="btn" data-contact="${s.id}">Message seller</button>
           <button class="btn line" data-fav="${s.id}">${fav ? '♥ Saved' : '♡ Save store'}</button>
           <a class="btn line" href="#/deliver?store=${s.id}">Deliver with COM Rider</a>
+          ${canEditStore(s) ? `<button class="btn line" data-manage="${s.id}">Manage products</button>` : ''}
         </div>
+      </div>
+    </div>
+
+    ${(s.photos && s.photos.length) ? `<div class="gallery">${s.photos.map((p, i) => `<img src="${p}" alt="${esc(s.name)} photo ${i + 1}" data-viewdoc="${p}" data-docname="${esc(s.name)} photo ${i + 1}">`).join('')}</div>` : ''}
+
+    <div class="two" style="margin-top:16px">
+      <div class="panel">
+        <h2 style="margin-top:0">Find the shop</h2>
+        <div class="map" data-map="store" data-store="${s.id}"></div>
+        <p class="formnote">The pin shows the town center, not the exact door. Map © OpenStreetMap contributors.</p>
+      </div>
+      <div class="panel">
+        <h2 style="margin-top:0">Trust and documents</h2>
+        ${verifySummary(s) || `<p style="color:var(--muted);margin:0">This seller has not sent the documents yet. Ask in the message window before you pay.</p>`}
       </div>
     </div>
 
     <div class="two" style="margin-top:16px">
       <div class="panel">
-        <h2>Products &amp; prices</h2>
-        <div class="products">
-          ${(s.products || []).map(pr => `<div class="product"><span>${esc(pr[0])}</span><b>${peso(pr[1])}</b></div>`).join('') || '<p style="color:var(--muted)">No products listed yet.</p>'}
+        <div class="block-head row" style="margin-bottom:6px">
+          <div>
+            <h2 style="margin:0">Products &amp; prices</h2>
+            <p>${(s.products || []).length
+              ? (s.products || []).length + ' item' + ((s.products || []).length === 1 ? '' : 's') + ' · tap a card to order'
+              : 'No products listed yet.'}</p>
+          </div>
         </div>
+        ${productShowcase(s)}
+        ${(s.products || []).length
+          ? `<div class="pgrid">${productCards(s)}</div>`
+          : '<p style="color:var(--muted)">This seller has not added a product yet.</p>'}
       </div>
       <div class="panel">
         <div class="reviews-head">
@@ -413,8 +473,10 @@ function viewStore(id) {
           <span class="stars">${stars(rating)} ${rs.length ? rating.toFixed(1) : ''}</span>
         </div>
         <div id="reviewList" style="margin-top:12px">
-          ${rs.length ? rs.slice().reverse().map(r => `<div class="review"><div class="who2">${esc(r.by)}</div>
-             <div class="stars">${stars(r.stars)}</div><p>${esc(r.text)}</p></div>`).join('')
+          ${rs.length ? rs.slice().reverse().map(r => `<div class="review">
+             <div class="rhead"><span class="rav">${esc(String(r.by || '?').slice(0, 1).toUpperCase())}</span>
+               <div><div class="who2">${esc(r.by)}</div><div class="stars">${stars(r.stars)}</div></div></div>
+             <p>${esc(r.text)}</p></div>`).join('')
             : '<p style="color:var(--muted)">No reviews yet. Be the first.</p>'}
         </div>
         <form id="reviewForm" data-store="${s.id}" style="margin-top:10px">
@@ -428,6 +490,12 @@ function viewStore(id) {
           <button class="btn sm" type="submit">Post review</button>
         </form>
       </div>
+    </div>
+
+    <div class="store-bar">
+      <button class="btn" data-contact="${s.id}">Message</button>
+      <button class="btn line" data-fav="${s.id}">${fav ? '♥ Saved' : '♡ Save'}</button>
+      <a class="btn sun" href="#/deliver?store=${s.id}">Deliver</a>
     </div>
   </section>`;
 }
@@ -468,7 +536,7 @@ function viewAccount() {
     <div class="acc-head">
       <span class="avatar" style="width:52px;height:52px;flex:0 0 52px;font-size:20px">${esc((u.name || u.email).slice(0, 1).toUpperCase())}</span>
       <div><h2 style="margin:0">${esc(u.name || 'Buyer')}</h2>
-        <p style="margin:0;color:var(--muted)">${esc(u.email)} · ${esc(u.role || 'buyer')}</p></div>
+        <p style="margin:0;color:var(--muted)">${esc(u.email)} · ${esc(roleOf(u))}</p></div>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
         ${isAdmin() ? '<a class="btn sm" href="#/admin">Admin dashboard</a>' : ''}
         <button class="btn line sm" data-signout>Sign out</button>

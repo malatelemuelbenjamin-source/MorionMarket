@@ -1,5 +1,5 @@
 // MorionMarket — demo store data, kept in this browser (localStorage).
-const MM_KEY = 'morionmarket_v3';
+const MM_KEY = 'morionmarket_v4';
 // The owner account. Admin access is tied to this email only, never to a stored role.
 const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
 
@@ -21,29 +21,6 @@ const PHOTOS = [
   { src: IMGS.coast, label: 'Marinduque coast' },
   { src: IMGS.tricycle, label: 'Tricycle in Boac' }
 ];
-
-// Each store keeps a real contact number. Sellers can change it in their settings.
-const STORE_PHONES = {
-  s1: '0917 214 3355',
-  s2: '0918 342 7781',
-  s3: '0917 486 2093',
-  s4: '0920 615 4478',
-  s5: '0918 552 1130',
-  s6: '0919 733 2604',
-  s7: '0917 908 5521',
-  s8: '0921 344 8890',
-  s9: '0918 127 6634',
-  s10: '0920 445 7712'
-};
-
-// Shop photos from Wikimedia Commons, used as the cover of the sample stores.
-const STORE_PHOTOS = {
-  s1: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg/1280px-Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg',
-  s2: 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f3/Isang_sari-sari_store_sa_Maynila.jpg/1280px-Isang_sari-sari_store_sa_Maynila.jpg',
-  s4: 'https://upload.wikimedia.org/wikipedia/commons/thumb/9/93/Carinderia_Cebu_City_003.jpg/1280px-Carinderia_Cebu_City_003.jpg',
-  s5: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/42/Fresh_Fish_Varieties_on_Ice.jpg/1280px-Fresh_Fish_Varieties_on_Ice.jpg',
-  s7: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Bakery_Fair_2023_of_Philippines_31.jpg/1280px-Bakery_Fair_2023_of_Philippines_31.jpg'
-};
 
 const TOWNS = ['Boac', 'Gasan', 'Buenavista', 'Mogpog', 'Santa Cruz', 'Torrijos'];
 
@@ -113,38 +90,9 @@ const CATS = [
 ];
 
 function seed() {
-  const mk = (id, name, cat, town, brgy, tagline, products, rating, photo, ownerEmail) => ({
-    id, name, cat, town, barangay: brgy, tagline, ownerEmail: ownerEmail || '',
-    photo: photo || STORE_PHOTOS[id] || '', featured: false, hidden: false, paused: false,
-    rating, products, reviews: []
-  });
-  const stores = [
-    mk('s1', 'Aling Nena Karnehan', 'meat', 'Boac', 'San Miguel',
-      'Fresh pork and chicken every morning', [['Pork belly (1 kg)', 260], ['Chicken (1 kg)', 190], ['Ground pork (1 kg)', 240]], 4.8, '', 'alingnena@morion.market'),
-    mk('s2', 'Sari-sari ni Mang Tonio', 'grocery', 'Boac', 'Isok',
-      'Everyday needs, mura lang', [['Coke 1.5L', 78], ['Eggs (1 tray)', 210], ['Instant noodles', 14]], 4.7),
-    mk('s3', 'Boac Bigasan', 'rice', 'Boac', 'Poblacion',
-      'Local and imported rice by the sack', [['Local rice (25 kg)', 1200], ['Sinandomeng (25 kg)', 1350], ['Rice per kilo', 52]], 4.9),
-    mk('s4', 'Kusina ni Lola Fely', 'resto', 'Boac', 'Tanza',
-      'Home-cooked ulam and merienda', [['Ulam meal', 65], ['Pancit bihon', 55], ['Kakanin box', 90]], 4.6, '', 'lolafely@morion.market'),
-    mk('s5', 'Gasan Fish Port Stall', 'fish', 'Gasan', 'Bahi',
-      'Fresh catch from the pier', [['Galunggong (1 kg)', 140], ['Tilapia (1 kg)', 120], ['Shrimp (1/2 kg)', 180]], 4.8),
-    mk('s6', 'Mogpog Gulayan', 'veg', 'Mogpog', 'Matandang Gasan',
-      'Vegetables from our own garden', [['Kangkong bundle', 15], ['Tomatoes (1 kg)', 60], ['Squash (1 kg)', 45]], 4.5),
-    mk('s7', 'Torrijos Panaderia', 'bakery', 'Torrijos', 'Poblacion',
-      'Hot pandesal from 4 in the morning', [['Pandesal (10 pcs)', 30], ['Ensaymada', 18], ['Monay', 15]], 4.9),
-    mk('s8', 'Santa Cruz Hardware', 'hardware', 'Santa Cruz', 'Alobo',
-      'Tools, paint and building materials', [['Portland cement', 265], ['Coco lumber (board foot)', 48], ['Paint (1 gal)', 890]], 4.4),
-    mk('s9', 'Buenavista Laundry Hub', 'laundry', 'Buenavista', 'Bagacay',
-      'Wash, dry and fold, same day', [['Wash & fold (3 kg)', 120], ['Dry only (3 kg)', 70]], 4.7),
-    mk('s10', 'Poctoy Pasalubong', 'pasalubong', 'Torrijos', 'Poctoy',
-      'Souvenirs and sweets for the trip home', [['Morion mask (small)', 180], ['Bibingka pack', 60], ['Keychain', 35]], 4.6, IMGS.poctoy, 'poctoy@morion.market')
-  ];
-  stores.forEach(s => { s.phone = STORE_PHONES[s.id] || ''; });
-  stores[0].featured = true;
-  stores[6].featured = true;
-  stores[2].featured = true;
-  stores[8].featured = true;
+  // The market starts empty. Every store and product comes from a real seller,
+  // after the admin approves the request. No sample store is shipped.
+  const stores = [];
 
   return {
     site: {
@@ -155,87 +103,24 @@ function seed() {
       sub: 'MorionMarket is the low-budget market of Marinduque. Find karinderias, sari-sari stores, fish stalls, bakeries, hardware and home services from Boac to Torrijos. Order straight from the suki, pay via GCash or cash, and let a rider bring it home.',
       accent: '#b0202f',
       price: 99,
-      gcash: '0917 000 0000',
-      promoOn: true,
-      promo: '🎉 Opening month: first 100 sellers get their first month free. Membership is only ₱99 a month.',
+      gcash: '',
+      promoOn: false,
+      promo: 'Seller membership is ₱99 a month. Edit this line in Admin → Design.',
       heroPhotos: [IMGS.moriones, IMGS.coast, IMGS.poctoy],
-      dealText: 'Fresh catch of the day from Gasan Fish Port',
-      dealOld: 140,
-      dealPrice: 99
+      dealText: '',
+      dealOld: 0,
+      dealPrice: 0
     },
     stores,
-    requests: [
-      {
-        id: 'r1', store: 'Marinduque Native Delicacies', owner: 'Rizalina M.', email: 'rizalina@example.com',
-        phone: '0917 111 2222', cat: 'native', town: 'Gasan', barangay: 'Bahi',
-        tagline: 'Bibingka, sinungkulan and other kakanin', status: 'pending', date: '2026-12-08'
-      },
-      {
-        id: 'r2', store: 'Island Motor Parts', owner: 'Danny R.', email: 'danny@example.com',
-        phone: '0918 333 4444', cat: 'motor', town: 'Boac', barangay: 'San Miguel',
-        tagline: 'Motor parts, oils and vulcanizing', status: 'pending', date: '2026-12-09'
-      }
-    ],
+    requests: [],
     users: [
-      { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' },
-      { email: 'juan@example.com', name: 'Juan Dela Cruz', pass: 'demo1234', role: 'buyer' },
-      { email: 'alingnena@morion.market', name: 'Nena Santos', pass: 'demo1234', role: 'seller' },
-      { email: 'lolafely@morion.market', name: 'Fely Cruz', pass: 'demo1234', role: 'seller' },
-      { email: 'poctoy@morion.market', name: 'Mila Reyes', pass: 'demo1234', role: 'seller' },
-      { email: 'ronnie@morion.market', name: 'Ronnie Padilla', pass: 'demo1234', role: 'rider' },
-      { email: 'tessie@morion.market', name: 'Tessie Ferrer', pass: 'demo1234', role: 'driver' }
+      { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' }
     ],
     favorites: [],
-    riders: [
-      {
-        email: 'ronnie@morion.market', name: 'Ronnie Padilla', phone: '0917 222 3333',
-        town: 'Boac', vehicle: 'Motorcycle', plate: 'ND 4521', status: 'approved',
-        rating: 4.9, joined: '2026-11-02'
-      },
-      {
-        email: 'rider2@example.com', name: 'Jomar Silva', phone: '0918 777 8888',
-        town: 'Santa Cruz', vehicle: 'Motorcycle', plate: 'ND 8890', status: 'pending',
-        rating: 0, joined: '2026-12-09'
-      }
-    ],
-    drivers: [
-      {
-        email: 'tessie@morion.market', name: 'Tessie Ferrer', phone: '0917 444 5555',
-        town: 'Torrijos', vehicle: 'tricycle', plate: 'TR 1188', status: 'approved',
-        rating: 4.8, joined: '2026-10-21'
-      },
-      {
-        email: 'driver2@example.com', name: 'Ben Marquez', phone: '0918 999 0000',
-        town: 'Gasan', vehicle: 'van', plate: 'GSV 771', status: 'pending',
-        rating: 0, joined: '2026-12-10'
-      }
-    ],
-    deliveries: [
-      {
-        id: 'd1', storeId: 's1', storeName: 'Aling Nena Karnehan', buyerEmail: 'juan@example.com',
-        buyerName: 'Juan Dela Cruz', phone: '0917 123 4567', town: 'Boac',
-        address: 'Purok 2, Brgy. Isok, near the plaza', note: '1 kg pork belly',
-        fee: 25, total: 285, status: 'requested', riderEmail: '', date: '2026-12-10'
-      },
-      {
-        id: 'd2', storeId: 's7', storeName: 'Torrijos Panaderia', buyerEmail: 'juan@example.com',
-        buyerName: 'Juan Dela Cruz', phone: '0917 123 4567', town: 'Torrijos',
-        address: 'Poblacion, beside the church', note: '20 pandesal',
-        fee: 25, total: 85, status: 'delivered', riderEmail: 'ronnie@morion.market', date: '2026-12-08'
-      }
-    ],
-    rides: [
-      {
-        id: 'k1', buyerEmail: 'juan@example.com', buyerName: 'Juan Dela Cruz', phone: '0917 123 4567',
-        from: 'Boac', to: 'Gasan', vehicle: 'tricycle', fare: 170, status: 'requested',
-        driverEmail: '', date: '2026-12-10'
-      },
-      {
-        id: 'k2', buyerEmail: 'juan@example.com', buyerName: 'Juan Dela Cruz', phone: '0917 123 4567',
-        from: 'Boac', to: 'Mogpog', vehicle: 'habal', fare: 95, status: 'done',
-        driverEmail: 'tessie@morion.market', date: '2026-12-07'
-      }
-    ],
+    riders: [],
+    drivers: [],
+    deliveries: [],
+    rides: [],
     session: null
   };
 }
@@ -256,11 +141,18 @@ function load() {
       deliveries: saved.deliveries || base.deliveries,
       rides: saved.rides || base.rides
     };
-    // Older saved data has no store phone. Fill it from the seed list.
     (merged.stores || []).forEach(s => {
-      if (!s.phone) s.phone = STORE_PHONES[s.id] || '';
-      if (!s.photo && STORE_PHOTOS[s.id]) s.photo = STORE_PHOTOS[s.id];
+      if (s.phone == null) s.phone = '';
+      if (!s.verify) s.verify = { status: 'none', docs: {} };
+      if (!Array.isArray(s.photos)) s.photos = [];
+      if (s.verified == null) s.verified = false;
+      // Products are [name, price, photo]. Older saved rows have no photo.
+      s.products = (s.products || []).map(p => [p[0], Number(p[1]) || 0, p[2] || '']);
     });
+    ['riders', 'drivers'].forEach(k => (merged[k] || []).forEach(r => {
+      if (!r.verify) r.verify = { status: 'none', docs: {} };
+      if (r.verified == null) r.verified = false;
+    }));
     return merged;
   } catch (e) {
     return seed();
