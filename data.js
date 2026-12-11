@@ -92,7 +92,13 @@ const CATS = [
   { key: 'hardware', ico: '🔨', name: 'Hardware', fil: 'Ferreteria' },
   { key: 'laundry', ico: '🧺', name: 'Laundry Shop', fil: 'Labahan' },
   { key: 'pet', ico: '🐾', name: 'Pet & Vet Supplies', fil: 'Para sa Alaga' },
+  { key: 'pharmacy', ico: '💊', name: 'Pharmacy', fil: 'Botika' },
   { key: 'cellphone', ico: '📱', name: 'Cellphone & Electronics', fil: 'Gadget' },
+  { key: 'motor', ico: '🏍️', name: 'Motor Parts & Vulcanizing', fil: 'Talyer' },
+  { key: 'agri', ico: '🐓', name: 'Agri-vet & Feeds', fil: 'Pakain & Binhi' },
+  { key: 'water', ico: '💧', name: 'Water & LPG', fil: 'Tubig & Gasul' },
+  { key: 'school', ico: '📚', name: 'School & Printing', fil: 'Gamit Eskwela' },
+  { key: 'furniture', ico: '🛋️', name: 'Furniture & Appliances', fil: 'Muebles' },
   { key: 'resort', ico: '🏖️', name: 'Resort & Lodging', fil: 'Bakasyunan' },
   { key: 'other', ico: '🏬', name: 'Other Stores', fil: 'Iba pa' }
 ];
