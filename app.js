@@ -687,9 +687,13 @@ function openContact(id) {
   openModal(`<div class="modal-body">
     <h3>${esc(s.name)}</h3>
     <p class="sub">${esc(catOf(s.cat).name)} · ${esc(s.barangay)}, ${esc(s.town)}</p>
-    <div class="product" style="margin-bottom:8px"><span>Call or text</span><b>0917 000 0000</b></div>
+    ${s.phone
+      ? `<div class="product" style="margin-bottom:8px"><span>Call or text</span><b><a href="tel:${esc(s.phone.replace(/\s/g, ''))}">${esc(s.phone)}</a></b></div>`
+      : `<div class="product" style="margin-bottom:8px"><span>Call or text</span><b>No number yet</b></div>`}
     <div class="product"><span>Pay</span><b>GCash / Cash</b></div>
-    <p class="formnote" style="margin-top:12px">Demo page: the number above is a sample. Owners add their own contact later.</p>
+    <p class="formnote" style="margin-top:12px">${s.phone
+      ? 'Tap the number to call or send a text. Pay the store in cash or by GCash.'
+      : 'This store has not added a contact number yet. The owner can add it in the seller settings.'}</p>
     <div class="modal-actions"><button class="btn" type="button" id="contactOk">Got it</button></div>
   </div>`);
   $('#contactOk').addEventListener('click', closeModal);
