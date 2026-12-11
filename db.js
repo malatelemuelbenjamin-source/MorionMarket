@@ -73,7 +73,11 @@ window.MMDB = (function () {
       ]);
 
     if (settings && settings[0] && settings[0].data) {
-      state.site = { ...state.site, ...settings[0].data };
+      const site = { ...state.site, ...settings[0].data };
+      // The first database copy used ₱99. Move it to the new rates.
+      if (Number(site.price) === 99) site.price = 200;
+      if (!site.riderPrice) site.riderPrice = 100;
+      state.site = site;
     }
     state.stores = stores.map(s => mapStore(s, products, reviews));
     state.requests = requests.map(r => ({
