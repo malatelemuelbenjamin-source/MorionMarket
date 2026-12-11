@@ -106,6 +106,49 @@ function shrinkImage(file, maxW, quality) {
   });
 }
 
+// The same shrink, but the result is a file we can send to Supabase Storage.
+function shrinkBlob(file, maxW, quality) {
+  return new Promise((resolve, reject) => {
+    if (!file || !/^image\//.test(file.type || '')) { reject(new Error('Please choose an image file.')); return; }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxW / img.width);
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(img.width * scale));
+        cv.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = cv.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(url);
+        cv.toBlob(blob => {
+          if (blob) resolve(blob);
+          else reject(new Error('That image could not be saved.'));
+        }, 'image/jpeg', quality);
+      } catch (err) { reject(err); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be read.')); };
+    img.src = url;
+  });
+}
+
+// One place for every shop photo.
+// Live mode: the file goes to Supabase Storage and we keep only its URL.
+// Demo mode: the file stays in this browser as a small data URL.
+async function saveImage(file, opts) {
+  const o = opts || {};
+  const maxW = o.maxW || 900;
+  const quality = o.quality || 0.62;
+  const folder = o.folder || 'photos';
+  if (window.MMDB && MMDB.online) {
+    const blob = await shrinkBlob(file, maxW, quality);
+    return await MMDB.uploadPhoto(blob, folder);
+  }
+  return await shrinkImage(file, maxW, quality);
+}
+
 /* ---------- who owns the record ---------- */
 
 function verifyTarget(kind, key) {
@@ -366,7 +409,11 @@ document.addEventListener('click', async e => {
   const file = await pickImage(what === 'cover' || what === 'hero' ? 'environment' : '');
   if (!file) return;
   try {
-    const data = await shrinkImage(file, what === 'gallery' ? 900 : 1200, 0.62);
+    const data = await saveImage(file, {
+      maxW: what === 'gallery' ? 900 : 1200,
+      quality: 0.62,
+      folder: what === 'hero' ? 'hero' : what === 'gallery' ? 'gallery' : 'covers'
+    });
     if (what === 'hero') {
       if (!isAdmin()) return;
       state.site.heroPhotos = state.site.heroPhotos || [];

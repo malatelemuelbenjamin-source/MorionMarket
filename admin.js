@@ -423,7 +423,7 @@ function openStoreForm(id) {
     const file = await pickImage('environment');
     if (!file) return;
     try {
-      const data = await shrinkImage(file, 1200, 0.62);
+      const data = await saveImage(file, { maxW: 1200, quality: 0.62, folder: 'covers' });
       $('#photoInput').value = data;
       $$('[data-pick]').forEach(b => b.classList.remove('on'));
       toast('Cover photo ready. Tap Save store.', 'ok');

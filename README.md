@@ -83,7 +83,12 @@ Buyers create their own account on the site. After a buyer signs up:
 
 ### Photos
 
-The `store-photos` bucket is created by `schema.sql` and is public for reading. Only the owner email can upload. `db.js` has `MMDB.uploadPhoto(file)` if you add an upload button later.
+The `store-photos` bucket is created by `schema.sql` and is public for reading.
+
+- A signed-in seller uploads into a folder named after their user id: `<user id>/covers/…`, `<user id>/gallery/…`, `<user id>/products/…`. The storage policy checks that folder, so a seller cannot write into another seller's folder.
+- The admin can write any file in the bucket.
+- With Supabase keys set, the site shrinks the photo in the browser, sends the file to Storage, and saves only the public URL in `stores.photo`, `stores.photos` or `products.photo`. The database stays small and the page loads fast.
+- With no keys (demo mode), the photo stays in this browser as a small data URL. Nothing is uploaded.
 
 ---
 
@@ -127,7 +132,7 @@ Every product has a name, a price and its own photo. No stock photo is used.
 - **Admin:** open **Admin → Stores → Products** on any store. The admin can add, edit, delete and change the photo of every product in every store.
 - **Buyer:** the store page shows the products as cards. A photo card zooms a little on hover, and the photo strip above the cards moves slowly. The strip stops when the pointer is on it, and it does not move at all when the device asks for less motion.
 
-Product photos are shop photos, so they are public. They are stored in `products.photo`.
+Product photos are shop photos, so they are public. In live mode the file goes to Supabase Storage and `products.photo` keeps only the URL. In demo mode it stays in the browser as a data URL.
 
 The market starts empty. `data.js` and `supabase/seed.sql` ship no sample store, so every store on the site is real and approved by the admin.
 

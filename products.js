@@ -160,7 +160,7 @@ document.addEventListener('click', async e => {
     const file = await pickImage('environment');
     if (!file) return;
     try {
-      const data = await shrinkImage(file, 900, 0.62);
+      const data = await saveImage(file, { maxW: 900, quality: 0.62, folder: 'products' });
       s.products[i] = [p[0], p[1], data];
       save(); render(); refreshProductModal();
       toast('Product photo saved. It shows on your store page.', 'ok');

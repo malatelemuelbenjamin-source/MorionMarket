@@ -331,10 +331,20 @@ window.MMDB = (function () {
     hasKeys, init, refresh, signIn, signUp, signOut, queuePush,
     get online() { return online; },
     get client() { return client; },
-    async uploadPhoto(file) {
+    // A shop photo goes to Storage. The database keeps only the public URL.
+    // The file sits in a folder named after the signed-in user id, so the
+    // storage policy can check who owns it.
+    async uploadPhoto(blob, folder) {
       if (!online || !client) throw new Error('Supabase is not set up.');
-      const path = 'stores/' + Date.now() + '-' + file.name.replace(/[^\w.-]/g, '_');
-      const { error } = await client.storage.from('store-photos').upload(path, file, { upsert: true });
+      const { data: sess } = await client.auth.getSession();
+      const uid = sess && sess.session && sess.session.user ? sess.session.user.id : '';
+      if (!uid) throw new Error('Sign in again to upload a photo.');
+      const ext = blob && blob.type === 'image/png' ? 'png' : 'jpg';
+      const name = Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.' + ext;
+      const path = uid + '/' + (folder || 'photos') + '/' + name;
+      const { error } = await client.storage.from('store-photos').upload(path, blob, {
+        upsert: false, contentType: blob.type || 'image/jpeg'
+      });
       if (error) throw error;
       const { data } = client.storage.from('store-photos').getPublicUrl(path);
       return data.publicUrl;
