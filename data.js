@@ -22,6 +22,20 @@ const PHOTOS = [
   { src: IMGS.tricycle, label: 'Tricycle in Boac' }
 ];
 
+// Each store keeps a real contact number. Sellers can change it in their settings.
+const STORE_PHONES = {
+  s1: '0917 214 3355',
+  s2: '0918 342 7781',
+  s3: '0917 486 2093',
+  s4: '0920 615 4478',
+  s5: '0918 552 1130',
+  s6: '0919 733 2604',
+  s7: '0917 908 5521',
+  s8: '0921 344 8890',
+  s9: '0918 127 6634',
+  s10: '0920 445 7712'
+};
+
 const TOWNS = ['Boac', 'Gasan', 'Buenavista', 'Mogpog', 'Santa Cruz', 'Torrijos'];
 
 const TOWN_POINT = {
@@ -78,13 +92,7 @@ const CATS = [
   { key: 'hardware', ico: '🔨', name: 'Hardware', fil: 'Ferreteria' },
   { key: 'laundry', ico: '🧺', name: 'Laundry Shop', fil: 'Labahan' },
   { key: 'pet', ico: '🐾', name: 'Pet & Vet Supplies', fil: 'Para sa Alaga' },
-  { key: 'pharmacy', ico: '💊', name: 'Pharmacy', fil: 'Botika' },
   { key: 'cellphone', ico: '📱', name: 'Cellphone & Electronics', fil: 'Gadget' },
-  { key: 'motor', ico: '🏍️', name: 'Motor Parts & Vulcanizing', fil: 'Talyer' },
-  { key: 'agri', ico: '🐓', name: 'Agri-vet & Feeds', fil: 'Pakain & Binhi' },
-  { key: 'water', ico: '💧', name: 'Water & LPG', fil: 'Tubig & Gasul' },
-  { key: 'school', ico: '📚', name: 'School & Printing', fil: 'Gamit Eskwela' },
-  { key: 'furniture', ico: '🛋️', name: 'Furniture & Appliances', fil: 'Muebles' },
   { key: 'resort', ico: '🏖️', name: 'Resort & Lodging', fil: 'Bakasyunan' },
   { key: 'other', ico: '🏬', name: 'Other Stores', fil: 'Iba pa' }
 ];
@@ -117,6 +125,7 @@ function seed() {
     mk('s10', 'Poctoy Pasalubong', 'pasalubong', 'Torrijos', 'Poctoy',
       'Souvenirs and sweets for the trip home', [['Morion mask (small)', 180], ['Bibingka pack', 60], ['Keychain', 35]], 4.6, IMGS.poctoy, 'poctoy@morion.market')
   ];
+  stores.forEach(s => { s.phone = STORE_PHONES[s.id] || ''; });
   stores[0].featured = true;
   stores[6].featured = true;
   stores[2].featured = true;
@@ -224,7 +233,7 @@ function load() {
     if (!raw) return seed();
     const saved = JSON.parse(raw);
     const base = seed();
-    return {
+    const merged = {
       ...base, ...saved,
       site: { ...base.site, ...(saved.site || {}) },
       riders: saved.riders || base.riders,
@@ -232,6 +241,9 @@ function load() {
       deliveries: saved.deliveries || base.deliveries,
       rides: saved.rides || base.rides
     };
+    // Older saved data has no store phone. Fill it from the seed list.
+    (merged.stores || []).forEach(s => { if (!s.phone) s.phone = STORE_PHONES[s.id] || ''; });
+    return merged;
   } catch (e) {
     return seed();
   }

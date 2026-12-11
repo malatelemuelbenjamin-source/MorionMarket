@@ -35,7 +35,7 @@ window.MMDB = (function () {
   function mapStore(r, products, reviews) {
     return {
       id: r.id, name: r.name, cat: r.cat, town: r.town, barangay: r.barangay || '',
-      tagline: r.tagline || '', photo: r.photo || '',
+      tagline: r.tagline || '', phone: r.phone || '', photo: r.photo || '',
       featured: !!r.featured, hidden: !!r.hidden, paused: !!r.paused,
       rating: Number(r.rating) || 0, ownerEmail: r.owner_email || '',
       products: products.filter(p => p.store_id === r.id)
@@ -171,7 +171,7 @@ window.MMDB = (function () {
 
       await client.from('stores').upsert(s.stores.map(x => ({
         id: x.id, name: x.name, cat: x.cat, town: x.town, barangay: x.barangay,
-        tagline: x.tagline, photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
+        tagline: x.tagline, phone: x.phone || '', photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
         paused: !!x.paused, rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null
       })));
       if (storeIds.length) {
