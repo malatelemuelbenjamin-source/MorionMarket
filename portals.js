@@ -90,6 +90,8 @@ function viewSeller() {
         <h2>Store settings</h2>
         <form id="sellerSettings" data-store="${store.id}">
           <label class="field"><span>Short line buyers see</span><input name="tagline" value="${esc(store.tagline)}" maxlength="120"></label>
+          <label class="field"><span>Contact number</span><input name="phone" value="${esc(store.phone || '')}" placeholder="0917 000 0000"></label>
+          <p class="formnote">Buyers see this number in the store page and in the message window.</p>
           <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
           <input type="hidden" name="photo" id="sellerPhoto" value="${esc(store.photo)}">
           <div class="photo-grid">
@@ -494,6 +496,7 @@ function portalMounted() {
       if (!s) return;
       const fd = new FormData(seller);
       s.tagline = String(fd.get('tagline')).trim() || s.tagline;
+      s.phone = String(fd.get('phone') || '').trim();
       s.photo = String(fd.get('photo') || '');
       s.paused = !!fd.get('paused');
       save(); render();
