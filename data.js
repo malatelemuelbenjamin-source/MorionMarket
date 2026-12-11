@@ -75,12 +75,6 @@ function deliveryFee(fromTown, toTown) {
 
 const CATS = [
   { key: 'meat', ico: '🥩', name: 'Meat Shop', fil: 'Karnehan' },
-  { key: 'pharmacy', ico: '💊', name: 'Pharmacy', fil: 'Botika' },
-  { key: 'motor', ico: '🔩', name: 'Motor Parts & Vulcanizing', fil: 'Talyer' },
-  { key: 'agri', ico: '🐓', name: 'Agri-vet & Feeds', fil: 'Pakain & Binhi' },
-  { key: 'water', ico: '💧', name: 'Water & LPG', fil: 'Tubig & Gasul' },
-  { key: 'school', ico: '📚', name: 'School & Printing', fil: 'Gamit Eskwela' },
-  { key: 'furniture', ico: '🪑', name: 'Furniture & Appliances', fil: 'Muebles' },
   { key: 'fish', ico: '🐟', name: 'Fish & Seafood', fil: 'Isdaan' },
   { key: 'veg', ico: '🥬', name: 'Vegetable Section', fil: 'Gulayan' },
   { key: 'fruit', ico: '🍍', name: 'Fruits', fil: 'Prutasan' },
@@ -98,6 +92,12 @@ const CATS = [
   { key: 'hardware', ico: '🔨', name: 'Hardware', fil: 'Ferreteria' },
   { key: 'laundry', ico: '🧺', name: 'Laundry Shop', fil: 'Labahan' },
   { key: 'pet', ico: '🐾', name: 'Pet & Vet Supplies', fil: 'Para sa Alaga' },
+  { key: 'pharmacy', ico: '💊', name: 'Pharmacy', fil: 'Botika' },
+  { key: 'motor', ico: '🔩', name: 'Motor Parts & Vulcanizing', fil: 'Talyer' },
+  { key: 'agri', ico: '🐓', name: 'Agri-vet & Feeds', fil: 'Pakain & Binhi' },
+  { key: 'water', ico: '💧', name: 'Water & LPG', fil: 'Tubig & Gasul' },
+  { key: 'school', ico: '📚', name: 'School & Printing', fil: 'Gamit Eskwela' },
+  { key: 'furniture', ico: '🪑', name: 'Furniture & Appliances', fil: 'Muebles' },
   { key: 'cellphone', ico: '📱', name: 'Cellphone & Electronics', fil: 'Gadget' },
   { key: 'resort', ico: '🏖️', name: 'Resort & Lodging', fil: 'Bakasyunan' },
   { key: 'other', ico: '🏬', name: 'Other Stores', fil: 'Iba pa' }
