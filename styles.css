@@ -62,6 +62,7 @@ button.link{background:none;border:0;padding:0;color:var(--brand);font:inherit;c
   #nav.open{display:flex}
   #nav a:not(.btn),#nav>button:not(.btn){padding:11px 10px;text-align:left}
 }
+#authSlot{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .auth-chip{display:flex;align-items:center;gap:8px;margin-left:6px}
 .avatar{
   width:32px;height:32px;border-radius:50%;background:var(--brand);color:#fff;font-weight:700;
