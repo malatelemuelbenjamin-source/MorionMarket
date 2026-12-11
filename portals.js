@@ -124,7 +124,7 @@ function viewSeller() {
 function riderApplyPage(u) {
   return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
     <h2>Become a Morion Rider</h2>
-    <p style="color:var(--muted);margin-top:0">Deliver market orders around Marinduque. Fee is kept by you. Admin reviews every application before the first job.</p>
+    <p style="color:var(--muted);margin-top:0">Deliver market orders around Marinduque. Fee is kept by you. Admin reviews every application before the first job. COM Rider registration is <b>${peso(state.site.riderPrice)} a month</b>.</p>
     <form id="riderApply">
       <div class="grid2">
         <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
@@ -133,7 +133,7 @@ function riderApplyPage(u) {
         <label class="field"><span>Vehicle</span><select name="vehicle"><option>Motorcycle</option><option>Tricycle</option><option>Bicycle</option></select></label>
         <label class="field"><span>Plate number</span><input name="plate" required placeholder="ND 1234"></label>
       </div>
-      <p class="formnote">Rider fee goes straight to you. MorionMarket keeps ₱0 from the delivery fee. We send the answer to ${esc(u.email)}.</p>
+      <p class="formnote">Membership is ${peso(state.site.riderPrice)} a month. No platform fee: you keep 100% of every delivery fee. MorionMarket takes ₱0 from it. We send the answer to ${esc(u.email)}.</p>
       <button class="btn" type="submit">Send application</button>
     </form>
   </div></section>`;
@@ -141,7 +141,7 @@ function riderApplyPage(u) {
 
 function viewRider() {
   const u = currentUser();
-  if (!u) return portalGate('Rider portal', 'Sign in to take delivery jobs for MorionMarket.', 'New riders apply free. Admin checks every rider.');
+  if (!u) return portalGate('Rider portal', 'Sign in to take delivery jobs for MorionMarket.', 'COM Rider registration is ' + peso(state.site.riderPrice) + ' a month. Admin checks every rider.');
   const role = roleOf(u);
   const rec = riderRecord(u.email);
   if (role === 'admin' && !rec) {
@@ -171,7 +171,8 @@ function viewRider() {
       </div>
       <div class="panel" style="background:linear-gradient(120deg,#fff7ea,#fff)">
         <h2 style="margin-top:0">Send your documents to start</h2>
-        <p style="color:var(--muted);margin-top:0">The admin checks every file. Delivery jobs open only after the ✔ badge is on. Your rider account is already approved.</p>
+        <p style="color:var(--muted);margin-top:0">Send your driver's license, the OR/CR of your motorcycle or vehicle, another government ID, and a selfie. The admin checks every file. Delivery jobs open only after the ✔ badge is on. Your rider account is already approved.</p>
+        <p style="color:var(--muted);margin-top:0">Membership: <b>${peso(state.site.riderPrice)} a month</b>. No platform fee: you keep 100% of every delivery fee.</p>
       </div>
       ${verifyCard('rider', rec)}
     </section>`;
@@ -240,7 +241,7 @@ function viewRider() {
 function driverApplyPage(u) {
   return `<section class="block wrap"><div class="panel" style="max-width:620px;margin:0 auto">
     <h2>Drive with COM Sakay</h2>
-    <p style="color:var(--muted);margin-top:0">Tricycle, habal-habal or van. Fees are kept by the driver. Admin reviews every application.</p>
+    <p style="color:var(--muted);margin-top:0">Tricycle, habal-habal or van. Fees are kept by the driver. Admin reviews every application. COM Sakay registration is <b>${peso(state.site.riderPrice)} a month</b>.</p>
     <form id="driverApply" data-vehicle="${esc(vehOf(VEHICLES[0].key).key)}">
       <div class="grid2">
         <label class="field"><span>Full name</span><input name="name" value="${esc(u.name || '')}" required></label>
@@ -257,7 +258,7 @@ function driverApplyPage(u) {
 
 function viewDrive() {
   const u = currentUser();
-  if (!u) return portalGate('Sakay driver portal', 'Sign in to take ride bookings as a driver.', 'New drivers apply free. Admin checks every driver.');
+  if (!u) return portalGate('Sakay driver portal', 'Sign in to take ride bookings as a driver.', 'COM Sakay registration is ' + peso(state.site.riderPrice) + ' a month. Admin checks every driver.');
   const role = roleOf(u);
   const rec = driverRecord(u.email);
   if (!rec) {
@@ -400,7 +401,7 @@ function viewSakay() {
         </div>
         <div class="panel">
           <h2>Drive with COM Sakay</h2>
-          <p style="color:var(--muted);margin-top:0">Use your tricycle, habal-habal or van. Keep every fare.</p>
+          <p style="color:var(--muted);margin-top:0">Use your tricycle, habal-habal or van. Keep every fare. Registration is ${peso(state.site.riderPrice)} a month.</p>
           ${roleOf(currentUser()) === 'driver' ? '<a class="btn" href="#/drive">Open driver portal</a>'
             : roleOf(currentUser()) === 'admin' ? '<a class="btn line" href="#/admin">Manage drivers</a>'
             : '<a class="btn line" href="#/drive">Apply as a driver</a>'}
@@ -457,7 +458,7 @@ function viewDeliver(params) {
         </div>
         <div class="panel">
           <h2>Earn as a rider</h2>
-          <p style="color:var(--muted);margin-top:0">Keep every delivery fee. Work around your town.</p>
+          <p style="color:var(--muted);margin-top:0">Registration is ${peso(state.site.riderPrice)} a month. No platform fee: you keep 100% of every delivery fee. Work around your town.</p>
           ${roleOf(currentUser()) === 'rider' ? '<a class="btn" href="#/rider">Open rider portal</a>'
             : roleOf(currentUser()) === 'admin' ? '<a class="btn line" href="#/admin">Manage riders</a>'
             : '<a class="btn line" href="#/rider">Apply as a rider</a>'}
