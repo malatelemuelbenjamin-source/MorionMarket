@@ -6,3 +6,4 @@ node_modules/
 Thumbs.db
 mm-*.png
 *.local
+package-lock.json

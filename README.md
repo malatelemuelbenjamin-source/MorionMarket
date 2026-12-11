@@ -28,6 +28,7 @@ Built as a static site (HTML, CSS, plain JavaScript) with **Supabase** for the d
 | `trust.css` | Styles for the badge, the documents, the photo gallery and the map |
 | `admin.js` | Hidden admin dashboard |
 | `config.js` | Supabase URL and anon key (the live `morionmarket` project is already filled in) |
+| `package.json` | Optional dev server only (`npm run dev`). Vercel and the zip need no build. |
 | `db.js` | Supabase adapter: auth, load, save, photo upload |
 | `supabase/schema.sql` | Tables, indexes, row level security, photo bucket |
 | `supabase/seed.sql` | Sample Marinduque content |
@@ -170,7 +171,9 @@ The live repository is [malatelemuelbenjamin-source/MorionMarket](https://github
 3. Framework preset: **Other**. Build command: leave empty. Output directory: leave empty.
 4. Press **Deploy**. Vercel serves the files as they are.
 
-`vercel.json` is included, so clean URLs and two safe headers are set for you. The site uses hash routes (`#/store/s1`), so no rewrite rule is needed.
+`vercel.json` is included, so clean URLs and two safe headers are set for you. The site uses hash routes (`#/store/s1`), so no rewrite rule is needed. `vercel.json` also tells Vercel to skip the build, so the `package.json` dev server is never used there.
+
+**Google AI Studio (Build):** the repository has a `package.json`, so Build mode can start it with `npm run dev`. Upload the 24 files into the **Code** tab file explorer, not into the chat box. Build mode needs a linked Google Cloud project; when it says `Requested entity was not found`, press **Publish → Get started** and pick a project first.
 
 **Netlify:** drag the folder into the dashboard, or connect the repo and set no build command, publish directory `/`.
 
