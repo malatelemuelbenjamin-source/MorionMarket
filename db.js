@@ -348,6 +348,21 @@ window.MMDB = (function () {
       if (error) throw error;
       const { data } = client.storage.from('store-photos').getPublicUrl(path);
       return data.publicUrl;
+    },
+    // Remove a photo that the store no longer uses. Only our own bucket.
+    async deletePhoto(url) {
+      if (!online || !client || !url) return false;
+      const marker = '/storage/v1/object/public/store-photos/';
+      const at = String(url).indexOf(marker);
+      if (at < 0) return false;
+      const path = decodeURIComponent(String(url).slice(at + marker.length).split('?')[0]);
+      if (!path) return false;
+      const { error } = await client.storage.from('store-photos').remove([path]);
+      if (error) {
+        console.warn('MorionMarket: photo not removed', error.message);
+        return false;
+      }
+      return true;
     }
   };
 })();

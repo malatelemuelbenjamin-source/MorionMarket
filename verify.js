@@ -81,33 +81,8 @@ function pickImage(capture) {
   });
 }
 
-// A phone photo is 3 to 8 MB. We shrink it before we keep it in the browser.
-function shrinkImage(file, maxW, quality) {
-  return new Promise((resolve, reject) => {
-    if (!file || !/^image\//.test(file.type || '')) { reject(new Error('Please choose an image file.')); return; }
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const scale = Math.min(1, maxW / img.width);
-        const cv = document.createElement('canvas');
-        cv.width = Math.max(1, Math.round(img.width * scale));
-        cv.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = cv.getContext('2d');
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(0, 0, cv.width, cv.height);
-        ctx.drawImage(img, 0, 0, cv.width, cv.height);
-        URL.revokeObjectURL(url);
-        resolve(cv.toDataURL('image/jpeg', quality));
-      } catch (err) { reject(err); }
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be read.')); };
-    img.src = url;
-  });
-}
-
-// The same shrink, but the result is a file we can send to Supabase Storage.
-function shrinkBlob(file, maxW, quality) {
+// A phone photo is 3 to 8 MB. Shrink it once, then keep the JPEG.
+function shrinkPhoto(file, maxW, quality) {
   return new Promise((resolve, reject) => {
     if (!file || !/^image\//.test(file.type || '')) { reject(new Error('Please choose an image file.')); return; }
     const url = URL.createObjectURL(file);
@@ -134,19 +109,32 @@ function shrinkBlob(file, maxW, quality) {
   });
 }
 
+// A small data URL. Demo mode and the private document table use this.
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('That image could not be read.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 // One place for every shop photo.
 // Live mode: the file goes to Supabase Storage and we keep only its URL.
 // Demo mode: the file stays in this browser as a small data URL.
 async function saveImage(file, opts) {
   const o = opts || {};
-  const maxW = o.maxW || 900;
-  const quality = o.quality || 0.62;
-  const folder = o.folder || 'photos';
-  if (window.MMDB && MMDB.online) {
-    const blob = await shrinkBlob(file, maxW, quality);
-    return await MMDB.uploadPhoto(blob, folder);
-  }
-  return await shrinkImage(file, maxW, quality);
+  const blob = await shrinkPhoto(file, o.maxW || 900, o.quality || 0.62);
+  if (window.MMDB && MMDB.online) return await MMDB.uploadPhoto(blob, o.folder || 'photos');
+  return await blobToDataUrl(blob);
+}
+
+// A photo that the store no longer uses is removed from Storage.
+// A data URL, or a photo from another bucket, is skipped.
+function dropImage(url) {
+  if (!url || !/^https?:\/\//.test(url)) return;
+  if (!window.MMDB || !MMDB.online) return;
+  MMDB.deletePhoto(url).catch(() => {});
 }
 
 /* ---------- who owns the record ---------- */
@@ -294,7 +282,7 @@ document.addEventListener('click', async e => {
     const file = await pickImage(up.dataset.capture || '');
     if (!file) return;
     try {
-      const data = await shrinkImage(file, 560, 0.55);
+      const data = await blobToDataUrl(await shrinkPhoto(file, 560, 0.55));
       rec.verify = verifyOf(rec);
       rec.verify.docs[up.dataset.docUpload] = { name: file.name || 'photo.jpg', data, at: today() };
       if (rec.verify.status === 'approved' || rec.verify.status === 'pending') {
@@ -428,16 +416,20 @@ document.addEventListener('click', async e => {
     const store = myStore() || (isAdmin() ? state.stores.find(s => s.id === t.dataset.store) : null);
     if (!store) { toast('Open this from your seller page.', 'bad'); return; }
     if (what === 'cover') {
+      const old = store.photo;
       store.photo = data;
+      save();
+      render();
+      if (old && old !== data) dropImage(old);
       toast('New cover photo saved.', 'ok');
-    } else {
-      store.photos = store.photos || [];
-      if (store.photos.length >= 4) { toast('Four photos is the limit. Remove one first.', 'bad'); return; }
-      store.photos.push(data);
-      toast('Photo added to your store page.', 'ok');
+      return;
     }
+    store.photos = store.photos || [];
+    if (store.photos.length >= 4) { toast('Four photos is the limit. Remove one first.', 'bad'); return; }
+    store.photos.push(data);
     save();
     render();
+    toast('Photo added to your store page.', 'ok');
   } catch (err) {
     toast(err.message || 'That photo could not be saved.', 'bad');
   }
@@ -450,9 +442,10 @@ document.addEventListener('click', e => {
   const store = myStore() || (isAdmin() ? state.stores.find(s => s.id === t.dataset.store) : null);
   if (!store) return;
   store.photos = store.photos || [];
-  store.photos.splice(Number(t.dataset.delphoto), 1);
+  const gone = store.photos.splice(Number(t.dataset.delphoto), 1)[0];
   save();
   render();
+  if (gone) dropImage(gone);
   toast('Photo removed.');
 });
 

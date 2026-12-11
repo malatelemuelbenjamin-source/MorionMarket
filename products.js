@@ -161,8 +161,10 @@ document.addEventListener('click', async e => {
     if (!file) return;
     try {
       const data = await saveImage(file, { maxW: 900, quality: 0.62, folder: 'products' });
+      const old = p[2];
       s.products[i] = [p[0], p[1], data];
       save(); render(); refreshProductModal();
+      if (old && old !== data) dropImage(old);
       toast('Product photo saved. It shows on your store page.', 'ok');
     } catch (err) {
       toast(err.message || 'That photo could not be saved.', 'bad');
