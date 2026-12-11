@@ -10,7 +10,7 @@ function renderHeader() {
     const portalLink = role === 'seller' ? '<a href="#/seller">My store</a>'
       : role === 'rider' ? '<a href="#/rider">Rider jobs</a>'
       : role === 'driver' ? '<a href="#/drive">Sakay jobs</a>' : '';
-    slot.innerHTML = portalLink + `<a href="#/account">Account</a><span class="auth-chip">
+    slot.innerHTML = portalLink + `<a href="#/account">Account</a><button type="button" class="dp-notif-btn" id="dpNotifBtn" aria-label="Notifications">🔔<span class="dp-notif-dot" id="dpNotifCount" hidden>0</span></button><span class="auth-chip">
       <span class="avatar">${esc(initials)}</span>
       <span class="who">${esc((u.name || u.email).split(' ')[0])}<small>${esc(roleOf(u))}</small></span>
       ${isAdmin() ? '<a class="admin-pill" href="#/admin">Admin</a>' : ''}
@@ -59,6 +59,7 @@ function render() {
   else if (path === 'drive') view.innerHTML = viewDrive();
   else if (path === 'sakay') view.innerHTML = viewSakay();
   else if (path === 'deliver') view.innerHTML = viewDeliver(params);
+  else if (parts[0] === 'digital') view.innerHTML = typeof MMDigital === 'object' ? MMDigital.renderRoute(path, params) : notFound();
   else if (path === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
   else if (path === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
   else view.innerHTML = notFound();
@@ -602,6 +603,17 @@ function viewAccount() {
         })()}
       </div>
     </div>
+
+    <div class="panel">
+      <div class="block-head row" style="margin-bottom:10px">
+        <div><h2 style="margin:0">Digital Products Portal</h2><p>Access your purchased digital downloads or sell digital products (₱10/listing · ₱50 for 5 credits).</p></div>
+      </div>
+      <div class="split-actions">
+        <a class="btn sm" href="#/digital/library">My Digital Library &amp; Downloads</a>
+        <a class="btn sm sun" href="#/digital/seller">Digital Seller Studio</a>
+        <a class="btn sm line" href="#/digital">Browse Digital Products</a>
+      </div>
+    </div>
   </section>`;
 }
 
@@ -677,6 +689,7 @@ function openAuth(tab, note) {
       const me = state.users.find(u => u.email === email) || { email, name: name || email, role: 'buyer' };
       state.session = { email, role: owner ? 'admin' : roleOf(me) };
       saveLocal();
+      if (typeof MMDigital === 'object') await MMDigital.onAuthSuccess(mode, email, pass, name);
       closeModal();
       renderHeader();
       toast(owner ? 'Admin access is on.' : `Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
@@ -710,8 +723,16 @@ function openAuth(tab, note) {
 
     state.session = { email: user.email, role: user.role };
     save();
+    let digAuth = { ok: true };
+    if (typeof MMDigital === 'object') digAuth = await MMDigital.onAuthSuccess(mode, email, pass, user.name);
     closeModal();
     renderHeader();
+    if (digAuth && digAuth.needsAdminClaim && owner && typeof MMDigital === 'object') {
+      toast('Admin access is on. Set your Digital Portal admin password.', 'ok');
+      MMDigital.openAdminClaimModal();
+      go('#/admin');
+      return;
+    }
     toast(owner ? 'Admin access is on.' : `Welcome, ${user.name.split(' ')[0]}!`, 'ok');
     if (owner) go('#/admin');
     else render();
@@ -805,7 +826,13 @@ document.addEventListener('click', e => {
   if (t.closest('[data-signout]')) {
     e.preventDefault();
     if (window.MMDB && MMDB.online) MMDB.signOut();
+    if (typeof MMDigital === 'object') MMDigital.onSignOut();
     state.session = null; saveLocal(); toast('Signed out.'); go('#/'); render(); return;
+  }
+  if (t.closest('#dpNotifBtn')) {
+    e.preventDefault();
+    if (typeof MMDigital === 'object') MMDigital.openNotificationsModal();
+    return;
   }
   if (t.closest('#footSell') || t.closest('#navSell')) { openSell(); return; }
   if (t.closest('#modalClose') || t === $('#modal')) { closeModal(); return; }
@@ -860,6 +887,10 @@ window.addEventListener('hashchange', render);
       console.warn('Supabase:', err && err.message ? err.message : err);
       toast('Database offline. Running in local demo mode.', 'bad');
     }
+  }
+  if (typeof MMDigital === 'object') {
+    await MMDigital.syncSession();
+    MMDigital.refreshNotificationCount();
   }
   renderHeader();
   render();

@@ -13,7 +13,7 @@
   }
 
   function stagger() {
-    const blocks = view.querySelectorAll('.panel, .store, .mini, .admin-item, .statbox, .review');
+    const blocks = view.querySelectorAll('.panel, .store, .mini, .admin-item, .statbox, .review, .dp-kpi, .dp-pipe-item');
     blocks.forEach((el, i) => el.style.setProperty('--d', String(Math.min(i, 8))));
   }
 

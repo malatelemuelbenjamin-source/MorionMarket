@@ -22,6 +22,7 @@ function viewAdmin() {
       <button class="tab" data-tab="verify">Verification <span id="verCount"></span></button>
       <button class="tab" data-tab="stores">Stores</button>
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
+      <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="design">Site design</button>
       <button class="tab" data-tab="people">People &amp; reviews</button>
     </div>
@@ -46,6 +47,7 @@ function paintAdmin() {
     : adminTab === 'verify' ? admVerify()
     : adminTab === 'stores' ? admStores()
     : adminTab === 'ops' ? admOps()
+    : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
     : adminTab === 'design' ? admDesign()
     : admPeople();
   if (adminTab === 'design') attachDesignForm();
@@ -90,6 +92,7 @@ function admOverview() {
         <p style="color:var(--muted);margin-top:0">Common admin work.</p>
         <div class="split-actions">
           <button class="btn sm" data-adm="newstore">Add a store</button>
+          <button class="btn sm sun" data-tab-go="digital">Digital Products Portal</button>
           <button class="btn sm line" data-tab-go="design">Change site photos</button>
           <button class="btn sm line" data-tab-go="stores">Edit stores</button>
         </div>

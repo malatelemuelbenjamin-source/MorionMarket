@@ -7,3 +7,4 @@ Thumbs.db
 mm-*.png
 *.local
 package-lock.json
+.mm_data/

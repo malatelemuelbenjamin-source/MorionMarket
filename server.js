@@ -6,10 +6,19 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { handleDigitalApi } = require('./digital-backend');
 
-const ROOT = __dirname;
+const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
+
+const PRIVATE_PATHS = new Set([
+  '/server.js',
+  '/digital-backend.js',
+  '/package.json',
+  '/package-lock.json',
+  '/vercel.json'
+]);
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -38,16 +47,29 @@ function send(res, code, body, type) {
 }
 
 const server = http.createServer((req, res) => {
+  let urlObj;
   let urlPath;
   try {
-    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    urlObj = new URL(req.url, 'http://localhost');
+    urlPath = decodeURIComponent(urlObj.pathname);
   } catch (e) {
     return send(res, 400, 'Bad request');
   }
 
-  // Keep every request inside this folder.
-  const target = path.normalize(path.join(ROOT, urlPath));
-  if (!target.startsWith(ROOT)) return send(res, 403, 'Forbidden');
+  if (urlPath.startsWith('/api/digital/')) {
+    return handleDigitalApi(req, res, urlPath, urlObj);
+  }
+
+  // Block hidden files, vault/data directories, and backend scripts.
+  const segments = urlPath.split('/').filter(Boolean);
+  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || PRIVATE_PATHS.has(urlPath)) {
+    return send(res, 403, 'Forbidden');
+  }
+
+  // Keep every request strictly inside this folder.
+  const relPath = urlPath.replace(/^\/+/, '');
+  const target = path.resolve(ROOT, relPath);
+  if (target !== ROOT && !target.startsWith(ROOT + path.sep)) return send(res, 403, 'Forbidden');
 
   fs.stat(target, (err, stat) => {
     if (!err && stat.isFile()) return stream(target, res);

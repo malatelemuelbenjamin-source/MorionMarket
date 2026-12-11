@@ -439,3 +439,258 @@ create policy "store photos owner delete" on storage.objects
     bucket_id = 'store-photos'
     and (storage.foldername(name))[1] = auth.uid()::text
   );
+
+/* ==========================================================================
+   DIGITAL PRODUCTS PORTAL — BACKWARD-COMPATIBLE ADDITIONS
+   ========================================================================== */
+
+create table if not exists public.digital_categories (
+  id text primary key,
+  slug text unique not null,
+  name text not null,
+  ico text not null default '📦',
+  active boolean not null default true,
+  sort_order int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_sellers (
+  id text primary key,
+  email text unique not null,
+  full_name text not null,
+  contact_number text not null default '',
+  display_name text not null,
+  store_name text not null,
+  profile_image text not null default '',
+  store_description text not null default '',
+  verification_info text not null default '',
+  verification_doc_url text not null default '',
+  status text not null default 'pending' check (status in ('not_applied', 'pending', 'under_review', 'approved', 'rejected', 'suspended')),
+  featured boolean not null default false,
+  admin_note text not null default '',
+  rejection_reason text not null default '',
+  history jsonb not null default '[]'::jsonb,
+  approved_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_credit_accounts (
+  seller_id text primary key references public.digital_sellers (id) on delete cascade,
+  email text not null,
+  available int not null default 0 check (available >= 0),
+  reserved int not null default 0 check (reserved >= 0),
+  used int not null default 0 check (used >= 0),
+  total_granted int not null default 0 check (total_granted >= 0),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_credit_transactions (
+  id text primary key,
+  seller_id text not null references public.digital_sellers (id) on delete cascade,
+  seller_email text not null,
+  tx_type text not null check (tx_type in ('grant', 'adjust', 'reserve', 'consume', 'release')),
+  delta_available int not null default 0,
+  delta_reserved int not null default 0,
+  delta_used int not null default 0,
+  balance_after jsonb not null default '{}'::jsonb,
+  actor_email text not null,
+  reason text not null default '',
+  product_id text not null default '',
+  ref_code text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_products (
+  id text primary key,
+  seller_id text not null references public.digital_sellers (id) on delete cascade,
+  seller_email text not null,
+  name text not null,
+  description text not null,
+  category_id text not null references public.digital_categories (id),
+  thumbnail text not null default '',
+  preview_images jsonb not null default '[]'::jsonb,
+  price int not null default 0 check (price >= 0),
+  storage_key text not null default '',
+  file_name text not null default '',
+  file_format text not null default '',
+  file_size_bytes bigint not null default 0,
+  file_sha256 text not null default '',
+  instructions text not null default '',
+  license text not null default 'Personal Use',
+  status text not null default 'draft' check (status in ('draft', 'submitted', 'pending_review', 'revision_required', 'approved', 'published', 'rejected', 'suspended', 'archived')),
+  credit_state text not null default 'none' check (credit_state in ('none', 'reserved', 'consumed', 'released')),
+  credit_tx_id text not null default '',
+  featured boolean not null default false,
+  downloads int not null default 0,
+  sales_count int not null default 0,
+  views int not null default 0,
+  review_checklist jsonb not null default '{}'::jsonb,
+  review_note text not null default '',
+  history jsonb not null default '[]'::jsonb,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_product_reviews (
+  id text primary key,
+  product_id text not null references public.digital_products (id) on delete cascade,
+  seller_id text not null references public.digital_sellers (id) on delete cascade,
+  buyer_email text not null,
+  buyer_name text not null,
+  stars int not null check (stars between 1 and 5),
+  text text not null default '',
+  created_at date not null default current_date
+);
+
+create table if not exists public.digital_orders (
+  id text primary key,
+  product_id text not null references public.digital_products (id) on delete cascade,
+  product_name text not null,
+  seller_id text not null references public.digital_sellers (id) on delete cascade,
+  seller_email text not null,
+  buyer_email text not null,
+  buyer_name text not null,
+  note text not null default '',
+  amount int not null default 0 check (amount >= 0),
+  status text not null default 'pending_confirmation' check (status in ('pending_confirmation', 'completed', 'cancelled')),
+  created_at timestamptz not null default now(),
+  completed_at timestamptz
+);
+
+create table if not exists public.digital_download_access (
+  id text primary key,
+  order_id text not null references public.digital_orders (id) on delete cascade,
+  product_id text not null references public.digital_products (id) on delete cascade,
+  buyer_email text not null,
+  download_count int not null default 0,
+  revoked boolean not null default false,
+  granted_at timestamptz not null default now(),
+  last_downloaded_at timestamptz
+);
+
+create table if not exists public.digital_download_logs (
+  id text primary key,
+  product_id text not null references public.digital_products (id) on delete cascade,
+  buyer_email text not null,
+  access_id text not null default '',
+  role text not null default 'buyer',
+  ip text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_reports (
+  id text primary key,
+  product_id text not null default '',
+  product_name text not null default '',
+  seller_id text not null default '',
+  reporter_email text not null,
+  reporter_name text not null default '',
+  kind text not null default 'report' check (kind in ('report', 'copyright', 'dispute')),
+  reason text not null,
+  details text not null,
+  status text not null default 'open' check (status in ('open', 'reviewing', 'resolved', 'dismissed')),
+  admin_note text not null default '',
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+
+create table if not exists public.digital_notifications (
+  id text primary key,
+  recipient_email text not null,
+  audience text not null default 'user' check (audience in ('user', 'seller', 'admin')),
+  type text not null,
+  title text not null,
+  message text not null,
+  ref_type text not null default '',
+  ref_id text not null default '',
+  dedupe_key text not null default '',
+  read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.digital_audit_logs (
+  id text primary key,
+  actor_email text not null,
+  action text not null,
+  target_type text not null,
+  target_id text not null,
+  reason text not null default '',
+  meta jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists digital_sellers_status_idx on public.digital_sellers (status);
+create index if not exists digital_products_status_idx on public.digital_products (status);
+create index if not exists digital_products_cat_idx on public.digital_products (category_id);
+create index if not exists digital_products_seller_idx on public.digital_products (seller_id);
+create index if not exists digital_credit_tx_seller_idx on public.digital_credit_transactions (seller_id);
+create index if not exists digital_orders_buyer_idx on public.digital_orders (buyer_email);
+create index if not exists digital_access_buyer_idx on public.digital_download_access (buyer_email, product_id);
+create index if not exists digital_notifications_recip_idx on public.digital_notifications (recipient_email, read);
+create index if not exists digital_audit_created_idx on public.digital_audit_logs (created_at desc);
+
+alter table public.digital_categories enable row level security;
+alter table public.digital_sellers enable row level security;
+alter table public.digital_credit_accounts enable row level security;
+alter table public.digital_credit_transactions enable row level security;
+alter table public.digital_products enable row level security;
+alter table public.digital_product_reviews enable row level security;
+alter table public.digital_orders enable row level security;
+alter table public.digital_download_access enable row level security;
+alter table public.digital_download_logs enable row level security;
+alter table public.digital_reports enable row level security;
+alter table public.digital_notifications enable row level security;
+alter table public.digital_audit_logs enable row level security;
+
+drop policy if exists "digital categories read" on public.digital_categories;
+drop policy if exists "digital categories admin" on public.digital_categories;
+create policy "digital categories read" on public.digital_categories for select using (true);
+create policy "digital categories admin" on public.digital_categories for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "digital sellers read" on public.digital_sellers;
+drop policy if exists "digital sellers self insert" on public.digital_sellers;
+drop policy if exists "digital sellers admin" on public.digital_sellers;
+create policy "digital sellers read" on public.digital_sellers for select using (status = 'approved' or email = auth.jwt() ->> 'email' or public.is_admin());
+create policy "digital sellers self insert" on public.digital_sellers for insert with check (email = auth.jwt() ->> 'email' or public.is_admin());
+create policy "digital sellers admin" on public.digital_sellers for update using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "digital credits owner read" on public.digital_credit_accounts;
+drop policy if exists "digital credits admin write" on public.digital_credit_accounts;
+create policy "digital credits owner read" on public.digital_credit_accounts for select using (email = auth.jwt() ->> 'email' or public.is_admin());
+create policy "digital credits admin write" on public.digital_credit_accounts for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "digital credit tx read" on public.digital_credit_transactions;
+drop policy if exists "digital credit tx admin" on public.digital_credit_transactions;
+create policy "digital credit tx read" on public.digital_credit_transactions for select using (seller_email = auth.jwt() ->> 'email' or public.is_admin());
+create policy "digital credit tx admin" on public.digital_credit_transactions for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "digital products read" on public.digital_products;
+drop policy if exists "digital products write" on public.digital_products;
+create policy "digital products read" on public.digital_products for select using (status = 'published' or seller_email = auth.jwt() ->> 'email' or public.is_admin());
+create policy "digital products write" on public.digital_products for all using (seller_email = auth.jwt() ->> 'email' or public.is_admin()) with check (seller_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital reviews read" on public.digital_product_reviews;
+drop policy if exists "digital reviews insert" on public.digital_product_reviews;
+create policy "digital reviews read" on public.digital_product_reviews for select using (true);
+create policy "digital reviews insert" on public.digital_product_reviews for insert with check (buyer_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital orders access" on public.digital_orders;
+create policy "digital orders access" on public.digital_orders for all using (buyer_email = auth.jwt() ->> 'email' or seller_email = auth.jwt() ->> 'email' or public.is_admin()) with check (buyer_email = auth.jwt() ->> 'email' or seller_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital download access read" on public.digital_download_access;
+create policy "digital download access read" on public.digital_download_access for select using (buyer_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital download logs admin" on public.digital_download_logs;
+create policy "digital download logs admin" on public.digital_download_logs for select using (public.is_admin() or buyer_email = auth.jwt() ->> 'email');
+
+drop policy if exists "digital reports access" on public.digital_reports;
+create policy "digital reports access" on public.digital_reports for all using (reporter_email = auth.jwt() ->> 'email' or public.is_admin()) with check (reporter_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital notifications access" on public.digital_notifications;
+create policy "digital notifications access" on public.digital_notifications for all using (recipient_email = auth.jwt() ->> 'email' or public.is_admin()) with check (recipient_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "digital audit logs admin" on public.digital_audit_logs;
+create policy "digital audit logs admin" on public.digital_audit_logs for select using (public.is_admin());
+
