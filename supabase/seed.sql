@@ -13,7 +13,10 @@ insert into public.site_settings (id, data) values (1, jsonb_build_object(
   'gcash', '0917 000 0000',
   'promoOn', true,
   'promo', '🎉 Opening month: first 100 sellers get their first month free. Membership is only ₱99 a month.',
-  'heroPhotos', jsonb_build_array('assets/moriones.jpg', 'assets/marinduque-1.jpg', 'assets/poctoy.jpg'),
+  'heroPhotos', jsonb_build_array(
+    'https://upload.wikimedia.org/wikipedia/commons/thumb/1/1b/Moriones_of_Marinduque.jpg/1280px-Moriones_of_Marinduque.jpg',
+    'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c7/Marinduque_1.JPG/1280px-Marinduque_1.JPG',
+    'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a8/Poctoy_Pier_2014.jpg/1280px-Poctoy_Pier_2014.jpg'),
   'dealText', 'Fresh catch of the day from Gasan Fish Port',
   'dealOld', 140,
   'dealPrice', 99
@@ -30,7 +33,7 @@ insert into public.stores (id, name, cat, town, barangay, tagline, photo, featur
   ('s7', 'Torrijos Panaderia', 'bakery', 'Torrijos', 'Poblacion', 'Hot pandesal from 4 in the morning', '', false, false, false, 4.9, null),
   ('s8', 'Santa Cruz Hardware', 'hardware', 'Santa Cruz', 'Alobo', 'Tools, paint and building materials', '', false, false, false, 4.4, null),
   ('s9', 'Buenavista Laundry Hub', 'laundry', 'Buenavista', 'Bagacay', 'Wash, dry and fold, same day', '', true, false, false, 4.7, null),
-  ('s10', 'Poctoy Pasalubong', 'pasalubong', 'Torrijos', 'Poctoy', 'Souvenirs and sweets for the trip home', 'assets/poctoy.jpg', false, false, false, 4.6, 'poctoy@morion.market')
+  ('s10', 'Poctoy Pasalubong', 'pasalubong', 'Torrijos', 'Poctoy', 'Souvenirs and sweets for the trip home', 'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a8/Poctoy_Pier_2014.jpg/1280px-Poctoy_Pier_2014.jpg', false, false, false, 4.6, 'poctoy@morion.market')
 on conflict (id) do update set
   name = excluded.name, cat = excluded.cat, town = excluded.town, barangay = excluded.barangay,
   tagline = excluded.tagline, photo = excluded.photo, featured = excluded.featured, rating = excluded.rating,
