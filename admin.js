@@ -66,7 +66,8 @@ function admOverview() {
       <div class="statbox"><b>${state.users.length}</b><small>accounts</small></div>
       <div class="statbox"><b>${reviews}</b><small>reviews</small></div>
       <div class="statbox"><b>${pendingRiders + pendingDrivers}</b><small>rider &amp; driver applicants</small></div>
-      <div class="statbox"><b>${peso(state.site.price)}</b><small>membership / month</small></div>
+      <div class="statbox"><b>${peso(state.site.price)}</b><small>store / month</small></div>
+      <div class="statbox"><b>${peso(state.site.riderPrice)}</b><small>rider &amp; Sakay / month</small></div>
     </div>
     <div class="admin-grid">
       <div class="panel">
@@ -272,9 +273,10 @@ function admDesign() {
         <label class="field"><span>Promo bar text</span><input name="promo" value="${esc(s.promo)}"></label>
         <label class="field"><span><input type="checkbox" name="promoOn" style="width:auto" ${s.promoOn ? 'checked' : ''}> Show the promo bar</span></label>
         <div class="grid2">
-          <label class="field"><span>Membership price (₱)</span><input name="price" type="number" min="0" value="${esc(s.price)}"></label>
-          <label class="field"><span>GCash number</span><input name="gcash" value="${esc(s.gcash)}"></label>
+          <label class="field"><span>Store or stall price (₱ / month)</span><input name="price" type="number" min="0" value="${esc(s.price)}"></label>
+          <label class="field"><span>Rider &amp; COM Sakay price (₱ / month)</span><input name="riderPrice" type="number" min="0" value="${esc(s.riderPrice)}"></label>
         </div>
+        <label class="field"><span>GCash number</span><input name="gcash" value="${esc(s.gcash)}"></label>
       </div>
 
       <div class="panel">
@@ -345,6 +347,7 @@ function attachDesignForm() {
     s.promo = String(fd.get('promo') || '').trim();
     s.promoOn = !!fd.get('promoOn');
     s.price = Number(fd.get('price')) || 0;
+    s.riderPrice = Number(fd.get('riderPrice')) || 0;
     s.gcash = String(fd.get('gcash') || '').trim();
     s.accent = String(fd.get('accent') || '#b0202f');
     s.dealText = String(fd.get('dealText') || '').trim();
