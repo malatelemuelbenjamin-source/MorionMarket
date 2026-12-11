@@ -27,6 +27,12 @@ function renderHeader() {
     promo.hidden = true;
   }
   $('#footGcash').textContent = state.site.gcash;
+  const note = $('#footNote');
+  if (note) {
+    note.textContent = (window.MMDB && MMDB.online)
+      ? 'Live marketplace of Marinduque. Stores and prices come from the database.'
+      : 'Demo mode: data is saved in this browser only. Password sign-in here is not secure.';
+  }
 }
 
 /* ---------- routing ---------- */
@@ -565,7 +571,9 @@ function openAuth(tab, note) {
         <label class="field" data-only="up"><span>Your name</span><input name="name" placeholder="Juan Dela Cruz"></label>
         <label class="field"><span>Email</span><input name="email" type="email" placeholder="you@email.com" required></label>
         <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 4 characters" required></label>
-        <p class="formnote">Demo sign-in: details stay in this browser only. Do not use a real password.</p>
+        <p class="formnote">${window.MMDB && MMDB.online
+          ? 'Your account is protected by Supabase Auth.'
+          : 'Demo sign-in: details stay in this browser only. Do not use a real password.'}</p>
         <div class="modal-actions"><button class="btn" type="submit">${t === 'up' ? 'Create account' : 'Sign in'}</button></div>
       </form>
     </div>`);
