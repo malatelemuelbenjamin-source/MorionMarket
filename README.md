@@ -3,7 +3,8 @@
 A low-budget marketplace for **Marinduque**. Six towns, local stalls, home cooks, bakeries, hardware shops and services.
 
 - Buyers join free and save their favorite suki.
-- Sellers go online for **₱99 a month**.
+- A store owner or an online shop owner pays **₱200 a month** to create a storefront.
+- A **COM Rider** and a **COM Sakay** driver register for **₱100 a month**.
 - **COM Rider** delivers market orders around the town.
 - **COM Sakay** books tricycle, habal-habal and van rides between towns.
 - One hidden admin dashboard owns the marketplace.
@@ -29,22 +30,40 @@ Built as a static site (HTML, CSS, plain JavaScript) with **Supabase** for the d
 | `admin.js` | Hidden admin dashboard |
 | `config.js` | Supabase URL and anon key (the live `morionmarket` project is already filled in) |
 | `package.json` | Optional dev server only (`npm run dev`). Vercel and the zip need no build. |
+| `server.js` | Zero-dependency static server for local use and for Node hosts (`npm start`). |
 | `db.js` | Supabase adapter: auth, load, save, photo upload |
 | `supabase/schema.sql` | Tables, indexes, row level security, photo bucket |
 | `supabase/seed.sql` | Sample Marinduque content |
 | Photos | Loaded from Wikimedia Commons by URL (see credits at the end) |
 
+### Prices
+
+| Who | Price |
+| --- | --- |
+| Store owner or online shop owner (own storefront) | ₱200 a month |
+| Delivery rider (COM Rider) | ₱100 a month, no platform fee |
+| COM Sakay driver | ₱100 a month |
+| Buyer | free |
+
+A rider pays ₱100 a month and keeps 100% of every delivery fee. MorionMarket takes ₱0 from it.
+
+The admin changes both prices in **Admin → Design**. `data.js` holds the defaults (`state.site.price` for a store, `state.site.riderPrice` for a rider or driver).
+
 ---
 
 ## Run it now
 
-Open the folder with any static server:
+Open the folder with the built-in server. It needs no install and no network:
 
 ```bash
-python3 -m http.server 3001
+npm start          # or: node server.js
 ```
 
-Then open `http://localhost:3001`.
+Then open `http://localhost:3000`. The host passes `PORT` to `server.js`, so the same command works on a Node host.
+
+Any other static server also works, for example `python3 -m http.server 3001`.
+
+If you prefer Vite, install it once (`npm i -D vite`) and run `npx vite --port 3000`.
 
 With no Supabase keys, the site runs in **local demo mode**: data is saved in your browser only.
 
@@ -99,7 +118,7 @@ The `store-photos` bucket is created by `schema.sql` and is public for reading.
 The admin is the only one who can give the ✔ verified badge.
 
 - **Store:** Mayor's or business permit, owner valid ID, selfie with the ID, store front photo and barangay clearance. DTI registration is optional.
-- **COM Rider:** valid ID, driver's license, OR/CR of the motorcycle and a selfie with the license. Barangay or police clearance is optional.
+- **COM Rider:** driver's license, OR/CR of the motorcycle or vehicle used for delivery, another government ID, and a selfie with the license. Barangay or police clearance is optional.
 - **COM Sakay driver:** the same files, plus the franchise as an optional file.
 
 How it works:
@@ -173,7 +192,19 @@ The live repository is [malatelemuelbenjamin-source/MorionMarket](https://github
 
 `vercel.json` is included, so clean URLs and two safe headers are set for you. The site uses hash routes (`#/store/s1`), so no rewrite rule is needed. `vercel.json` also tells Vercel to skip the build, so the `package.json` dev server is never used there.
 
-**Google AI Studio (Build):** the repository has a `package.json`, so Build mode can start it with `npm run dev`. Upload the 24 files into the **Code** tab file explorer, not into the chat box. Build mode needs a linked Google Cloud project; when it says `Requested entity was not found`, press **Publish → Get started** and pick a project first.
+**Google AI Studio (Build):** import the GitHub repository instead of pasting files. On the [Build page](https://aistudio.google.com/apps) press the **+** button in the prompt box, choose **Import from GitHub**, pick `MorionMarket` and press **Import repository**. Build mode reads `package.json` and starts the site with `npm run dev`, which runs `node server.js` — no install needed.
+
+### `Requested entity was not found`
+
+This message comes from Google Cloud, not from this code. AI Studio shouts it when Build mode tries to use a Google Cloud project that is missing, deleted or not linked to your account. Fix it in this order:
+
+1. **Link a project before you press Run or Publish.** In Build mode open **Publish → Get started** (or **Settings → Publish**) and create or pick a Google Cloud project. If your account is eligible, choose the free **Cloud Starter Tier** — it needs no project and no billing.
+2. **Check the project is still there.** Open [console.cloud.google.com](https://console.cloud.google.com) with the same Google account. If the project was deleted, the ID stays in AI Studio as a dead link, so create a new project and pick it again.
+3. **Check billing.** A standard project must have Cloud Billing enabled before Cloud Run can host the app.
+4. **Check the GitHub app.** In GitHub open **Settings → Applications → Google AI Studio → Configure** and allow this repository. Without it the import makes an empty workspace.
+5. **Reload the page** after the link, then press Run again. A stale tab keeps the old, broken project ID; a fresh tab picks up the new one.
+
+No key, SQL or file change in this repository causes that message, so the steps above are the whole fix. If your account still refuses to link a project, deploy on Vercel below — it needs no Google Cloud project at all.
 
 **Netlify:** drag the folder into the dashboard, or connect the repo and set no build command, publish directory `/`.
 
