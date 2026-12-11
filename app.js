@@ -129,7 +129,7 @@ function emptyMarketPanel() {
         <h2 style="margin:4px 0 6px">Wala pang store dito. Ikaw ang una.</h2>
         <p style="color:var(--muted);margin:0 0 14px">MorionMarket has no sample store on purpose. Every store here is real, and the admin approves it first. Send your request and become the first suki in your town.</p>
         <div class="split-actions">
-          <button class="btn" data-sell="1">Open my stall — ${peso(state.site.price)}/month</button>
+          <button class="btn" data-sell="1">Create my storefront — ${peso(state.site.price)}/month</button>
           <a class="btn line" href="#/account">Create a buyer account</a>
         </div>
       </div>
@@ -169,13 +169,13 @@ function viewHome() {
       </div>
       <div class="hero-cta">
         <a class="btn sun" href="#/stores">Browse stores</a>
-        <button class="btn ghost" data-sell="1">Open my stall — ${peso(s.price)}/month</button>
+        <button class="btn ghost" data-sell="1">Create my storefront — ${peso(s.price)}/month</button>
       </div>
       <div class="stat-row">
         <div class="stat"><b>${live.length}</b><small>stores online</small></div>
         <div class="stat"><b>${townsWithStores}</b><small>towns covered</small></div>
         <div class="stat"><b>${products}</b><small>products listed</small></div>
-        <div class="stat"><b>${peso(s.price)}</b><small>seller membership</small></div>
+        <div class="stat"><b>${peso(s.price)}</b><small>storefront / month</small></div>
       </div>
     </div>
   </section>
@@ -254,6 +254,7 @@ function viewHome() {
       <div>
         <h2>Morion Padala — delivery around the town</h2>
         <p>Tap <b>Deliver with Morion Padala</b> at checkout. A local rider picks up your order, sends updates, and you pay cash or GCash when it arrives. Rider fee starts at <b>₱20</b> inside the town center.</p>
+        <p>A COM Rider pays <b>${peso(s.riderPrice)} a month</b> to take delivery jobs. No platform fee: the rider keeps 100% of the delivery fee.</p>
         <div class="split-actions">
           <a class="btn" href="#/deliver">Order now</a>
           <a class="btn line" href="#/rider">Become a rider</a>
@@ -268,6 +269,7 @@ function viewHome() {
       <div>
         <h2>Morion Sakay — rides to the next town</h2>
         <p>Tricycle, habal-habal or van. See the fare before you book and pay the driver at the end. All drivers are listed with a plate number and a rating.</p>
+        <p>A COM Sakay driver pays <b>${peso(s.riderPrice)} a month</b> to take ride bookings.</p>
         <div class="split-actions">
           <a class="btn" href="#/sakay">Book a ride</a>
           <a class="btn line" href="#/drive">Drive with Morion Sakay</a>
@@ -278,7 +280,7 @@ function viewHome() {
 
   <section class="block wrap">
     <div class="trust">
-      <div class="card"><b>💸 Low budget, always</b><p>Buying is free. Sellers pay ${peso(s.price)} a month, and that is all.</p></div>
+      <div class="card"><b>💸 Low budget, always</b><p>Buying is free. A store pays ${peso(s.price)} a month. A rider or a COM Sakay driver pays ${peso(s.riderPrice)} a month.</p></div>
       <div class="card"><b>🤝 Straight to the suki</b><p>Chat and pay the owner. No middleman, no hidden fee.</p></div>
       <div class="card"><b>📍 Near you</b><p>Filter by town and barangay. Same-day pickup or delivery.</p></div>
       <div class="card"><b>✔ Verified badge</b><p>The admin checks the business permit, the ID and the store photo before the badge goes on.</p></div>
@@ -298,14 +300,14 @@ function viewHome() {
         <a class="btn" href="#/stores">Start browsing</a>
       </div>
       <div class="card">
-        <h2>🏪 For sellers — ${peso(s.price)}/month</h2>
+        <h2>🏪 For store owners — ${peso(s.price)}/month</h2>
         <ol class="steps">
-          <li><b>Send your store request.</b> Name, town and contact number.</li>
+          <li><b>Send your store request.</b> A store owner or an online shop owner pays ${peso(s.price)} a month for a storefront. Name, town and contact number.</li>
           <li><b>Wait for approval.</b> Our admin reviews every request.</li>
           <li><b>Pay ${peso(s.price)} by GCash.</b>${s.gcash ? ' ' + esc(s.gcash) + '.' : ''}</li>
           <li><b>Go live for 30 days.</b> Add products, prices and photos any time.</li>
         </ol>
-        <button class="btn sun" data-sell="1">Open my online stall</button>
+        <button class="btn sun" data-sell="1">Create my storefront</button>
       </div>
     </div>
   </section>`;
@@ -721,8 +723,8 @@ function openSell() {
   const u = currentUser();
   openModal(`
     <div class="modal-body">
-      <h3>Open your online stall</h3>
-      <p class="sub">Send this form. The admin reviews every request, then you pay ${peso(state.site.price)} by GCash and your store goes live.</p>
+      <h3>Create your storefront</h3>
+      <p class="sub">Send this form. The admin reviews every request, then you pay ${peso(state.site.price)} a month for your storefront by GCash and your store goes live.</p>
       <form id="sellForm">
         <div class="grid2">
           <label class="field"><span>Store name</span><input name="store" required placeholder="e.g. Aling Rosa Karnehan"></label>
