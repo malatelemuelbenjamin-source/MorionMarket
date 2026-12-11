@@ -166,6 +166,7 @@ function admStores() {
           <span class="badge ${s.hidden ? 'hidden' : 'live'}">${s.hidden ? 'hidden' : 'live'}</span>
           ${s.featured ? '<span class="badge approved">featured</span>' : ''}
           <p>${esc(catOf(s.cat).name)} · ${esc(s.barangay)}, ${esc(s.town)} · ${storeRating(s).toFixed(1)}★</p>
+          <p>${s.phone ? '📞 ' + esc(s.phone) : '📞 no contact number yet'}</p>
           <p>${(s.products || []).length} products${cheapest(s) ? ' · from ' + peso(cheapest(s)[1]) : ''}</p>
         </div>
         <div class="acts">
@@ -341,6 +342,7 @@ function storeForm(s) {
         <label class="field"><span>Barangay</span><input name="barangay" value="${esc(s ? s.barangay : '')}" required></label>
       </div>
       <label class="field"><span>Short line</span><input name="tagline" value="${esc(s ? s.tagline : '')}" required></label>
+      <label class="field"><span>Contact number</span><input name="phone" value="${esc(s ? s.phone || '' : '')}" placeholder="0917 000 0000"></label>
       <label class="field"><span>Products — one per line, name | price</span>
         <textarea name="products" placeholder="Pork belly (1 kg) | 260">${esc((s && s.products ? s.products : []).map(p => `${p[0]} | ${p[1]}`).join('\n'))}</textarea></label>
       <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
@@ -383,6 +385,7 @@ function openStoreForm(id) {
       town: String(fd.get('town')),
       barangay: String(fd.get('barangay')).trim(),
       tagline: String(fd.get('tagline')).trim(),
+      phone: String(fd.get('phone') || '').trim(),
       photo: String(fd.get('photo') || ''),
       featured: !!fd.get('featured'),
       hidden: !!fd.get('hidden'),
@@ -447,9 +450,12 @@ function approveRequest(id) {
   if (!exists) {
     state.stores.push({
       id: uid('s'), name: r.store, cat: r.cat, town: r.town, barangay: r.barangay,
-      tagline: r.tagline, photo: '', featured: false, hidden: false, paused: false,
+      tagline: r.tagline, phone: r.phone || '', photo: '', featured: false, hidden: false, paused: false,
       rating: 5, ownerEmail: r.email, products: [], reviews: []
     });
+  } else if (r.phone) {
+    const store = state.stores.find(s => s.name.toLowerCase() === r.store.toLowerCase());
+    if (store && !store.phone) store.phone = r.phone;
   }
   r.status = 'approved';
   save(); paintAdmin(); renderHeader();
