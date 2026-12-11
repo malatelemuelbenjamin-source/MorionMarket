@@ -149,6 +149,7 @@ function appSection(title, list, kind) {
         <div class="acts">
           ${a.status !== 'approved' ? `<button class="btn sm ok" data-adm="approveapp" data-kind="${kind}" data-email="${esc(a.email)}">Approve</button>` : ''}
           ${a.status !== 'declined' ? `<button class="btn sm bad" data-adm="declineapp" data-kind="${kind}" data-email="${esc(a.email)}">Decline</button>` : ''}
+          <button class="btn sm line" data-adm="delapp" data-kind="${kind}" data-email="${esc(a.email)}">Delete</button>
         </div>
       </div>`).join('') : '<p style="color:var(--muted)">No application yet.</p>'}
     </div>
@@ -594,6 +595,17 @@ document.addEventListener('click', e => {
         const files = [gone.photo].concat(gone.photos || [], (gone.products || []).map(p => p[2]));
         files.forEach(url => { if (url) dropImage(url); });
       }
+      MMDB.deleteDocs('store', id);
+    }
+  } else if (act === 'delapp') {
+    const kind = btn.dataset.kind === 'driver' ? 'driver' : 'rider';
+    const email = btn.dataset.email;
+    if (confirm('Delete this application and its verification files?')) {
+      if (kind === 'rider') state.riders = state.riders.filter(r => r.email !== email);
+      else state.drivers = state.drivers.filter(r => r.email !== email);
+      save(); paintAdmin();
+      MMDB.deleteDocs(kind, email);
+      toast('Application deleted.');
     }
   } else if (act === 'deluser') {
     if (confirm('Remove this account?')) {

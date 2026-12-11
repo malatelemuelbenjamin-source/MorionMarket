@@ -350,6 +350,19 @@ window.MMDB = (function () {
       const { data } = client.storage.from('store-photos').getPublicUrl(path);
       return data.publicUrl;
     },
+    // Remove every verification file of one store, rider or driver.
+    async deleteDocs(kind, key) {
+      if (!online || !client) return false;
+      try {
+        const { error } = await client.from('verification_docs').delete()
+          .eq('owner_kind', kind).eq('owner_key', key);
+        if (error) { console.warn('MorionMarket: documents not removed', error.message); return false; }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    },
+
     // Remove a photo that the store no longer uses. Only our own bucket.
     async deletePhoto(url) {
       if (!online || !client || !url) return false;
