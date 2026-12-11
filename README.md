@@ -27,7 +27,7 @@ Built as a static site (HTML, CSS, plain JavaScript) with **Supabase** for the d
 | `maps.js` | OpenStreetMap maps (Leaflet): market, store, ride route, delivery |
 | `trust.css` | Styles for the badge, the documents, the photo gallery and the map |
 | `admin.js` | Hidden admin dashboard |
-| `config.js` | **Put your Supabase URL and anon key here** |
+| `config.js` | Supabase URL and anon key (the live `morionmarket` project is already filled in) |
 | `db.js` | Supabase adapter: auth, load, save, photo upload |
 | `supabase/schema.sql` | Tables, indexes, row level security, photo bucket |
 | `supabase/seed.sql` | Sample Marinduque content |
@@ -51,6 +51,10 @@ With no Supabase keys, the site runs in **local demo mode**: data is saved in yo
 
 ## Connect Supabase (about 5 minutes)
 
+The live site is already connected to the **`morionmarket`** project (`ofetqprrcpomjnrhdfga`, region Singapore). `config.js` holds its URL and anon key, and `schema.sql` plus `seed.sql` are already applied. **Nothing to paste, and no SQL to run.**
+
+Follow the steps below only when you build a fresh project.
+
 1. **Create a project** at [supabase.com](https://supabase.com). Choose the nearest region (Singapore works well for PH).
 2. Open **SQL Editor → New query**, paste all of `supabase/schema.sql`, then press **Run**.
 3. Open a second query, paste all of `supabase/seed.sql`, then press **Run**. The market is now filled.
@@ -59,10 +63,7 @@ With no Supabase keys, the site runs in **local demo mode**: data is saved in yo
    - password: a strong password you keep
    - tick **Auto confirm user**
    This account is the owner. Admin rights are linked to this email only.
-5. Go to **Project Settings → API**. Copy:
-   - **Project URL**
-   - **anon public key**
-6. Open `config.js` and paste both values:
+5. **Only for a different project:** go to **Project Settings → API** and copy the **Project URL** and the **anon public key**. Then put them in `config.js`:
 
 ```js
 window.MM_CONFIG = {
@@ -71,8 +72,8 @@ window.MM_CONFIG = {
 };
 ```
 
-7. Reload the site. You will see "Connected to the live database."
-8. Sign in with the owner email. The admin dashboard opens by itself.
+6. Reload the site. You will see "Connected to the live database."
+7. Sign in with the owner email. The admin dashboard opens by itself.
 
 ### Seller, rider and driver accounts
 
@@ -160,11 +161,11 @@ Then run the schema again.
 
 Any static host works. No build step, no server, no `package.json`.
 
-The live repository is [malatelemuelbenjamin-source/MorionMarket](https://github.com/malatelemuelbenjamin-source/MorionMarket).
+The live repository is [malatelemuelbenjamin-source/MorionMarket](https://github.com/malatelemuelbenjamin-source/MorionMarket). It already holds every file and the live Supabase keys, so a deploy needs no extra setup. `morionmarket.zip` in the parent folder is the same 24 files, ready to upload to Google AI Studio or Netlify.
 
 **Vercel (from GitHub):**
 
-1. Push this folder to the repository root. `index.html` must sit at the top level.
+1. Push this folder to the repository root. `index.html` must sit at the top level. The live repository already does this — skip this step when you import it.
 2. In Vercel press **Add New → Project** and import the repository.
 3. Framework preset: **Other**. Build command: leave empty. Output directory: leave empty.
 4. Press **Deploy**. Vercel serves the files as they are.
