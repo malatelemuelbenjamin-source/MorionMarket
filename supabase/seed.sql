@@ -14,10 +14,11 @@ insert into public.site_settings (id, data) values (1, jsonb_build_object(
   'headline2', 'online na.',
   'sub', 'MorionMarket is the low-budget market of Marinduque. Find karinderias, sari-sari stores, fish stalls, bakeries, hardware and home services from Boac to Torrijos. Order straight from the suki, pay via GCash or cash, and let a rider bring it home.',
   'accent', '#b0202f',
-  'price', 99,
+  'price', 200,
+  'riderPrice', 100,
   'gcash', '',
   'promoOn', false,
-  'promo', 'Seller membership is ₱99 a month. Edit this line in Admin → Design.',
+  'promo', 'Store owners pay ₱200 a month for a storefront. COM Rider and COM Sakay drivers pay ₱100 a month.',
   'heroPhotos', jsonb_build_array(
     'https://upload.wikimedia.org/wikipedia/commons/thumb/1/1b/Moriones_of_Marinduque.jpg/1280px-Moriones_of_Marinduque.jpg',
     'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c7/Marinduque_1.JPG/1280px-Marinduque_1.JPG',
