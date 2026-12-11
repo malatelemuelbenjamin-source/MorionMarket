@@ -102,10 +102,11 @@ function seed() {
       headline2: 'online na.',
       sub: 'MorionMarket is the low-budget market of Marinduque. Find karinderias, sari-sari stores, fish stalls, bakeries, hardware and home services from Boac to Torrijos. Order straight from the suki, pay via GCash or cash, and let a rider bring it home.',
       accent: '#b0202f',
-      price: 99,
+      price: 200,        // store or stall, per month
+      riderPrice: 100,   // COM Rider and COM Sakay driver, per month
       gcash: '',
       promoOn: false,
-      promo: 'Seller membership is ₱99 a month. Edit this line in Admin → Design.',
+      promo: 'Store owners pay ₱200 a month for a storefront. COM Rider and COM Sakay drivers pay ₱100 a month.',
       heroPhotos: [IMGS.moriones, IMGS.coast, IMGS.poctoy],
       dealText: '',
       dealOld: 0,
@@ -141,6 +142,9 @@ function load() {
       deliveries: saved.deliveries || base.deliveries,
       rides: saved.rides || base.rides
     };
+    // New rates: store ₱200, rider and COM Sakay ₱100. Move an old saved copy.
+    if (!merged.site.riderPrice) merged.site.riderPrice = 100;
+    if (Number(merged.site.price) === 99) merged.site.price = 200;
     (merged.stores || []).forEach(s => {
       if (s.phone == null) s.phone = '';
       if (!s.verify) s.verify = { status: 'none', docs: {} };
