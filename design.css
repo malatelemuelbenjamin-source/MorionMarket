@@ -74,20 +74,23 @@
 
 /* ---------- store cards ---------- */
 .store {
-  transition: transform .3s cubic-bezier(.2, .7, .3, 1), box-shadow .3s ease, border-color .3s ease;
+  box-shadow: 0 2px 8px rgba(74, 36, 16, .05);
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), box-shadow .28s cubic-bezier(.22, 1, .36, 1), border-color .28s ease;
+  will-change: transform, box-shadow;
 }
-.store:hover {
-  transform: translateY(-6px);
-  box-shadow: 0 26px 44px -30px rgba(58, 10, 18, .65);
-  border-color: rgba(176, 32, 47, .32);
+.store:hover,
+.store:focus-within {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 30px -10px rgba(74, 36, 16, .18), 0 4px 12px -4px rgba(176, 32, 47, .1);
+  border-color: rgba(176, 32, 47, .3);
 }
 .store .cover {
   overflow: hidden;
-  transition: transform .55s cubic-bezier(.2, .7, .3, 1), filter .4s ease;
+  transition: transform .45s cubic-bezier(.22, 1, .36, 1), filter .35s ease;
 }
-.store:hover .cover { transform: scale(1.07); filter: saturate(1.08); }
-.store .fav { transition: transform .2s ease, background .2s ease; }
-.store .fav:hover { transform: scale(1.12); background: #fff; }
+.store:hover .cover { transform: scale(1.05); filter: saturate(1.06); }
+.store .fav { z-index: 2; transition: transform .2s ease, background .2s ease, box-shadow .2s ease; }
+.store .fav:hover { transform: scale(1.12); background: #fff; box-shadow: 0 4px 12px rgba(0, 0, 0, .2); }
 
 /* ---------- store page ---------- */
 .store-hero {
@@ -249,6 +252,29 @@
 .tab:hover { background: #fdf1e2; color: var(--ink); }
 .tab.on { box-shadow: 0 10px 20px -12px rgba(176, 32, 47, .9); }
 
+/* ---------- modal ---------- */
+.modal[open] {
+  animation: modalIn .26s cubic-bezier(.22, 1, .36, 1) both;
+}
+.modal[open]::backdrop {
+  animation: modalBackdropIn .24s ease both;
+  backdrop-filter: blur(3px);
+}
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 /* ---------- focus ---------- */
 :where(a, button, input, select, textarea):focus-visible {
   outline: 2px solid var(--gold);
@@ -287,11 +313,14 @@
   .block-head h2::after,
   .open-dot::before,
   .vbadge,
-  .btn::after {
+  .btn::after,
+  .modal[open],
+  .modal[open]::backdrop {
     animation: none;
   }
   .panel, .store, .mini, .admin-item, .statbox, .review { animation: none; }
   .store:hover,
+  .store:focus-within,
   .store:hover .cover,
   .mini:hover,
   .admin-item:hover,

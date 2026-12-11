@@ -11,6 +11,7 @@
     "dev": "node server.js",
     "start": "node server.js",
     "preview": "node server.js",
-    "build": "node -e \"console.log('MorionMarket is a static site. Nothing to build.')\""
+    "build": "node -e \"console.log('MorionMarket is a static site. Nothing to build.')\"",
+    "lint": "node -e \"const fs=require('fs'),cp=require('child_process');for(const f of fs.readdirSync('.').filter(x=>x.endsWith('.js')))cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\""
   }
 }
