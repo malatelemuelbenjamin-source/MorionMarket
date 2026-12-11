@@ -37,6 +37,7 @@ create table if not exists public.stores (
   town text not null,
   barangay text not null default '',
   tagline text not null default '',
+  phone text not null default '',
   photo text not null default '',
   featured boolean not null default false,
   hidden boolean not null default false,
@@ -45,6 +46,8 @@ create table if not exists public.stores (
   owner_email text,
   created_at timestamptz not null default now()
 );
+
+alter table public.stores add column if not exists phone text not null default '';
 
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
@@ -190,14 +193,14 @@ create policy "profiles own update" on public.profiles
 drop policy if exists "stores read" on public.stores;
 drop policy if exists "stores owner write" on public.stores;
 drop policy if exists "stores admin delete" on public.stores;
-drop policy if exists "stores update" on public.stores;
 create policy "stores read" on public.stores for select using (true);
 create policy "stores owner write" on public.stores
   for insert with check (public.is_admin() or owner_email = auth.jwt() ->> 'email');
-create policy "stores update" on public.stores
-  for update using (public.is_admin() or owner_email = auth.jwt() ->> 'email');
 create policy "stores admin delete" on public.stores
   for delete using (public.is_admin());
+drop policy if exists "stores update" on public.stores;
+create policy "stores update" on public.stores
+  for update using (public.is_admin() or owner_email = auth.jwt() ->> 'email');
 
 -- products
 drop policy if exists "products read" on public.products;
@@ -236,11 +239,11 @@ create policy "requests admin delete" on public.store_requests for delete using 
 -- riders
 drop policy if exists "riders read" on public.riders;
 drop policy if exists "riders self write" on public.riders;
-drop policy if exists "riders update" on public.riders;
 create policy "riders read" on public.riders
   for select using (public.is_admin() or email = auth.jwt() ->> 'email');
 create policy "riders self write" on public.riders
   for insert with check (email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "riders update" on public.riders;
 create policy "riders update" on public.riders
   for update using (public.is_admin() or email = auth.jwt() ->> 'email')
   with check (public.is_admin() or email = auth.jwt() ->> 'email');
