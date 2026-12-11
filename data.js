@@ -36,6 +36,15 @@ const STORE_PHONES = {
   s10: '0920 445 7712'
 };
 
+// Shop photos from Wikimedia Commons, used as the cover of the sample stores.
+const STORE_PHOTOS = {
+  s1: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3e/Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg/1280px-Meat_Section_in_Iloilo_Terminal_Public_Market_03.jpg',
+  s2: 'https://upload.wikimedia.org/wikipedia/commons/thumb/f/f3/Isang_sari-sari_store_sa_Maynila.jpg/1280px-Isang_sari-sari_store_sa_Maynila.jpg',
+  s4: 'https://upload.wikimedia.org/wikipedia/commons/thumb/9/93/Carinderia_Cebu_City_003.jpg/1280px-Carinderia_Cebu_City_003.jpg',
+  s5: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/42/Fresh_Fish_Varieties_on_Ice.jpg/1280px-Fresh_Fish_Varieties_on_Ice.jpg',
+  s7: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/Bakery_Fair_2023_of_Philippines_31.jpg/1280px-Bakery_Fair_2023_of_Philippines_31.jpg'
+};
+
 const TOWNS = ['Boac', 'Gasan', 'Buenavista', 'Mogpog', 'Santa Cruz', 'Torrijos'];
 
 const TOWN_POINT = {
@@ -106,7 +115,7 @@ const CATS = [
 function seed() {
   const mk = (id, name, cat, town, brgy, tagline, products, rating, photo, ownerEmail) => ({
     id, name, cat, town, barangay: brgy, tagline, ownerEmail: ownerEmail || '',
-    photo: photo || '', featured: false, hidden: false, paused: false,
+    photo: photo || STORE_PHOTOS[id] || '', featured: false, hidden: false, paused: false,
     rating, products, reviews: []
   });
   const stores = [
@@ -248,7 +257,10 @@ function load() {
       rides: saved.rides || base.rides
     };
     // Older saved data has no store phone. Fill it from the seed list.
-    (merged.stores || []).forEach(s => { if (!s.phone) s.phone = STORE_PHONES[s.id] || ''; });
+    (merged.stores || []).forEach(s => {
+      if (!s.phone) s.phone = STORE_PHONES[s.id] || '';
+      if (!s.photo && STORE_PHOTOS[s.id]) s.photo = STORE_PHOTOS[s.id];
+    });
     return merged;
   } catch (e) {
     return seed();
