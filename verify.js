@@ -12,14 +12,14 @@ const DOC_SETS = {
     { key: 'clearance', name: 'Barangay clearance', req: true, hint: 'Clearance for the address of your store.' }
   ],
   rider: [
-    { key: 'govId', name: 'Valid ID', req: true, hint: 'Any government ID with your photo.' },
+    { key: 'govId', name: 'Other government ID', req: true, hint: 'Any other government ID with your photo and number.' },
     { key: 'license', name: "Driver's license", req: true, hint: 'Front side, with the number clear.' },
-    { key: 'orcr', name: 'OR/CR of your motorcycle', req: true, hint: 'Official receipt and certificate of registration.' },
+    { key: 'orcr', name: 'OR/CR of your motorcycle / vehicle', req: true, hint: 'Official receipt and certificate of registration, for the unit you use for delivery.' },
     { key: 'selfie', name: 'Selfie with your license', req: true, hint: 'Hold the license next to your face.', capture: 'user' },
     { key: 'clearance', name: 'Barangay or police clearance', req: false, hint: 'Optional. It adds trust.' }
   ],
   driver: [
-    { key: 'govId', name: 'Valid ID', req: true, hint: 'Any government ID with your photo.' },
+    { key: 'govId', name: 'Other government ID', req: true, hint: 'Any other government ID with your photo and number.' },
     { key: 'license', name: "Driver's license", req: true, hint: 'Front side, with the number clear.' },
     { key: 'orcr', name: 'OR/CR of your vehicle', req: true, hint: 'Official receipt and certificate of registration.' },
     { key: 'franchise', name: 'Tricycle or van franchise', req: false, hint: 'Optional. A copy of your franchise.' },
