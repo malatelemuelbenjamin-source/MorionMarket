@@ -602,7 +602,20 @@
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      const hadController = !!navigator.serviceWorker.controller;
+      if (hadController) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          try {
+            if (!sessionStorage.getItem('mm_sw_refreshed')) {
+              sessionStorage.setItem('mm_sw_refreshed', '1');
+              location.reload();
+            }
+          } catch (e) { /* ignore */ }
+        }, { once: true });
+      }
+      navigator.serviceWorker.register('/sw.js')
+        .then(reg => { if (reg && typeof reg.update === 'function') reg.update().catch(() => {}); })
+        .catch(() => {});
     });
   }
 

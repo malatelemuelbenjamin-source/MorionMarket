@@ -104,12 +104,16 @@ const server = http.createServer((req, res) => {
   });
 
   function stream(file, out) {
+    const baseName = path.basename(file);
     const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+    const cacheHdr = baseName === 'sw.js'
+      ? 'no-store, no-cache, must-revalidate'
+      : 'no-cache, must-revalidate';
     out.writeHead(200, {
       'Content-Type': type,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
-      'Cache-Control': 'no-cache'
+      'Cache-Control': cacheHdr
     });
     fs.createReadStream(file).on('error', () => out.end()).pipe(out);
   }

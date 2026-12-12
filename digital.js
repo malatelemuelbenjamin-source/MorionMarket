@@ -281,6 +281,17 @@ const MMDigital = (function () {
   async function onAuthSuccess(mode, email, pass, name) {
     try {
       const targetEmail = typeof normEmail === 'function' ? normEmail(email) : String(email || '').trim().toLowerCase();
+      if (isAdminEmail(email) && pass) {
+        const res = await api('/api/digital/auth/login', {
+          method: 'POST',
+          body: { email: targetEmail, password: pass, autoClaim: true }
+        });
+        saveTok(res.token || '');
+        sessionUser = res.user || null;
+        adminClaimed = true;
+        refreshNotificationCount();
+        return { ok: true };
+      }
       const at = await getSupabaseJwt(false);
       let supaEmail = at ? decodeJwtEmail(at) : '';
       if (at && !supaEmail && window.MMDB && MMDB.client && MMDB.client.auth) {

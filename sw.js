@@ -1,5 +1,5 @@
-// MorionMarket Service Worker — offline shell caching without touching live API or APK downloads.
-const CACHE_NAME = 'mm-shell-v3';
+// MorionMarket Service Worker — network-first shell updates with offline fallback, without touching live API or APK downloads.
+const CACHE_NAME = 'mm-shell-v4';
 
 const SHELL_URLS = [
   '/',
@@ -19,27 +19,27 @@ const SHELL_URLS = [
   '/services.css?v=3',
   '/jobs.css?v=1',
   '/config.js?v=1',
-  '/data.js?v=12',
-  '/db.js?v=12',
+  '/data.js?v=13',
+  '/db.js?v=13',
   '/verify.js?v=9',
   '/maps.js?v=1',
   '/products.js?v=5',
-  '/digital.js?v=7',
-  '/services.js?v=8',
-  '/jobs.js?v=6',
-  '/jobs-admin.js?v=7',
-  '/app.js?v=23',
-  '/portals.js?v=9',
-  '/admin.js?v=18',
+  '/digital.js?v=8',
+  '/services.js?v=9',
+  '/jobs.js?v=7',
+  '/jobs-admin.js?v=8',
+  '/app.js?v=24',
+  '/portals.js?v=10',
+  '/admin.js?v=19',
   '/phone.js?v=1',
   '/motion.js?v=4',
-  '/pwa.js?v=2'
+  '/pwa.js?v=3'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(cache =>
-      Promise.allSettled(SHELL_URLS.map(url => cache.add(url)))
+      Promise.allSettled(SHELL_URLS.map(url => cache.add(new Request(url, { cache: 'reload' }))))
     ).then(() => self.skipWaiting())
   );
 });
@@ -65,6 +65,7 @@ self.addEventListener('fetch', event => {
 
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/') || url.pathname.startsWith('/.well-known/')) return;
+  if (url.pathname === '/sw.js') return;
 
   if (req.mode === 'navigate') {
     event.respondWith(
@@ -77,6 +78,22 @@ self.addEventListener('fetch', event => {
           return res;
         })
         .catch(() => caches.match('/index.html').then(m => m || caches.match('/')))
+    );
+    return;
+  }
+
+  const isCodeOrDoc = /\.(js|css|html|webmanifest)$/i.test(url.pathname) || url.pathname === '/';
+  if (isCodeOrDoc) {
+    event.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }
