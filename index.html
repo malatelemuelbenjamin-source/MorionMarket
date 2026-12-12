@@ -8,11 +8,17 @@
 <title>MorionMarket — Marinduque's Low-Budget Marketplace</title>
 <meta name="description" content="MorionMarket is Marinduque's low-budget marketplace. Buy from local stalls in Boac, Gasan, Buenavista, Mogpog, Santa Cruz and Torrijos. A store owner or an online shop owner creates a storefront for ₱200 a month. A delivery rider and a COM Sakay driver register for ₱100 a month.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MorionMarket">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Merriweather:wght@700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 <link rel="stylesheet" href="trust.css?v=1">
 <link rel="stylesheet" href="shop.css?v=3">
 <link rel="stylesheet" href="design.css?v=4">
@@ -48,6 +54,7 @@
       <a href="#/sakay">Sakay</a>
       <a href="#/deliver">Deliver</a>
       <a href="#/map">Map</a>
+      <a href="#/app" id="navAppBtn" class="nav-app-pill">Get App</a>
       <button class="link" id="navSell">Sell</button>
       <span id="authSlot"></span>
     </nav>
@@ -71,6 +78,7 @@
       <h4>Explore</h4>
       <ul class="foot-links">
         <li><a href="#/stores">Browse all stores</a></li>
+        <li><a href="#/app">Install App / Download APK</a></li>
         <li><a href="#/digital">Digital Products Portal</a></li>
         <li><a href="#/digital/sellers">Verified Digital Sellers</a></li>
         <li><a href="#/digital/seller">Digital Seller Studio</a></li>
@@ -101,6 +109,7 @@
   </div>
 </footer>
 
+<div id="mmOfflineBar" class="mm-offline-bar" hidden>You are offline. Viewing cached MorionMarket pages.</div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 
 <dialog id="modal" class="modal">
@@ -119,10 +128,11 @@
 <script src="services.js?v=8"></script>
 <script src="jobs.js?v=6"></script>
 <script src="jobs-admin.js?v=7"></script>
-<script src="app.js?v=22"></script>
+<script src="app.js?v=23"></script>
 <script src="portals.js?v=9"></script>
-<script src="admin.js?v=17"></script>
+<script src="admin.js?v=18"></script>
 <script src="phone.js?v=1"></script>
 <script src="motion.js?v=4"></script>
+<script src="pwa.js?v=2"></script>
 </body>
 </html>

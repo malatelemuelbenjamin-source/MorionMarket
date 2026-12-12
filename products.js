@@ -8,7 +8,7 @@ function canEditStore(store) {
   const u = currentUser();
   if (!u || !store) return false;
   if (isAdmin()) return true;
-  return !!(store.ownerEmail && store.ownerEmail === u.email);
+  return !!(store.ownerEmail && normEmail(store.ownerEmail) === normEmail(u.email));
 }
 
 function productThumb(store, p) {

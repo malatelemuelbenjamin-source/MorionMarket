@@ -1501,6 +1501,15 @@ window.MMJobs = (function () {
           <div class="jb-kpi"><strong>${data.credits.used}</strong><span>Used Credits</span></div>
           <div class="jb-kpi"><strong>${ownerAdmin ? '₱0' : `₱${safeEsc(fee)}`}</strong><span>${ownerAdmin ? 'Admin Rate (Waived)' : 'Current Fee / Post'}</span></div>
         </div>
+        ${ownerAdmin ? `
+        <div class="jb-box" style="margin-bottom:16px">
+          <h3>Admin Unlimited Publishing (₱0)</h3>
+          <p class="jb-hint" style="margin-top:0">You are signed in as the platform administrator. Job openings and classified ads publish live immediately with ₱0 fees and zero credit deductions.</p>
+          <div class="split-actions">
+            <a class="btn sm" href="#/jobs/employer/new">+ Post Job Live (₱0)</a>
+            <a class="btn sm sun" href="#/jobs/post-ad">+ Post Ad Live (₱0)</a>
+          </div>
+        </div>` : `
         <div class="jb-box" style="margin-bottom:16px">
           <h3>Request Post Credits (Manual Admin Verification)</h3>
           <p class="jb-hint" style="margin-top:0">No online payment gateway is used here. Choose a pack below to log a request; once settled with MorionMarket admin, credits are added to your balance and auto-applied when posting jobs or ads.</p>
@@ -1517,7 +1526,7 @@ window.MMJobs = (function () {
             </div>
             <div class="span-2"><button class="btn sm" type="submit">Submit Credit Request</button></div>
           </form>
-        </div>
+        </div>`}
 
         <div class="jb-section-head"><h3>Listing Fee Records (${data.feeRecords.length})</h3></div>
         ${data.feeRecords.length ? `
@@ -1653,6 +1662,11 @@ window.MMJobs = (function () {
       };
 
       const submitJob = async mode => {
+        const subBtn = jobForm.querySelector('button[type="submit"]');
+        const draftBtn = root.querySelector('#jjDraftBtn');
+        if (subBtn && subBtn.disabled) return;
+        if (subBtn) subBtn.disabled = true;
+        if (draftBtn) draftBtn.disabled = true;
         try {
           const prevJob = jobForm.dataset.editId ? data.jobs.find(j => j.id === jobForm.dataset.editId) : null;
           const out = await api('/employer/listings', { method: 'POST', requireAuth: true, body: collectJob(mode) });
@@ -1667,6 +1681,8 @@ window.MMJobs = (function () {
           }
           go('#/jobs/employer/posts');
         } catch (err) {
+          if (subBtn) subBtn.disabled = false;
+          if (draftBtn) draftBtn.disabled = false;
           say(err.message);
         }
       };
@@ -2358,6 +2374,11 @@ window.MMJobs = (function () {
       return body;
     };
     const submitAd = async mode => {
+      const subBtn = form?.querySelector('button[type="submit"]');
+      const draftBtn = root.querySelector('#jaDraftBtn');
+      if (subBtn && subBtn.disabled) return;
+      if (subBtn) subBtn.disabled = true;
+      if (draftBtn) draftBtn.disabled = true;
       try {
         const out = await api('/my-ads', { method: 'POST', requireAuth: true, body: collectAd(mode) });
         if (mode === 'draft') say('Advertisement draft saved.');
@@ -2365,7 +2386,11 @@ window.MMJobs = (function () {
         else if (out.feeRecord) say(`Advertisement submitted! Ref: ${out.feeRecord.referenceId}.`);
         else say('Advertisement updated.');
         go('#/jobs/my-ads');
-      } catch (err) { say(err.message); }
+      } catch (err) {
+        if (subBtn) subBtn.disabled = false;
+        if (draftBtn) draftBtn.disabled = false;
+        say(err.message);
+      }
     };
     form?.addEventListener('submit', e => { e.preventDefault(); submitAd('submit'); });
     root.querySelector('#jaDraftBtn')?.addEventListener('click', () => submitAd('draft'));

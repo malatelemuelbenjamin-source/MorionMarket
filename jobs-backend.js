@@ -1796,9 +1796,9 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const emp = getEmployerByEmail(user.email);
-      if (!emp) return sendJson(res, 403, { error: 'Employer profile required.' });
+      if (!emp && !user.isAdmin) return sendJson(res, 403, { error: 'Employer profile required.' });
       const id = safeDecode(urlPath.split('/')[5]);
-      const app = jdb.applications.find(a => a.id === id && a.employerId === emp.id);
+      const app = jdb.applications.find(a => a.id === id && (user.isAdmin || (emp && a.employerId === emp.id)));
       if (!app) return sendJson(res, 404, { error: 'Application not found.' });
       if (app.status === 'withdrawn') return sendJson(res, 400, { error: 'This application was withdrawn by the applicant.' });
 

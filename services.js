@@ -1144,7 +1144,7 @@ const MMServices = (function () {
       if (!isActiveRoute(routeSeq)) return;
       const s = data.service;
       const p = data.provider;
-      const imgs = s.images && s.images.length ? s.images : [];
+      const imgs = (Array.isArray(s.images) ? s.images : []).map(safeUrl).filter(Boolean);
       const rb = data.ratingBreakdown || { total: 0, average: 0, verifiedCount: 0, counts: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 } };
       const allPortfolio = (s.portfolio || []).concat((data.portfolio || []).map(x => ({
         title: x.title, caption: [x.location, x.completedDate, x.description].filter(Boolean).join(' · '), url: x.imageUrl
@@ -1200,14 +1200,18 @@ const MMServices = (function () {
             ${allPortfolio.length ? `<div class="panel" style="margin-top:16px">
               <h2 style="margin:0 0 12px">Portfolio &amp; Previous Work</h2>
               <div class="sv-port-grid">
-                ${allPortfolio.map(item => `<div class="sv-port-item">
-                  ${item.url ? `<img src="${esc(item.url)}" alt="${esc(item.title || 'Work sample')}" data-sv-zoom="${esc(item.url)}" data-sv-caption="${esc(item.title || '')}">` : ''}
+                ${allPortfolio.map(item => {
+                  const pImg = safeUrl(item.url);
+                  const pLink = safeUrl(item.link);
+                  return `<div class="sv-port-item">
+                  ${pImg ? `<img src="${esc(pImg)}" alt="${esc(item.title || 'Work sample')}" data-sv-zoom="${esc(pImg)}" data-sv-caption="${esc(item.title || '')}">` : ''}
                   <div class="sv-port-item-body">
                     <b>${esc(item.title || 'Project sample')}</b>
                     ${item.caption ? `<p style="margin:3px 0 0;color:var(--muted)">${esc(item.caption)}</p>` : ''}
-                    ${item.link ? `<a href="${esc(item.link)}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--brand)">External sample ↗</a>` : ''}
+                    ${pLink ? `<a href="${esc(pLink)}" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--brand)">External sample ↗</a>` : ''}
                   </div>
-                </div>`).join('')}
+                </div>`;
+                }).join('')}
               </div>
             </div>` : ''}
 
@@ -1311,10 +1315,12 @@ const MMServices = (function () {
       bindLightboxButtons(host);
       host.querySelectorAll('[data-sv-thumb]').forEach(btn => {
         btn.addEventListener('click', () => {
+          const src = safeUrl(btn.dataset.svThumb);
+          if (!src) return;
           const mainImg = document.getElementById('svMainImg');
           const wrap = document.getElementById('svMainImgWrap');
-          if (mainImg) mainImg.src = btn.dataset.svThumb;
-          if (wrap) wrap.dataset.svZoom = btn.dataset.svThumb;
+          if (mainImg) mainImg.src = src;
+          if (wrap) wrap.dataset.svZoom = src;
           host.querySelectorAll('[data-sv-thumb]').forEach(b => b.classList.toggle('on', b === btn));
         });
       });

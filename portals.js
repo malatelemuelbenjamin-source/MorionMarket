@@ -58,9 +58,10 @@ function viewSeller() {
   const sales = jobs.filter(d => d.status === 'delivered').reduce((a, d) => a + Number(d.total || 0), 0);
   const low = cheapest(store);
   const c = catOf(store.cat);
+  const storePhoto = safeCssUrl(store.photo);
   return `<section class="block wrap">
     <div class="acc-head">
-      <span class="thumb" style="width:56px;height:56px;border-radius:14px;display:grid;place-items:center;font-size:26px;background:#fdf1e2;flex:0 0 56px;${store.photo ? `background-image:url('${esc(store.photo)}');background-size:cover;background-position:center` : ''}">${store.photo ? '' : c.ico}</span>
+      <span class="thumb" style="width:56px;height:56px;border-radius:14px;display:grid;place-items:center;font-size:26px;background:#fdf1e2;flex:0 0 56px;${storePhoto ? `background-image:url('${esc(storePhoto)}');background-size:cover;background-position:center` : ''}">${storePhoto ? '' : c.ico}</span>
       <div>
         <span class="kicker">Seller dashboard</span>
         <h2 style="margin:0">${esc(store.name)}</h2>
@@ -114,7 +115,7 @@ function viewSeller() {
       ${jobs.length ? `<table class="table"><thead><tr><th>Buyer</th><th>Drop-off</th><th>Total</th><th>Rider</th><th>Status</th></tr></thead>
         <tbody>${jobs.map(d => `<tr>
           <td>${esc(d.buyerName)}</td><td>${esc(d.address)}, ${esc(d.town)}</td>
-          <td>${peso(d.total)}</td><td>${esc((state.riders.find(r => r.email === d.riderEmail) || {}).name || '—')}</td>
+          <td>${peso(d.total)}</td><td>${esc((state.riders.find(r => normEmail(r.email) === normEmail(d.riderEmail)) || {}).name || '—')}</td>
           <td><span class="badge ${d.status === 'delivered' ? 'approved' : 'pending'}">${STATUS_LABEL[d.status] || d.status}</span></td>
         </tr>`).join('')}</tbody></table>`
         : '<p style="color:var(--muted)">No order yet. Share your store page to get the first one.</p>'}
@@ -169,7 +170,7 @@ function viewRider() {
         <div class="acc-head">
           <div>
             <span class="kicker">Rider dashboard</span>
-            <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} 🛵</h2>
+            <h2 style="margin:0">Hello, ${esc(String(rec.name || u.name || 'partner').split(' ')[0])} 🛵</h2>
             <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${esc(rec.vehicle)} · ${esc(rec.plate)}</p>
           </div>
           <div style="margin-left:auto">${verifyStatusBadge(rec)}</div>
@@ -184,7 +185,7 @@ function viewRider() {
     }
   }
 
-  const mine = state.deliveries.filter(d => d.riderEmail === u.email);
+  const mine = state.deliveries.filter(d => normEmail(d.riderEmail) === normEmail(u.email));
   const active = mine.find(d => ['accepted', 'picked'].includes(d.status));
   const available = state.deliveries.filter(d => d.status === 'requested');
   const done = mine.filter(d => d.status === 'delivered');
@@ -289,7 +290,7 @@ function viewDrive() {
         <div class="acc-head">
           <div>
             <span class="kicker">Sakay driver dashboard</span>
-            <h2 style="margin:0">Hello, ${esc(rec.name.split(' ')[0])} ${vehOf(rec.vehicle).ico}</h2>
+            <h2 style="margin:0">Hello, ${esc(String(rec.name || u.name || 'partner').split(' ')[0])} ${vehOf(rec.vehicle).ico}</h2>
             <p style="margin:2px 0 0;color:var(--muted)">${esc(rec.town)} · ${esc(vehOf(rec.vehicle).name)} · ${esc(rec.plate)}</p>
           </div>
           <div style="margin-left:auto">${verifyStatusBadge(rec)}</div>
@@ -304,7 +305,7 @@ function viewDrive() {
   }
 
   const v = rec ? vehOf(rec.vehicle) : VEHICLES[0];
-  const mine = state.rides.filter(r => r.driverEmail === u.email);
+  const mine = state.rides.filter(r => normEmail(r.driverEmail) === normEmail(u.email));
   const active = mine.find(r => ['accepted', 'ongoing'].includes(r.status));
   const available = state.rides.filter(r => r.status === 'requested');
   const done = mine.filter(r => r.status === 'done');

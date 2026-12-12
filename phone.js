@@ -13,6 +13,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const view = document.getElementById('view');
   if (view) new MutationObserver(labelTables).observe(view, { childList: true, subtree: true });
   labelTables();
-  // The first draw can run before this file is ready. Draw the page one more time.
-  if (typeof render === 'function') render();
+  // The first draw can run before this file is ready. Re-draw only if boot already completed.
+  if (window.__mmBooted && typeof render === 'function') render();
 });

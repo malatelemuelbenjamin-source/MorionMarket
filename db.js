@@ -21,7 +21,7 @@ window.MMDB = (function () {
     online = true;
     const { data } = await client.auth.getSession();
     if (data && data.session && data.session.user) {
-      const em = data.session.user.email;
+      const em = normEmail(data.session.user.email);
       state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : 'buyer' };
     }
     await refresh();
@@ -30,7 +30,7 @@ window.MMDB = (function () {
         state.session = null;
         saveLocal();
       } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && session.user && session.user.email) {
-        const em = session.user.email;
+        const em = normEmail(session.user.email);
         state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : (state.session?.role || 'buyer') };
         saveLocal();
         if (window.MMDigital && typeof window.MMDigital.syncSession === 'function') {
@@ -129,7 +129,8 @@ window.MMDB = (function () {
     const attachDocs = (kind, key, rec) => {
       rec.verify = rec.verify || { status: 'none' };
       rec.verify.docs = {};
-      docs.filter(d => d.owner_kind === kind && d.owner_key === key).forEach(d => {
+      const matchKey = kind === 'store' ? String(key || '') : normEmail(key);
+      docs.filter(d => d.owner_kind === kind && (kind === 'store' ? d.owner_key === matchKey : normEmail(d.owner_key) === matchKey)).forEach(d => {
         rec.verify.docs[d.doc_key] = {
           name: d.file_name || 'photo.jpg', data: d.data || '', at: d.uploaded_at || ''
         };
@@ -141,25 +142,37 @@ window.MMDB = (function () {
 
     // People list: profiles plus the emails we can see in the data.
     const people = new Map();
-    people.set(ADMIN_EMAIL, { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
-    profiles.forEach(p => people.set(p.email, { email: p.email, name: p.name, pass: '', role: p.role || 'buyer' }));
+    people.set(normEmail(ADMIN_EMAIL), { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    profiles.forEach(p => {
+      const pe = normEmail(p.email);
+      if (pe) people.set(pe, { email: pe, name: p.name, pass: '', role: p.role || 'buyer' });
+    });
     state.stores.forEach(s => {
-      if (s.ownerEmail && !people.has(s.ownerEmail)) {
-        people.set(s.ownerEmail, { email: s.ownerEmail, name: s.ownerEmail.split('@')[0], pass: '', role: 'seller' });
+      const oe = normEmail(s.ownerEmail);
+      if (oe && !people.has(oe)) {
+        people.set(oe, { email: oe, name: oe.split('@')[0], pass: '', role: 'seller' });
       }
     });
-    state.riders.forEach(r => { if (!people.has(r.email)) people.set(r.email, { email: r.email, name: r.name, pass: '', role: 'rider' }); });
-    state.drivers.forEach(r => { if (!people.has(r.email)) people.set(r.email, { email: r.email, name: r.name, pass: '', role: 'driver' }); });
+    state.riders.forEach(r => {
+      const re = normEmail(r.email);
+      if (re && !people.has(re)) people.set(re, { email: re, name: r.name, pass: '', role: 'rider' });
+    });
+    state.drivers.forEach(r => {
+      const de = normEmail(r.email);
+      if (de && !people.has(de)) people.set(de, { email: de, name: r.name, pass: '', role: 'driver' });
+    });
     state.users = [...people.values()];
 
     if (state.session && state.session.email) {
-      const me = state.users.find(u => u.email === state.session.email);
-      state.session.role = isAdminEmail(state.session.email) ? 'admin' : (me ? me.role : 'buyer');
+      const se = normEmail(state.session.email);
+      const me = state.users.find(u => normEmail(u.email) === se);
+      state.session.email = se;
+      state.session.role = isAdminEmail(se) ? 'admin' : (me ? me.role : 'buyer');
     }
     saveLocal();
     if (state.session && isAdminEmail(state.session.email)) {
-      const adminEm = String(state.session.email || '').trim().toLowerCase();
-      const me = state.users.find(u => u.email === adminEm);
+      const adminEm = normEmail(state.session.email);
+      const me = state.users.find(u => normEmail(u.email) === adminEm);
       if (!me) state.users.push({ email: adminEm, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
     }
     return true;
@@ -170,7 +183,7 @@ window.MMDB = (function () {
     if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
     const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
     if (error) return { ok: false, error: error.message };
-    state.session = { email: data.user.email, role: 'buyer' };
+    state.session = { email: normEmail(data.user.email), role: 'buyer' };
     await refresh();
     return { ok: true };
   }
@@ -184,9 +197,10 @@ window.MMDB = (function () {
     if (!data.session) {
       return { ok: false, error: 'Check your email for the confirm link, then sign in.' };
     }
-    state.session = { email: data.user.email, role: 'buyer' };
+    const em = normEmail(data.user.email);
+    state.session = { email: em, role: 'buyer' };
     await client.from('profiles').upsert({
-      id: data.user.id, email: data.user.email, name: name || email, role: 'buyer'
+      id: data.user.id, email: em, name: name || em, role: 'buyer'
     });
     await refresh();
     return { ok: true };
@@ -213,7 +227,7 @@ window.MMDB = (function () {
     if (pushing) { pendingPush = true; return; }
     pushing = true;
     try {
-      const me = s.session && s.session.email;
+      const me = s.session && normEmail(s.session.email);
       const admin = isAdminEmail(me);
       const storeIds = s.stores.map(x => x.id);
       await client.from('site_settings').upsert({ id: 1, data: s.site });
@@ -276,10 +290,10 @@ window.MMDB = (function () {
         const docRows = (kind, key, ownerEmail, rec) => {
           const list = (rec.verify && rec.verify.docs) || {};
           return Object.keys(list).map(k => ({
-            owner_kind: kind, owner_key: key, owner_email: ownerEmail || '',
+            owner_kind: kind, owner_key: key, owner_email: normEmail(ownerEmail),
             doc_key: k, file_name: list[k].name || '', data: list[k].data || '',
             uploaded_at: list[k].at || new Date().toISOString().slice(0, 10)
-          })).filter(d => d.data && (admin || d.owner_email === me));
+          })).filter(d => d.data && (admin || normEmail(d.owner_email) === me));
         };
         const rows = [];
         s.stores.forEach(x => rows.push(...docRows('store', x.id, x.ownerEmail, x)));
@@ -327,9 +341,9 @@ window.MMDB = (function () {
 
       if (me) {
         await client.from('favorites').delete().eq('user_email', me);
-        const mine = s.favorites.filter(f => f.email === me);
+        const mine = s.favorites.filter(f => normEmail(f.email) === me);
         if (mine.length) {
-          await client.from('favorites').insert(mine.map(f => ({ user_email: f.email, store_id: f.id })));
+          await client.from('favorites').insert(mine.map(f => ({ user_email: normEmail(f.email), store_id: f.id })));
         }
       }
     } catch (err) {

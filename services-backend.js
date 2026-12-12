@@ -1935,7 +1935,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
       const itemId = decodeURIComponent(urlPath.slice('/api/services/provider/portfolio/'.length));
-      const idx = sdb.portfolios.findIndex(p => p.id === itemId && p.providerId === provider.id);
+      const idx = sdb.portfolios.findIndex(p => p.id === itemId && (user.isAdmin || p.providerId === provider.id));
       if (idx < 0) return sendJson(res, 404, { error: 'Portfolio item not found.' });
       sdb.portfolios.splice(idx, 1);
       saveSrvDb(sdb);
@@ -2261,6 +2261,23 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
           );
         } else if (action === 'suspend') {
           const suspReason = reason || 'Suspended by administrator.';
+          if (srv.creditState === 'reserved' && acc.reserved >= 1) {
+            acc.reserved -= 1;
+            acc.available += 1;
+            acc.updatedAt = now;
+            srv.creditState = 'released';
+            recordCreditTx({
+              providerId: provider.id,
+              email: provider.email,
+              type: 'release',
+              credits: 1,
+              phpValue: LISTING_FEE_PHP,
+              serviceId: srv.id,
+              reason: `Returned reserved credit after suspension: ${srv.title}`,
+              actorEmail: user.email,
+              account: acc
+            });
+          }
           srv.status = 'suspended';
           srv.reviewReason = suspReason;
           addSharedNotification(

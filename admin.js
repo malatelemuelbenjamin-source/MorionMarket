@@ -8,7 +8,7 @@ function viewAdmin() {
   <div class="admin-bar">
     <div class="wrap">
       <h1>🎭 MorionMarket <span class="admin-pill">Admin</span></h1>
-      <span class="me">${esc(u.email)} · full access</span>
+      <span class="me">${esc(u ? u.email : '')} · full access</span>
       <div style="margin-left:auto;display:flex;gap:8px">
         <a class="btn sm line" href="#/">View site</a>
         <button class="btn sm line" data-signout>Sign out</button>
@@ -26,6 +26,7 @@ function viewAdmin() {
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
       <button class="tab" data-tab="service_categories">Service Categories <span id="srvCatCount"></span></button>
       <button class="tab" data-tab="jobs">Post &amp; Jobs <span id="jbCount"></span></button>
+      <button class="tab" data-tab="app">App &amp; APK</button>
       <button class="tab" data-tab="design">Site design</button>
       <button class="tab" data-tab="people">People &amp; reviews</button>
     </div>
@@ -34,6 +35,10 @@ function viewAdmin() {
 }
 
 function adminMounted() {
+  if (typeof routeInfo === 'function') {
+    const reqTab = routeInfo().params.get('tab');
+    if (reqTab && $('#admTabs [data-tab="' + reqTab + '"]')) adminTab = reqTab;
+  }
   paintAdmin();
 }
 
@@ -54,6 +59,7 @@ function paintAdmin() {
     : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')
     : adminTab === 'service_categories' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('categories', { standalone: true }) : '<div class="panel">Service Categories module unavailable.</div>')
     : adminTab === 'jobs' ? (typeof MMJobs === 'object' ? MMJobs.renderAdminSection() : '<div class="panel">Post &amp; Jobs module unavailable.</div>')
+    : adminTab === 'app' ? (typeof MMPwa === 'object' ? MMPwa.renderAdminAppSection() : '<div class="panel">App &amp; APK module unavailable.</div>')
     : adminTab === 'design' ? admDesign()
     : admPeople();
   if (adminTab === 'design') attachDesignForm();
@@ -102,6 +108,7 @@ function admOverview() {
           <button class="btn sm sun" data-tab-go="services">Verified Services Portal</button>
           <button class="btn sm line" data-tab-go="service_categories">Manage Service Categories</button>
           <button class="btn sm sun" data-tab-go="jobs">Post &amp; Jobs Portal</button>
+          <button class="btn sm line" data-tab-go="app">App &amp; APK</button>
           <button class="btn sm line" data-tab-go="design">Change site photos</button>
           <button class="btn sm line" data-tab-go="stores">Edit stores</button>
         </div>
@@ -215,8 +222,10 @@ function admStores() {
       <button class="btn sm" data-adm="newstore">Add a store</button>
     </div>
     <div class="admin-list">
-      ${state.stores.map(s => `<div class="admin-item">
-        <span class="thumb" ${s.photo ? `style="background-image:url('${esc(s.photo)}')"` : ''}>${s.photo ? '' : catOf(s.cat).ico}</span>
+      ${state.stores.map(s => {
+        const photo = safeCssUrl(s.photo);
+        return `<div class="admin-item">
+        <span class="thumb" ${photo ? `style="background-image:url('${esc(photo)}')"` : ''}>${photo ? '' : catOf(s.cat).ico}</span>
         <div class="info">
           <b>${esc(s.name)}</b> ${verifyBadge(s)}
           <span class="badge ${s.hidden ? 'hidden' : 'live'}">${s.hidden ? 'hidden' : 'live'}</span>
@@ -233,7 +242,8 @@ function admStores() {
           <button class="btn sm ${isVerified(s) ? 'line' : 'ok'}" data-vbadge="${isVerified(s) ? 'off' : 'on'}" data-kind="store" data-key="${s.id}">${isVerified(s) ? 'Remove badge' : 'Give badge'}</button>
           <button class="btn sm bad" data-adm="delstore" data-id="${s.id}">Delete</button>
         </div>
-      </div>`).join('')}
+      </div>`;
+      }).join('')}
     </div>
   </div>`;
 }
@@ -242,8 +252,8 @@ function admStores() {
 function admOps() {
   const ds = state.deliveries.slice().reverse();
   const rs = state.rides.slice().reverse();
-  const riderName = e => (state.riders.find(r => r.email === e) || {}).name || '—';
-  const driverName = e => (state.drivers.find(r => r.email === e) || {}).name || '—';
+  const riderName = e => (state.riders.find(r => normEmail(r.email) === normEmail(e)) || {}).name || '—';
+  const driverName = e => (state.drivers.find(r => normEmail(r.email) === normEmail(e)) || {}).name || '—';
   return `<div class="panel">
     <h2>COM Rider deliveries</h2>
     <p class="hint">Any order that needs a rider. The buyer sees the same status.</p>
@@ -645,15 +655,15 @@ document.addEventListener('click', e => {
     const kind = btn.dataset.kind === 'driver' ? 'driver' : 'rider';
     const email = btn.dataset.email;
     openConfirmModal('Delete application?', 'Delete this application and its verification files?', () => {
-      if (kind === 'rider') state.riders = state.riders.filter(r => r.email !== email);
-      else state.drivers = state.drivers.filter(r => r.email !== email);
+      if (kind === 'rider') state.riders = state.riders.filter(r => normEmail(r.email) !== normEmail(email));
+      else state.drivers = state.drivers.filter(r => normEmail(r.email) !== normEmail(email));
       save(); paintAdmin();
       MMDB.deleteDocs(kind, email);
       toast('Application deleted.');
     }, 'Delete');
   } else if (act === 'deluser') {
     openConfirmModal('Remove account?', `Remove ${id} from the accounts list?`, () => {
-      state.users = state.users.filter(u => u.email !== id);
+      state.users = state.users.filter(u => normEmail(u.email) !== normEmail(id));
       save(); paintAdmin();
       toast('Account removed.');
     }, 'Remove');
@@ -662,11 +672,11 @@ document.addEventListener('click', e => {
     if (s) { s.reviews.splice(Number(btn.dataset.i), 1); save(); paintAdmin(); }
   } else if (act === 'approveapp') {
     const list = btn.dataset.kind === 'rider' ? state.riders : state.drivers;
-    const rec = list.find(r => r.email === btn.dataset.email);
+    const rec = list.find(r => normEmail(r.email) === normEmail(btn.dataset.email));
     if (rec) { rec.status = 'approved'; rec.reason = ''; save(); paintAdmin(); toast(rec.name + ' is approved.', 'ok'); }
   } else if (act === 'declineapp') {
     const list = btn.dataset.kind === 'rider' ? state.riders : state.drivers;
-    const rec = list.find(r => r.email === btn.dataset.email);
+    const rec = list.find(r => normEmail(r.email) === normEmail(btn.dataset.email));
     if (rec) {
       openDeclineNoteModal('Decline Application', 'Please send a clearer photo of the plate number.', reason => {
         rec.status = 'declined';

@@ -29,6 +29,7 @@ const MMDigital = (function () {
   let adminSubTab = 'overview';
   let adminSellerFilter = 'pending';
   let adminProdFilter = 'pending';
+  let routeSeq = 0;
 
   const STUDIO_SUBVIEWS = new Set([
     'studio', 'overview', 'credits', 'submit', 'add', 'status', 'approvals',
@@ -48,6 +49,15 @@ const MMDigital = (function () {
     if (s.startsWith('/api/digital/media/')) return s;
     if (/^https?:\/\//i.test(s)) return s;
     return '';
+  }
+
+  function safeCssUrl(u) {
+    const s = safeUrl(u);
+    return s ? s.replace(/['"()\\\r\n]/g, '') : '';
+  }
+
+  function safeDecode(s) {
+    try { return decodeURIComponent(String(s || '')); } catch (e) { return String(s || ''); }
   }
 
   function mmConfirmDialog(title, message, confirmLabel) {
@@ -502,12 +512,14 @@ const MMDigital = (function () {
     return `<div id="dpPage"><section class="block wrap"><div class="panel" style="text-align:center">Loading Digital Products Portal…</div></section></div>`;
   }
 
-  async function mountDigitalHome(params) {
+  async function mountDigitalHome(params, seq) {
     const host = $('#dpPage');
     if (!host) return;
     try {
       await syncSession();
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const data = await api('/api/digital/catalog');
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       catalogCache = data;
       const cats = data.categories || [];
       const products = data.products || [];
@@ -778,12 +790,14 @@ const MMDigital = (function () {
   }
 
   /* ================= VERIFIED SELLERS DIRECTORY ================= */
-  async function mountSellersDirectory() {
+  async function mountSellersDirectory(params, seq) {
     const host = $('#dpPage');
     if (!host) return;
     try {
       await syncSession();
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const data = await api('/api/digital/sellers');
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const sellers = data.sellers || [];
       const topSeller = data.topSellerOfTheWeek || null;
 
@@ -876,12 +890,14 @@ const MMDigital = (function () {
   }
 
   /* ================= PRODUCT DETAILS ================= */
-  async function mountProductDetail(id) {
+  async function mountProductDetail(id, seq) {
     const host = $('#dpPage');
     if (!host) return;
     try {
       await syncSession();
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const data = await api('/api/digital/products/' + encodeURIComponent(id));
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const p = data.product;
       const seller = data.seller;
       const reviews = data.reviews || [];
@@ -1103,11 +1119,14 @@ const MMDigital = (function () {
   }
 
   /* ================= SELLER STOREFRONT ================= */
-  async function mountSellerStorefront(sellerId) {
+  async function mountSellerStorefront(sellerId, seq) {
     const host = $('#dpPage');
     if (!host) return;
     try {
+      await syncSession();
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const data = await api('/api/digital/sellers/' + encodeURIComponent(sellerId));
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       const s = data.seller;
       const products = data.products || [];
       const reviews = data.reviews || [];
@@ -1170,10 +1189,11 @@ const MMDigital = (function () {
   }
 
   /* ================= CUSTOMER LIBRARY ================= */
-  async function mountLibrary() {
+  async function mountLibrary(seq) {
     const host = $('#dpPage');
     if (!host) return;
     await syncSession();
+    if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
     if (!sessionUser) {
       host.innerHTML = sessionBridgePrompt('My Digital Library', 'Sign in to view your digital product orders and access secure downloads.');
       attachBridgeHandlers();
@@ -1181,6 +1201,7 @@ const MMDigital = (function () {
     }
     try {
       const data = await api('/api/digital/my/library');
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       libraryCache = data;
       const downloads = data.downloads || [];
       const orders = data.orders || [];
@@ -1387,7 +1408,7 @@ const MMDigital = (function () {
       return `<article class="dp-pipe-item">
         <div class="dp-pipe-top">
           <div class="dp-pipe-title">
-            <span class="thumb" ${thumb ? `style="background-image:url('${esc(thumb)}')"` : ''}>${thumb ? '' : esc(p.categoryIco || '📦')}</span>
+            <span class="thumb" ${safeCssUrl(thumb) ? `style="background-image:url('${esc(safeCssUrl(thumb))}')"` : ''}>${safeCssUrl(thumb) ? '' : esc(p.categoryIco || '📦')}</span>
             <div>
               <b>${esc(p.name)}</b>
               <div class="dp-pipe-meta tnum">
@@ -1610,15 +1631,17 @@ const MMDigital = (function () {
       </div>`;
   }
 
-  async function mountSellerDashboard(forcedSubTab) {
+  async function mountSellerDashboard(forcedSubTab, seq) {
     const host = $('#dpPage');
     if (!host) return;
     if (forcedSubTab) sellerTab = normalizeStudioTab(forcedSubTab);
     else sellerTab = normalizeStudioTab(sellerTab);
 
     await syncSession();
+    if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
     try {
       const data = await api('/api/digital/seller/dashboard');
+      if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
       sellerDashCache = data;
       sellerLastSync = data.serverTime || new Date().toISOString();
       const seller = data.seller;
@@ -2016,8 +2039,10 @@ const MMDigital = (function () {
           <button type="button" class="btn sm" data-jump-dstab="submit">＋ Add New Product</button>
         </div>
         <div class="admin-list">
-          ${products.length ? products.map(p => `<div class="admin-item">
-            <span class="thumb" ${safeUrl(p.thumbnail) ? `style="background-image:url('${esc(safeUrl(p.thumbnail))}')"` : ''}>${safeUrl(p.thumbnail) ? '' : esc(p.categoryIco || '📦')}</span>
+          ${products.length ? products.map(p => {
+            const thumbCss = safeCssUrl(p.thumbnail);
+            return `<div class="admin-item">
+            <span class="thumb" ${thumbCss ? `style="background-image:url('${esc(thumbCss)}')"` : ''}>${thumbCss ? '' : esc(p.categoryIco || '📦')}</span>
             <div class="info">
               <b>${esc(p.name)}</b> ${statusBadge(p.status)}
               <span class="badge dp-status-draft">credit: ${esc(p.creditState)}</span>
@@ -2030,7 +2055,8 @@ const MMDigital = (function () {
               ${p.status === 'published' ? `<a class="btn sm line" href="#/digital/product/${esc(p.id)}">View Live</a>` : ''}
               ${p.status !== 'archived' && p.status !== 'suspended' ? `<button type="button" class="btn sm bad" data-ds-archive="${esc(p.id)}">Archive</button>` : ''}
             </div>
-          </div>`).join('') : '<p style="color:var(--muted)">No digital products yet. Click Add New Product to create your first listing.</p>'}
+          </div>`;
+          }).join('') : '<p style="color:var(--muted)">No digital products yet. Click Add New Product to create your first listing.</p>'}
         </div>
       </div>`;
     }
@@ -2591,8 +2617,10 @@ const MMDigital = (function () {
           </div>
         </div>
         <div class="admin-list">
-          ${list.length ? list.map(s => `<div class="admin-item">
-            <span class="thumb" ${safeUrl(s.profileImage) ? `style="background-image:url('${esc(safeUrl(s.profileImage))}')"` : ''}>${safeUrl(s.profileImage) ? '' : '👤'}</span>
+          ${list.length ? list.map(s => {
+            const profCss = safeCssUrl(s.profileImage);
+            return `<div class="admin-item">
+            <span class="thumb" ${profCss ? `style="background-image:url('${esc(profCss)}')"` : ''}>${profCss ? '' : '👤'}</span>
             <div class="info">
               <b>${esc(s.storeName)}</b> ${statusBadge(s.status)} ${s.featured ? '<span class="badge approved">featured</span>' : ''} ${s.topSellerWeek ? '<span class="dp-top-badge">🏆 Top Weekly</span>' : ''}
               <p>${esc(s.fullName)} (${esc(s.displayName)}) · ${esc(s.email)} · ${esc(s.contactNumber)}</p>
@@ -2610,7 +2638,8 @@ const MMDigital = (function () {
               ${s.status === 'approved' ? `<button class="btn sm bad" data-adm-seller="suspend" data-id="${esc(s.id)}">Suspend</button>` : ''}
               ${s.status === 'suspended' ? `<button class="btn sm ok" data-adm-seller="reactivate" data-id="${esc(s.id)}">Reactivate</button>` : ''}
             </div>
-          </div>`).join('') : '<p style="color:var(--muted)">No sellers in this view.</p>'}
+          </div>`;
+          }).join('') : '<p style="color:var(--muted)">No sellers in this view.</p>'}
         </div>
       </div>`;
     }
@@ -2636,8 +2665,10 @@ const MMDigital = (function () {
           </div>
         </div>
         <div class="admin-list">
-          ${list.length ? list.map(p => `<div class="admin-item">
-            <span class="thumb" ${safeUrl(p.thumbnail) ? `style="background-image:url('${esc(safeUrl(p.thumbnail))}')"` : ''}>${safeUrl(p.thumbnail) ? '' : esc(p.categoryIco || '📦')}</span>
+          ${list.length ? list.map(p => {
+            const thumbCss = safeCssUrl(p.thumbnail);
+            return `<div class="admin-item">
+            <span class="thumb" ${thumbCss ? `style="background-image:url('${esc(thumbCss)}')"` : ''}>${thumbCss ? '' : esc(p.categoryIco || '📦')}</span>
             <div class="info">
               <b>${esc(p.name)}</b> ${statusBadge(p.status)} ${p.featured ? '<span class="badge approved">featured</span>' : ''}
               <span class="badge dp-status-draft">credit: ${esc(p.creditState)}</span>
@@ -2651,7 +2682,8 @@ const MMDigital = (function () {
               <button class="btn sm line" data-adm-inspect="${esc(p.id)}">Inspect File</button>
               ${p.status === 'published' ? `<button class="btn sm line" data-adm-prod="toggle_feature" data-id="${esc(p.id)}">${p.featured ? 'Unfeature' : 'Feature'}</button>` : ''}
             </div>
-          </div>`).join('') : '<p style="color:var(--muted)">No digital products in this queue.</p>'}
+          </div>`;
+          }).join('') : '<p style="color:var(--muted)">No digital products in this queue.</p>'}
         </div>
       </div>`;
     }
@@ -3098,16 +3130,18 @@ const MMDigital = (function () {
 
   /* ================= ROUTE ENTRYPOINT ================= */
   function renderRoute(path, params) {
+    const seq = ++routeSeq;
     const parts = path.split('/');
     setTimeout(() => {
-      if (parts.length === 1) mountDigitalHome(params);
-      else if (parts[1] === 'sellers') mountSellersDirectory(params);
-      else if (parts[1] === 'product' && parts[2]) mountProductDetail(parts[2]);
-      else if (parts[1] === 'seller' && parts[2] && STUDIO_SUBVIEWS.has(parts[2])) mountSellerDashboard(parts[2]);
-      else if (parts[1] === 'seller' && parts[2]) mountSellerStorefront(parts[2]);
-      else if (parts[1] === 'seller') mountSellerDashboard('studio');
-      else if (parts[1] === 'library') mountLibrary();
-      else mountDigitalHome(params);
+      if (seq !== routeSeq || !$('#dpPage')) return;
+      if (parts.length === 1) mountDigitalHome(params, seq);
+      else if (parts[1] === 'sellers') mountSellersDirectory(params, seq);
+      else if (parts[1] === 'product' && parts[2]) mountProductDetail(safeDecode(parts[2]), seq);
+      else if (parts[1] === 'seller' && parts[2] && STUDIO_SUBVIEWS.has(parts[2])) mountSellerDashboard(parts[2], seq);
+      else if (parts[1] === 'seller' && parts[2]) mountSellerStorefront(safeDecode(parts[2]), seq);
+      else if (parts[1] === 'seller') mountSellerDashboard('studio', seq);
+      else if (parts[1] === 'library') mountLibrary(seq);
+      else mountDigitalHome(params, seq);
     }, 0);
     return renderCatalogShell();
   }

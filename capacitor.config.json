@@ -1,0 +1,9 @@
+{
+  "appId": "com.morionmarket.app",
+  "appName": "MorionMarket",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

@@ -2162,7 +2162,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
             note: 'Published live immediately by administrator (no approval required; credits waived).'
           });
         } else {
-          if (['draft', 'rejected'].includes(product.status) && product.creditState !== 'reserved' && product.creditState !== 'consumed') {
+          if (['draft', 'rejected', 'archived'].includes(product.status) && product.creditState !== 'reserved' && product.creditState !== 'consumed') {
             if (acct.available < 1) {
               return sendJson(res, 400, { error: 'Insufficient listing credits (need 1 credit = ₱10). Request credits from admin.' });
             }

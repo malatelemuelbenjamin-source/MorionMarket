@@ -142,14 +142,14 @@ function dropImage(url) {
 function verifyTarget(kind, key) {
   if (kind === 'store') return state.stores.find(s => s.id === key) || null;
   const list = kind === 'rider' ? state.riders : state.drivers;
-  return list.find(r => r.email === key) || null;
+  return list.find(r => normEmail(r.email) === normEmail(key)) || null;
 }
 
 function verifyOwner(kind, rec) {
   const u = currentUser();
   if (!u || !rec) return false;
-  if (kind === 'store') return rec.ownerEmail === u.email;
-  return rec.email === u.email;
+  if (kind === 'store') return normEmail(rec.ownerEmail) === normEmail(u.email);
+  return normEmail(rec.email) === normEmail(u.email);
 }
 
 function verifyKeyOf(kind, rec) {

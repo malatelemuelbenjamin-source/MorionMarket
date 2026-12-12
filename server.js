@@ -9,6 +9,7 @@ const path = require('node:path');
 const { handleDigitalApi } = require('./digital-backend');
 const { handleServicesApi } = require('./services-backend');
 const { handleJobsApi } = require('./jobs-backend');
+const { handleAppApi } = require('./app-backend');
 
 const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,6 +20,7 @@ const PRIVATE_PATHS = new Set([
   '/digital-backend.js',
   '/services-backend.js',
   '/jobs-backend.js',
+  '/app-backend.js',
   '/package.json',
   '/package-lock.json',
   '/vercel.json'
@@ -29,6 +31,8 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.apk': 'application/vnd.android.package-archive',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -68,6 +72,9 @@ const server = http.createServer((req, res) => {
   }
   if (urlPath.startsWith('/api/jobs/')) {
     return handleJobsApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath.startsWith('/api/app/') || urlPath === '/downloads/morionmarket.apk' || urlPath === '/.well-known/assetlinks.json') {
+    return handleAppApi(req, res, urlPath, urlObj);
   }
 
   // Block hidden files, vault/data directories, serverless handlers, and backend scripts.

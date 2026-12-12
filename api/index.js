@@ -5,6 +5,7 @@
 const { handleDigitalApi } = require('../digital-backend');
 const { handleServicesApi } = require('../services-backend');
 const { handleJobsApi } = require('../jobs-backend');
+const { handleAppApi } = require('../app-backend');
 
 function sendForbidden(res) {
   res.writeHead(403, {
@@ -38,7 +39,7 @@ function resolveRequestUrl(req, forcedPrefix) {
 
   const prefix = forcedPrefix || urlObj.searchParams.get('__mm_prefix');
   let urlPath;
-  if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs') {
+  if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs' || prefix === 'app') {
     const fromRewrite = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
     const fromQuery = req.query && req.query.path
       ? (Array.isArray(req.query.path) ? req.query.path : [req.query.path]).filter(Boolean)
@@ -85,6 +86,9 @@ async function handler(req, res, forcedPrefix) {
   }
   if (urlPath.startsWith('/api/jobs/')) {
     return handleJobsApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath.startsWith('/api/app/') || urlPath === '/downloads/morionmarket.apk' || urlPath === '/.well-known/assetlinks.json') {
+    return handleAppApi(req, res, urlPath, urlObj);
   }
 
   res.writeHead(404, {

@@ -9,17 +9,21 @@
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30,
-      "includeFiles": "{digital-backend.js,services-backend.js,jobs-backend.js}"
+      "includeFiles": "{digital-backend.js,services-backend.js,jobs-backend.js,app-backend.js}"
     }
   },
   "rewrites": [
     { "source": "/api/digital/:path*", "destination": "/api/index?__mm_prefix=digital&__mm_path=:path*" },
     { "source": "/api/services/:path*", "destination": "/api/index?__mm_prefix=services&__mm_path=:path*" },
     { "source": "/api/jobs/:path*", "destination": "/api/index?__mm_prefix=jobs&__mm_path=:path*" },
+    { "source": "/api/app/:path*", "destination": "/api/index?__mm_prefix=app&__mm_path=:path*" },
+    { "source": "/downloads/morionmarket.apk", "destination": "/api/index" },
+    { "source": "/.well-known/assetlinks.json", "destination": "/api/index" },
     { "source": "/server.js", "destination": "/api/index?__mm_block=1" },
     { "source": "/digital-backend.js", "destination": "/api/index?__mm_block=1" },
     { "source": "/services-backend.js", "destination": "/api/index?__mm_block=1" },
     { "source": "/jobs-backend.js", "destination": "/api/index?__mm_block=1" },
+    { "source": "/app-backend.js", "destination": "/api/index?__mm_block=1" },
     { "source": "/package.json", "destination": "/api/index?__mm_block=1" },
     { "source": "/package-lock.json", "destination": "/api/index?__mm_block=1" },
     { "source": "/supabase/:path*", "destination": "/api/index?__mm_block=1" },

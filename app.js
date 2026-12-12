@@ -75,6 +75,7 @@ function render() {
   else if (head === 'services' || head === 'service') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
   else if (head === 'jobs' || head === 'job') view.innerHTML = typeof MMJobs === 'object' ? MMJobs.renderRoute(path, params) : notFound();
   else if (head === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
+  else if (head === 'app') view.innerHTML = typeof MMPwa === 'object' ? MMPwa.viewAppPage() : notFound();
   else if (head === 'admin') {
     if (!currentUser()) {
       view.innerHTML = typeof portalGate === 'function'
@@ -115,8 +116,9 @@ function storeCard(s) {
   const rs = storeReviews(s);
   const low = cheapest(s);
   const fav = isFav(s.id);
-  const cover = s.photo
-    ? `style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.35)),url('${esc(s.photo)}')"`
+  const photo = safeCssUrl(s.photo);
+  const cover = photo
+    ? `style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.35)),url('${esc(photo)}')"`
     : '';
   return `<article class="store">
     <button class="fav" data-fav="${s.id}" aria-label="${fav ? 'Remove from favorites' : 'Save store'}">${fav ? '♥' : '♡'}</button>
@@ -167,7 +169,7 @@ function emptyMarketPanel() {
 function viewHome() {
   const s = state.site;
   const live = liveStores();
-  const photos = (s.heroPhotos && s.heroPhotos.length ? s.heroPhotos : [IMGS.moriones]).slice(0, 3);
+  const photos = (s.heroPhotos && s.heroPhotos.length ? s.heroPhotos : [IMGS.moriones]).slice(0, 3).map(safeCssUrl).filter(Boolean);
   const featured = live.filter(x => x.featured).slice(0, 4);
   const newest = live.filter(x => !x.featured).slice(-3).reverse();
   const verified = live.filter(isVerified);
@@ -441,8 +443,9 @@ function viewStore(id) {
   const rating = storeRating(s);
   const rs = storeReviews(s);
   const fav = isFav(s.id);
-  const cover = s.photo
-    ? `style="background-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.45)),url('${esc(s.photo)}')"`
+  const photo = safeCssUrl(s.photo);
+  const cover = photo
+    ? `style="background-image:linear-gradient(rgba(0,0,0,.2),rgba(0,0,0,.45)),url('${esc(photo)}')"`
     : '';
   return `<section class="block wrap">
     <p style="margin:0 0 12px"><a href="#/stores">← All stores</a></p>
@@ -576,12 +579,15 @@ function viewAccount() {
     <div class="panel">
       <h2>Saved stores (${favs.length})</h2>
       <div class="rowlist">
-        ${favs.length ? favs.map(s => `<div class="mini">
-          <span class="thumb" ${s.photo ? `style="background-image:url('${esc(s.photo)}')"` : ''}>${s.photo ? '' : catOf(s.cat).ico}</span>
+        ${favs.length ? favs.map(s => {
+          const thumb = safeCssUrl(s.photo);
+          return `<div class="mini">
+          <span class="thumb" ${thumb ? `style="background-image:url('${esc(thumb)}')"` : ''}>${thumb ? '' : catOf(s.cat).ico}</span>
           <div><b>${esc(s.name)}</b><small>${esc(catOf(s.cat).name)} · ${esc(s.town)}</small></div>
           <div class="spacer"><a class="btn sm line" href="#/store/${s.id}">Open</a>
             <button class="btn sm line" data-fav="${s.id}">Remove</button></div>
-        </div>`).join('') : '<p style="color:var(--muted)">No saved stores yet. Tap ♡ on any store.</p>'}
+        </div>`;
+        }).join('') : '<p style="color:var(--muted)">No saved stores yet. Tap ♡ on any store.</p>'}
       </div>
     </div>
 
@@ -604,7 +610,7 @@ function viewAccount() {
       </div>
       <div class="rowlist">
         ${(() => {
-          const mine = state.deliveries.filter(d => d.buyerEmail === u.email);
+          const mine = state.deliveries.filter(d => normEmail(d.buyerEmail) === normEmail(u.email));
           return mine.length ? mine.slice().reverse().map(d => `<div class="mini">
             <span class="thumb">🛵</span>
             <div><b>${esc(d.storeName)}</b><small>${esc(d.address)}, ${esc(d.town)} · ${STATUS_LABEL[d.status] || d.status}</small></div>
@@ -621,7 +627,7 @@ function viewAccount() {
       </div>
       <div class="rowlist">
         ${(() => {
-          const mine = state.rides.filter(r => r.buyerEmail === u.email);
+          const mine = state.rides.filter(r => normEmail(r.buyerEmail) === normEmail(u.email));
           return mine.length ? mine.slice().reverse().map(r => `<div class="mini">
             <span class="thumb">${vehOf(r.vehicle).ico}</span>
             <div><b>${esc(r.from)} → ${esc(r.to)}</b><small>${vehOf(r.vehicle).name} · ${RIDE_LABEL[r.status] || r.status} · ${esc(r.date)}</small></div>
@@ -659,15 +665,17 @@ function viewAccount() {
 function isFav(id) {
   const u = currentUser();
   if (!u) return false;
-  return state.favorites.some(f => f.email === u.email && f.id === id);
+  const em = normEmail(u.email);
+  return state.favorites.some(f => normEmail(f.email) === em && f.id === id);
 }
 
 function toggleFav(id) {
   const u = currentUser();
   if (!u) { requireSignIn('Sign in to save stores.'); return; }
-  const i = state.favorites.findIndex(f => f.email === u.email && f.id === id);
+  const em = normEmail(u.email);
+  const i = state.favorites.findIndex(f => normEmail(f.email) === em && f.id === id);
   if (i >= 0) { state.favorites.splice(i, 1); toast('Removed from saved stores.'); }
-  else { state.favorites.push({ email: u.email, id }); toast('Saved to your account.', 'ok'); }
+  else { state.favorites.push({ email: em, id }); toast('Saved to your account.', 'ok'); }
   save();
   render();
 }
@@ -723,10 +731,10 @@ function openAuth(tab, noteOrCb) {
       const out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
       if (!out.ok) { toast(out.error || 'Sign in failed.', 'bad'); return; }
       const owner = isAdminEmail(email);
-      if (!state.users.some(u => u.email === email)) {
+      if (!state.users.some(u => normEmail(u.email) === email)) {
         state.users.push({ email, name: name || email.split('@')[0], pass: '', role: owner ? 'admin' : 'buyer' });
       }
-      const me = state.users.find(u => u.email === email) || { email, name: name || email, role: 'buyer' };
+      const me = state.users.find(u => normEmail(u.email) === email) || { email, name: name || email, role: 'buyer' };
       state.session = { email, role: owner ? 'admin' : roleOf(me) };
       saveLocal();
       let digAuth = { ok: true };
@@ -745,7 +753,7 @@ function openAuth(tab, noteOrCb) {
       return;
     }
 
-    let user = state.users.find(u => u.email === email);
+    let user = state.users.find(u => normEmail(u.email) === email);
     const owner = isAdminEmail(email);
 
     if (mode === 'up') {
@@ -782,7 +790,7 @@ function openAuth(tab, noteOrCb) {
     save();
     closeModal();
     renderHeader();
-    toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${user.name.split(' ')[0]}!`, 'ok');
+    toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${String(user.name || user.email || 'friend').split(' ')[0]}!`, 'ok');
     if (onSuccess) onSuccess();
     else if (owner) go('#/admin');
     else render();
@@ -987,6 +995,7 @@ window.addEventListener('popstate', render);
       console.warn('Session sync:', err && err.message ? err.message : err);
     }
   }
+  window.__mmBooted = true;
   renderHeader();
   render();
 })();

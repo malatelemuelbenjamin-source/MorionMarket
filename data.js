@@ -180,12 +180,14 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const peso = n => '₱' + Number(n).toLocaleString('en-PH');
 const catOf = key => CATS.find(c => c.key === key) || CATS[CATS.length - 1];
 const uid = p => p + Math.random().toString(36).slice(2, 8);
-const isAdminEmail = email => ADMIN_EMAILS.includes(String(email || '').trim().toLowerCase());
+const normEmail = email => String(email || '').trim().toLowerCase();
+const isAdminEmail = email => ADMIN_EMAILS.includes(normEmail(email));
 const vehOf = key => VEHICLES.find(v => v.key === key) || VEHICLES[0];
 
 function currentUser() {
   if (!state.session) return null;
-  return state.users.find(u => u.email === state.session.email) || state.session;
+  const se = normEmail(state.session.email);
+  return state.users.find(u => normEmail(u.email) === se) || state.session;
 }
 
 // Admin is decided by the owner email only. A stored role can never make an admin.
@@ -197,21 +199,23 @@ function isAdmin() {
 // The role comes from the data: owner email, store owner, rider or driver record.
 function roleOf(u) {
   if (!u) return 'guest';
-  if (isAdminEmail(u.email)) return 'admin';
-  if (state.stores.some(s => s.ownerEmail && s.ownerEmail === u.email)) return 'seller';
-  if (state.riders.some(r => r.email === u.email)) return 'rider';
-  if (state.drivers.some(r => r.email === u.email)) return 'driver';
+  const em = normEmail(u.email);
+  if (isAdminEmail(em)) return 'admin';
+  if (state.stores.some(s => s.ownerEmail && normEmail(s.ownerEmail) === em)) return 'seller';
+  if (state.riders.some(r => normEmail(r.email) === em)) return 'rider';
+  if (state.drivers.some(r => normEmail(r.email) === em)) return 'driver';
   return u.role || 'buyer';
 }
 
 function myStore() {
   const u = currentUser();
   if (!u) return null;
-  return state.stores.find(s => s.ownerEmail && s.ownerEmail === u.email) || null;
+  const em = normEmail(u.email);
+  return state.stores.find(s => s.ownerEmail && normEmail(s.ownerEmail) === em) || null;
 }
 
-function riderRecord(email) { return state.riders.find(r => r.email === email) || null; }
-function driverRecord(email) { return state.drivers.find(r => r.email === email) || null; }
+function riderRecord(email) { const em = normEmail(email); return state.riders.find(r => normEmail(r.email) === em) || null; }
+function driverRecord(email) { const em = normEmail(email); return state.drivers.find(r => normEmail(r.email) === em) || null; }
 
 function liveStores() {
   return state.stores.filter(s => !s.hidden);
@@ -266,6 +270,11 @@ function safeImgSrc(u) {
   if (s.startsWith('/api/') && !s.includes('..')) return s;
   if (/^https?:\/\//i.test(s)) return s;
   return '';
+}
+
+function safeCssUrl(u) {
+  const s = safeImgSrc(u);
+  return s ? s.replace(/['"()\\\r\n]/g, '') : '';
 }
 
 function openConfirmModal(title, message, onConfirm, confirmLabel) {
