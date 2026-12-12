@@ -36,18 +36,86 @@ const MMServices = (function () {
     dismissed: 'Dismissed'
   };
 
+  const MARINDUQUE_TOWNS = ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'];
+  const DEFAULT_DISCLOSURE = 'Moryo Market Verified confirms platform identity and document review only. It is not a government license, accreditation, or statutory endorsement.';
+
   let catalogData = null;
   let catalogState = { q: '', cat: 'all', town: 'all', mobile: false, sort: 'featured' };
+  let dirData = null;
   let dirState = { q: '', town: 'all', cat: 'all', mobile: false, sort: 'featured' };
   let providerTab = 'overview';
   let providerDash = null;
   let editingServiceId = null;
   let selectedCreditPkg = 5;
+  let routeRenderSeq = 0;
 
   let adminSubTab = 'overview';
+  let adminStandaloneCats = false;
   let adminProvFilter = 'pending_group';
   let adminSrvFilter = 'pending_group';
+  let adminCatSearch = '';
+  let adminCatStatus = 'all';
+  let editingCatId = null;
+  let ephemeralCatsRestored = false;
   let adminData = null;
+
+  const CAT_EMOJI_CHOICES = ['🔧', '⚡', '❄️', '🌀', '☀️', '🏗️', '🏠', '📹', '💻', '🔌', '🧹', '🛡️', '🧱', '🪑', '🚗', '🌿', '📷', '🖨️', '🎉', '🔥', '🚰', '🔩'];
+  const CAT_PRESETS = [
+    { name: 'Plumbing', ico: '🔧', description: 'Leak repair, pipes, water pumps, drainage, and fixtures.' },
+    { name: 'Electrical Services', ico: '⚡', description: 'Wiring, breakers, lighting, troubleshooting, and upgrades.' },
+    { name: 'HVAC Systems', ico: '🌀', description: 'Heating, ventilation, ducting, chillers, and commercial/home air conditioning.' },
+    { name: 'Air Conditioning Services', ico: '❄️', description: 'Installation, cleaning, freon recharge, and AC repair.' },
+    { name: 'Solar Installation', ico: '☀️', description: 'Residential and commercial solar panels, inverters, and maintenance.' },
+    { name: 'Welding & Metalwork', ico: '🔥', description: 'Steel gates, grills, trusses, fabrication, and structural welding.' },
+    { name: 'Borehole & Water Drilling', ico: '🚰', description: 'Deep well drilling, submersible pumps, and water line setup.' },
+    { name: 'Septic & Drainage', ico: '🔩', description: 'Siphoning, declogging, grease traps, and septic tank maintenance.' }
+  ];
+
+  function getPersistedClientCategories() {
+    try {
+      if (typeof state !== 'undefined' && state && state.site && Array.isArray(state.site.serviceCategories) && state.site.serviceCategories.length) {
+        return state.site.serviceCategories.map((c, idx) => ({
+          id: String(c.id || ''),
+          slug: String(c.slug || ''),
+          name: String(c.name || ''),
+          ico: String(c.ico || '🔧'),
+          description: String(c.description || ''),
+          active: c.active !== false,
+          sortOrder: Math.max(1, Number(c.sortOrder) || (idx + 1))
+        })).filter(c => c.id && c.name).sort((a, b) => a.sortOrder - b.sortOrder);
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function applyClientCategoryFallback(list, activeOnly) {
+    const saved = getPersistedClientCategories();
+    if (!saved) return list;
+    const countById = new Map((list || []).map(c => [c.id, Number(c.count) || 0]));
+    return saved
+      .filter(c => !activeOnly || c.active !== false)
+      .map(c => ({ ...c, count: countById.get(c.id) || 0 }));
+  }
+
+  function syncCategoriesToSiteSettings(categories) {
+    if (!Array.isArray(categories) || typeof state === 'undefined' || !state || !state.site) return;
+    const clean = categories.map((c, idx) => ({
+      id: String(c.id || ''),
+      slug: String(c.slug || ''),
+      name: String(c.name || ''),
+      ico: String(c.ico || '🔧'),
+      description: String(c.description || ''),
+      active: c.active !== false,
+      sortOrder: Math.max(1, Number(c.sortOrder) || (idx + 1))
+    })).filter(c => c.id && c.name);
+    state.site.serviceCategories = clean;
+    if (typeof saveLocal === 'function') {
+      try { saveLocal(); } catch (e) { /* ignore */ }
+    }
+    if (typeof window !== 'undefined' && window.MMDB && window.MMDB.online && typeof window.MMDB.queuePush === 'function') {
+      window.MMDB.queuePush();
+    }
+  }
 
   let pendingAppDocs = [];
   let pendingAppLogo = null;
@@ -76,9 +144,37 @@ const MMServices = (function () {
     return h;
   }
 
+  function safeDecode(v) {
+    try { return decodeURIComponent(String(v || '')); } catch (e) { return String(v || ''); }
+  }
+
+  function isActiveRoute(seq) {
+    return seq === undefined || seq === routeRenderSeq;
+  }
+
+  function matchesTown(primaryTown, coverageAreas, selectedTown, extraTown) {
+    const t = String(selectedTown || '').trim().toLowerCase();
+    if (!t || t === 'all') return true;
+    if (String(primaryTown || '').toLowerCase() === t) return true;
+    if (extraTown && String(extraTown).toLowerCase() === t) return true;
+    return (coverageAreas || []).some(a => {
+      const s = String(a || '').toLowerCase();
+      return s === t || s.includes(t);
+    });
+  }
+
+  function buildDirectoryHref() {
+    const qs = new URLSearchParams();
+    if (catalogState.q.trim()) qs.set('q', catalogState.q.trim());
+    if (catalogState.town && catalogState.town !== 'all') qs.set('town', catalogState.town);
+    if (catalogState.cat && catalogState.cat !== 'all') qs.set('cat', catalogState.cat);
+    if (catalogState.mobile) qs.set('mobile', '1');
+    return '#/services/providers' + (qs.toString() ? '?' + qs.toString() : '');
+  }
+
   async function ensureSessionReady() {
     if (typeof MMDigital === 'object' && typeof MMDigital.syncSession === 'function' && !getAuthToken()) {
-      await MMDigital.syncSession();
+      try { await MMDigital.syncSession(); } catch (e) { /* allow graceful unauthenticated fallback */ }
     }
   }
 
@@ -357,7 +453,204 @@ const MMServices = (function () {
   }
 
   /* ================= 1. PUBLIC PORTAL HOME (#/services) ================= */
-  async function mountHome(params) {
+  let catalogReqSeq = 0;
+  let dirReqSeq = 0;
+
+  function getFilteredCategories(qText) {
+    const all = (catalogData && catalogData.categories) || [];
+    const needle = String(qText || '').trim().toLowerCase();
+    if (!needle) return all;
+    return all.filter(c => {
+      const hay = [c.name, c.description, c.slug].join(' ').toLowerCase();
+      return hay.includes(needle);
+    });
+  }
+
+  function getFilteredSpotlightProviders(qText, town, mobile) {
+    const list = (catalogData && (catalogData.matchingProviders || catalogData.spotlightProviders)) || [];
+    const needle = String(qText || '').trim().toLowerCase();
+    const selTown = town !== undefined ? town : catalogState.town;
+    const onlyMob = mobile !== undefined ? mobile : catalogState.mobile;
+    return list.filter(p => {
+      if (!matchesTown(p.municipality, p.coverageAreas, selTown)) return false;
+      if (onlyMob && !p.mobileService) return false;
+      if (catalogState.cat && catalogState.cat !== 'all') {
+        const ids = (p.stats && p.stats.categoryIds) || [];
+        if (ids.length && !ids.includes(catalogState.cat)) return false;
+      }
+      if (!needle) return true;
+      const hay = [
+        p.displayName, p.fullName, p.description, p.municipality, p.barangay,
+        ...(p.coverageAreas || []), ...(p.credentials || []), ...(p.categoryNames || [])
+      ].join(' ').toLowerCase();
+      return hay.includes(needle);
+    }).slice(0, 6);
+  }
+
+  function getFilteredLoadedServices() {
+    const list = (catalogData && catalogData.services) || [];
+    const needle = String(catalogState.q || '').trim().toLowerCase();
+    return list.filter(s => {
+      if (catalogState.cat && catalogState.cat !== 'all' && s.categoryId !== catalogState.cat) return false;
+      if (!matchesTown(s.municipality, s.coverageAreas, catalogState.town, s.providerMunicipality)) return false;
+      if (catalogState.mobile && !s.mobileService) return false;
+      if (!needle) return true;
+      const hay = [
+        s.title, s.description, s.categoryName, s.providerName,
+        s.municipality, s.providerMunicipality, ...(s.coverageAreas || []),
+        ...(s.credentials || [])
+      ].join(' ').toLowerCase();
+      return hay.includes(needle);
+    });
+  }
+
+  function renderCategoriesGridHtml() {
+    const filtered = getFilteredCategories(catalogState.q);
+    if (!filtered.length) {
+      return `<div class="sv-empty" style="padding:22px 16px">
+        <p style="margin:0 0 10px">No service category matches "<b>${esc(catalogState.q.trim())}</b>".</p>
+        <button class="btn sm line" type="button" id="svResetFilters">Clear search</button>
+      </div>`;
+    }
+    return `<div class="sv-cat-grid">
+      ${filtered.map(c => `<button type="button" class="sv-cat-tile ${catalogState.cat === c.id ? 'on' : ''}" data-sv-cat="${esc(c.id)}">
+        <span class="sv-cat-ico">${esc(c.ico)}</span>
+        <span><b>${esc(c.name)}</b><small>${c.count} ${c.count === 1 ? 'listing' : 'listings'}</small></span>
+      </button>`).join('')}
+    </div>`;
+  }
+
+  function renderSpotlightSectionHtml() {
+    if (!catalogData) return '';
+    const hasFilter = !!(catalogState.q.trim() || catalogState.cat !== 'all' || catalogState.town !== 'all' || catalogState.mobile);
+    const pros = getFilteredSpotlightProviders(catalogState.q, catalogState.town, catalogState.mobile);
+    if (!pros.length && !hasFilter) return '';
+    if (!pros.length && catalogData.totals.providers === 0) return '';
+    const townLabel = catalogState.town !== 'all' ? ` in ${catalogState.town}` : '';
+    return `<div style="margin-top:30px">
+      <div class="block-head row" style="margin-bottom:12px">
+        <div>
+          <h2 style="margin:0">${hasFilter ? `Matching Verified Providers (${pros.length})${esc(townLabel)}` : 'Verified Service Providers'}</h2>
+          <p style="margin:2px 0 0;color:var(--muted)">Reviewed local professionals and contractors serving ${catalogState.town !== 'all' ? esc(catalogState.town) : 'Marinduque'}.</p>
+        </div>
+        <a class="btn sm line" id="svSpotlightDirLink" href="${esc(buildDirectoryHref())}">Browse all (${catalogData.totals.providers})</a>
+      </div>
+      ${pros.length
+        ? `<div class="sv-prov-grid">${pros.map(renderProviderCard).join('')}</div>`
+        : `<div class="sv-empty" style="padding:20px 16px"><p style="margin:0">No verified providers match your current search${esc(townLabel)}.</p></div>`}
+    </div>`;
+  }
+
+  const FALLBACK_CATEGORIES = [
+    { id: 'srv_cat_ac', slug: 'air-conditioning', name: 'Air Conditioning Services', ico: '❄️', description: 'Installation, cleaning, freon recharge, and AC repair.', count: 0 },
+    { id: 'srv_cat_solar', slug: 'solar-installation', name: 'Solar Installation', ico: '☀️', description: 'Residential and commercial solar panels, inverters, and maintenance.', count: 0 },
+    { id: 'srv_cat_electrical', slug: 'electrical-services', name: 'Electrical Services', ico: '⚡', description: 'Wiring, breakers, lighting, troubleshooting, and upgrades.', count: 0 },
+    { id: 'srv_cat_plumbing', slug: 'plumbing', name: 'Plumbing', ico: '🔧', description: 'Leak repair, pipes, water pumps, drainage, and fixtures.', count: 0 },
+    { id: 'srv_cat_construction', slug: 'construction', name: 'Construction', ico: '🏗️', description: 'Masonry, carpentry, welding, and structural building works.', count: 0 },
+    { id: 'srv_cat_renovation', slug: 'home-renovation', name: 'Home Renovation', ico: '🏠', description: 'Remodeling, tiling, ceiling work, painting, and extensions.', count: 0 },
+    { id: 'srv_cat_cctv', slug: 'cctv-installation', name: 'CCTV Installation', ico: '📹', description: 'Security cameras, NVR/DVR setups, access control, and alarms.', count: 0 },
+    { id: 'srv_cat_it', slug: 'computer-it-services', name: 'Computer and IT Services', ico: '💻', description: 'PC/laptop repair, networking, Wi-Fi setup, and IT support.', count: 0 },
+    { id: 'srv_cat_appliance', slug: 'appliance-repair', name: 'Appliance Repair', ico: '🔌', description: 'Refrigerators, washing machines, TVs, fans, and kitchen units.', count: 0 },
+    { id: 'srv_cat_cleaning', slug: 'cleaning-services', name: 'Cleaning Services', ico: '🧹', description: 'Deep cleaning, post-construction cleanup, sofa and tank cleaning.', count: 0 },
+    { id: 'srv_cat_pest', slug: 'pest-control', name: 'Pest Control', ico: '🛡️', description: 'Termite treatment, general disinfection, and pest management.', count: 0 },
+    { id: 'srv_cat_roofing', slug: 'roofing-waterproofing', name: 'Roofing and Waterproofing', ico: '🧱', description: 'Roof installation, leak sealing, gutters, and deck waterproofing.', count: 0 },
+    { id: 'srv_cat_interior', slug: 'furniture-interior-design', name: 'Furniture and Interior Design', ico: '🪑', description: 'Custom cabinetry, upholstery, furniture repair, and interior layout.', count: 0 },
+    { id: 'srv_cat_auto', slug: 'automotive-services', name: 'Automotive Services', ico: '🚗', description: 'Mechanics, electrical diagnostics, detailing, and vulcanizing.', count: 0 },
+    { id: 'srv_cat_landscaping', slug: 'landscaping', name: 'Landscaping', ico: '🌿', description: 'Garden design, lawn care, tree trimming, and outdoor upkeep.', count: 0 },
+    { id: 'srv_cat_photo', slug: 'photography', name: 'Photography', ico: '📷', description: 'Events, portraits, product shoots, drone and video coverage.', count: 0 },
+    { id: 'srv_cat_printing', slug: 'printing-services', name: 'Printing Services', ico: '🖨️', description: 'Tarpaulins, shirts, decals, business cards, and documents.', count: 0 },
+    { id: 'srv_cat_events', slug: 'event-services', name: 'Event Services', ico: '🎉', description: 'Sound system, catering setup, styling, hosting, and coordination.', count: 0 }
+  ];
+
+  function buildFallbackCatalog() {
+    return {
+      _offline: true,
+      listingFeePhp: 10,
+      towns: MARINDUQUE_TOWNS.slice(),
+      verificationDisclosure: DEFAULT_DISCLOSURE,
+      categories: FALLBACK_CATEGORIES.map(c => ({ ...c })),
+      services: [],
+      spotlightProviders: [],
+      matchingProviders: [],
+      totals: { services: 0, providers: 0, categories: FALLBACK_CATEGORIES.length, reviews: 0 }
+    };
+  }
+
+  function buildFallbackDirectory() {
+    return {
+      _offline: true,
+      providers: [],
+      towns: MARINDUQUE_TOWNS.slice(),
+      categories: FALLBACK_CATEGORIES.map(c => ({ ...c })),
+      verificationDisclosure: DEFAULT_DISCLOSURE
+    };
+  }
+
+  function renderQuickMatchesHtml(needle, matchedCats, matchedPros, town) {
+    const hasTown = !!(town && town !== 'all');
+    if (!needle && !hasTown) return '';
+    const showCats = !!needle && matchedCats.length > 0;
+    const showPros = matchedPros.length > 0;
+    if (!showCats && !showPros) return '';
+    return `<div class="panel" style="margin-bottom:16px;padding:12px 14px">
+      ${showCats ? `<div style="margin-bottom:${showPros ? '10px' : '0'}">
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px">Matching Categories (${matchedCats.length})</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${matchedCats.slice(0, 8).map(c => `<button type="button" class="btn sm ${catalogState.cat === c.id ? '' : 'line'}" data-sv-cat="${esc(c.id)}">${esc(c.ico)} ${esc(c.name)} (${c.count})</button>`).join('')}
+        </div>
+      </div>` : ''}
+      ${showPros ? `<div>
+        <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin-bottom:6px">Matching Verified Providers${hasTown ? ' in ' + esc(town) : ''} (${matchedPros.length})</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">
+          ${matchedPros.slice(0, 6).map(p => `<a class="btn sm line" href="#/services/provider/${encodeURIComponent(p.id)}">✓ ${esc(p.displayName)} · ${esc(p.municipality)}</a>`).join('')}
+        </div>
+      </div>` : ''}
+    </div>`;
+  }
+
+  function syncHomeLiveSections() {
+    if (!catalogData) return;
+    const matchedCats = getFilteredCategories(catalogState.q);
+    const matchedPros = getFilteredSpotlightProviders(catalogState.q, catalogState.town, catalogState.mobile);
+    const matchedSrvs = getFilteredLoadedServices();
+    const needle = catalogState.q.trim();
+    const townSuffix = catalogState.town !== 'all' ? ` in ${catalogState.town}` : '';
+
+    const meta = document.getElementById('svFilterMeta');
+    if (meta) {
+      meta.textContent = (needle || catalogState.town !== 'all')
+        ? `${matchedSrvs.length} ${matchedSrvs.length === 1 ? 'service' : 'services'} · ${matchedPros.length} ${matchedPros.length === 1 ? 'provider' : 'providers'}${needle ? ` · ${matchedCats.length} ${matchedCats.length === 1 ? 'category' : 'categories'}` : ''}${townSuffix}`
+        : `${matchedSrvs.length} verified ${matchedSrvs.length === 1 ? 'service' : 'services'}`;
+    }
+
+    const heroDirLink = document.getElementById('svHeroDirLink');
+    if (heroDirLink) heroDirLink.href = buildDirectoryHref();
+
+    const qmBox = document.getElementById('svQuickMatches');
+    if (qmBox) qmBox.innerHTML = renderQuickMatchesHtml(needle, matchedCats, matchedPros, catalogState.town);
+
+    const resBox = document.getElementById('svCatalogResults');
+    if (resBox) resBox.innerHTML = renderCatalogResultsHtml(matchedSrvs);
+
+    const provBox = document.getElementById('svProvidersSection');
+    if (provBox) provBox.innerHTML = renderSpotlightSectionHtml();
+
+    const catWrap = document.getElementById('svCatGridWrap');
+    if (catWrap) catWrap.innerHTML = renderCategoriesGridHtml();
+
+    const catSub = document.getElementById('svCatSubtitle');
+    if (catSub) {
+      const totalCats = (catalogData.categories || []).length;
+      catSub.textContent = needle
+        ? `Showing ${matchedCats.length} of ${totalCats} categories matching "${needle}".`
+        : 'Select a category to filter verified listings and providers instantly.';
+    }
+
+    const clearCatBtn = document.getElementById('svClearCatBtn');
+    if (clearCatBtn) clearCatBtn.hidden = catalogState.cat === 'all';
+  }
+
+  async function mountHome(params, routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
     if (params) {
@@ -366,6 +659,7 @@ const MMServices = (function () {
       if (params.get('town')) catalogState.town = params.get('town');
       if (params.get('mobile') === '1') catalogState.mobile = true;
     }
+    const seq = ++catalogReqSeq;
     try {
       const qs = new URLSearchParams();
       if (catalogState.q.trim()) qs.set('q', catalogState.q.trim());
@@ -373,14 +667,30 @@ const MMServices = (function () {
       if (catalogState.town && catalogState.town !== 'all') qs.set('town', catalogState.town);
       if (catalogState.mobile) qs.set('mobile', '1');
       if (catalogState.sort) qs.set('sort', catalogState.sort);
-      catalogData = await api('/api/services/catalog' + (qs.toString() ? '?' + qs.toString() : ''));
-      paintHome(host, true);
+      const data = await api('/api/services/catalog' + (qs.toString() ? '?' + qs.toString() : ''));
+      if (seq !== catalogReqSeq || !isActiveRoute(routeSeq)) return;
+      if (data.storageMode === 'ephemeral') {
+        data.categories = applyClientCategoryFallback(data.categories, true);
+        if (data.totals) data.totals.categories = data.categories.length;
+      }
+      catalogData = data;
+      paintHome(host);
     } catch (err) {
-      host.innerHTML = `<section class="wrap sv-wrap"><div class="panel"><p style="color:#991b1b">${esc(err.message)}</p></div></section>`;
+      if (seq !== catalogReqSeq || !isActiveRoute(routeSeq)) return;
+      const fb = buildFallbackCatalog();
+      fb.categories = applyClientCategoryFallback(fb.categories, true);
+      fb.totals.categories = fb.categories.length;
+      catalogData = fb;
+      paintHome(host);
     }
   }
 
   async function refreshHomeResultsOnly() {
+    // Filter categories, loaded services, and loaded providers immediately before API completes.
+    syncHomeLiveSections();
+    if (catalogData && catalogData._offline) return;
+    const seq = ++catalogReqSeq;
+    const myRoute = routeRenderSeq;
     const qs = new URLSearchParams();
     if (catalogState.q.trim()) qs.set('q', catalogState.q.trim());
     if (catalogState.cat && catalogState.cat !== 'all') qs.set('cat', catalogState.cat);
@@ -388,29 +698,26 @@ const MMServices = (function () {
     if (catalogState.mobile) qs.set('mobile', '1');
     if (catalogState.sort) qs.set('sort', catalogState.sort);
     try {
-      catalogData = await api('/api/services/catalog' + (qs.toString() ? '?' + qs.toString() : ''));
-      const resBox = document.getElementById('svCatalogResults');
-      const meta = document.getElementById('svFilterMeta');
-      if (resBox) resBox.innerHTML = renderCatalogResultsHtml();
-      if (meta) meta.textContent = `${catalogData.services.length} verified ${catalogData.services.length === 1 ? 'service' : 'services'}`;
-      document.querySelectorAll('.sv-cat-tile').forEach(el => {
-        el.classList.toggle('on', el.dataset.svCat === catalogState.cat);
-      });
+      const data = await api('/api/services/catalog' + (qs.toString() ? '?' + qs.toString() : ''));
+      if (seq !== catalogReqSeq || !isActiveRoute(myRoute)) return;
+      catalogData = data;
+      syncHomeLiveSections();
     } catch (err) {
-      toast(err.message, 'bad');
+      if (seq === catalogReqSeq && isActiveRoute(myRoute)) toast(err.message, 'bad');
     }
   }
 
-  function renderCatalogResultsHtml() {
+  function renderCatalogResultsHtml(filteredList) {
     if (!catalogData) return '';
-    const items = catalogData.services || [];
+    const items = filteredList || getFilteredLoadedServices();
     if (!items.length) {
       const filtered = catalogState.q || catalogState.cat !== 'all' || catalogState.town !== 'all' || catalogState.mobile;
+      const townSuffix = catalogState.town !== 'all' ? ` in ${esc(catalogState.town)}` : '';
       return `<div class="sv-empty">
         <div style="font-size:34px">🛠️</div>
-        <h3>${filtered ? 'No verified services match those filters' : 'No published service listings yet'}</h3>
+        <h3>${filtered ? `No verified services match those filters${townSuffix}` : 'No published service listings yet'}</h3>
         <p>${filtered
-          ? 'Try clearing your search keyword, picking another municipality, or browsing all categories.'
+          ? 'Check matching categories or verified providers below, try another municipality, or clear your filters to view everything.'
           : 'MorionMarket never publishes sample or unverified technicians. Every provider and service here is reviewed by the admin first. Register free to be among the first verified local providers.'}</p>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
           ${filtered ? '<button class="btn sm line" type="button" id="svResetFilters">Clear all filters</button>' : ''}
@@ -423,6 +730,7 @@ const MMServices = (function () {
 
   function paintHome(host) {
     const d = catalogData;
+    const towns = (d.towns && d.towns.length) ? d.towns : MARINDUQUE_TOWNS;
     host.innerHTML = `<section class="wrap sv-wrap">
       <div class="sv-hero">
         <div class="sv-hero-inner">
@@ -431,13 +739,18 @@ const MMServices = (function () {
             <h1>Trusted local services, reviewed before listing.</h1>
             <p class="sv-hero-lead">Find admin-verified technicians, contractors, repair specialists, and creative pros across Boac, Mogpog, Gasan, Buenavista, Torrijos, and Santa Cruz.</p>
             <div class="sv-searchbar">
-              <input id="svSearchInput" type="search" placeholder="Search aircon cleaning, solar, plumbing, CCTV, electrician…" value="${esc(catalogState.q)}" aria-label="Search verified services">
+              <input id="svSearchInput" type="search" placeholder="Search services, verified providers, or categories (e.g. aircon, solar)…" value="${esc(catalogState.q)}" aria-label="Search verified services, providers, and categories" autocomplete="off">
               <button class="sv-search-clear" type="button" id="svSearchClear" aria-label="Clear search" ${catalogState.q ? '' : 'hidden'}>×</button>
+              <span class="sv-searchbar-sep" aria-hidden="true"></span>
+              <select id="svHeroTownSel" aria-label="Filter by municipality">
+                <option value="all">All municipalities</option>
+                ${towns.map(t => `<option value="${esc(t)}" ${catalogState.town === t ? 'selected' : ''}>📍 ${esc(t)}</option>`).join('')}
+              </select>
               <button class="btn sm" type="button" id="svSearchGo">Search</button>
             </div>
             <div class="sv-hero-actions">
               <a class="btn sm sun" href="#/services/provider">Offer Services — Free Registration</a>
-              <a class="btn sm line" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.32)" href="#/services/providers">Verified Providers Directory</a>
+              <a class="btn sm line" id="svHeroDirLink" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.32)" href="${esc(buildDirectoryHref())}">Verified Providers Directory</a>
               <a class="btn sm line" style="background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.32)" href="#/services/my">My Inquiries &amp; Quotes</a>
             </div>
           </div>
@@ -478,36 +791,35 @@ const MMServices = (function () {
           <option value="price_asc" ${catalogState.sort === 'price_asc' ? 'selected' : ''}>Price: low to high</option>
           <option value="price_desc" ${catalogState.sort === 'price_desc' ? 'selected' : ''}>Price: high to low</option>
         </select>
-        <span class="sv-filters-meta" id="svFilterMeta">${d.services.length} verified ${d.services.length === 1 ? 'service' : 'services'}</span>
+        <span class="sv-filters-meta" id="svFilterMeta"></span>
       </div>
 
-      <div id="svCatalogResults">${renderCatalogResultsHtml()}</div>
+      ${d._offline ? `<div class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#fef3c7;border-color:#fcd34d">
+        <span style="font-size:13.5px;color:#92400e">Unable to reach the live services server right now. You can still browse and search the 18 service categories below.</span>
+        <button class="btn sm line" type="button" id="svRetryHome">Retry connection</button>
+      </div>` : ''}
 
-      ${d.spotlightProviders && d.spotlightProviders.length ? `
-        <div style="margin-top:34px">
-          <div class="block-head row" style="margin-bottom:12px">
-            <div><h2 style="margin:0">Verified Service Providers</h2><p style="margin:2px 0 0;color:var(--muted)">Reviewed local professionals and contractors serving Marinduque.</p></div>
-            <a class="btn sm line" href="#/services/providers">Browse all (${d.totals.providers})</a>
-          </div>
-          <div class="sv-prov-grid">${d.spotlightProviders.map(renderProviderCard).join('')}</div>
-        </div>
-      ` : ''}
+      <div id="svQuickMatches"></div>
+
+      <div id="svCatalogResults"></div>
+
+      <div id="svProvidersSection"></div>
 
       <div style="margin-top:34px">
         <div class="block-head row" style="margin-bottom:12px">
-          <div><h2 style="margin:0">Browse by Service Category</h2><p style="margin:2px 0 0;color:var(--muted)">Select a category to filter verified listings instantly.</p></div>
-          ${catalogState.cat !== 'all' ? '<button class="btn sm line" type="button" id="svClearCatBtn">Show all categories</button>' : ''}
+          <div>
+            <h2 style="margin:0">Browse by Service Category</h2>
+            <p id="svCatSubtitle" style="margin:2px 0 0;color:var(--muted)"></p>
+          </div>
+          <button class="btn sm line" type="button" id="svClearCatBtn" ${catalogState.cat === 'all' ? 'hidden' : ''}>Show all categories</button>
         </div>
-        <div class="sv-cat-grid">
-          ${d.categories.map(c => `<button type="button" class="sv-cat-tile ${catalogState.cat === c.id ? 'on' : ''}" data-sv-cat="${esc(c.id)}">
-            <span class="sv-cat-ico">${esc(c.ico)}</span>
-            <span><b>${esc(c.name)}</b><small>${c.count} ${c.count === 1 ? 'listing' : 'listings'}</small></span>
-          </button>`).join('')}
-        </div>
+        <div id="svCatGridWrap"></div>
       </div>
 
       <p class="sv-disclosure"><strong>Verification note:</strong> ${esc(d.verificationDisclosure)}</p>
     </section>`;
+
+    syncHomeLiveSections();
 
     const searchInput = document.getElementById('svSearchInput');
     const clearBtn = document.getElementById('svSearchClear');
@@ -515,17 +827,31 @@ const MMServices = (function () {
     const onSearchChange = immediate => {
       catalogState.q = searchInput.value;
       clearBtn.hidden = !catalogState.q;
+      // Instant synchronous filtering for categories & cached providers on every keystroke.
+      syncHomeLiveSections();
       clearTimeout(searchDebounce);
       if (immediate) refreshHomeResultsOnly();
-      else searchDebounce = setTimeout(refreshHomeResultsOnly, 180);
+      else searchDebounce = setTimeout(refreshHomeResultsOnly, 150);
     };
     searchInput.addEventListener('input', () => onSearchChange(false));
-    searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') onSearchChange(true); });
+    searchInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); onSearchChange(true); }
+      else if (e.key === 'Escape' && searchInput.value) { searchInput.value = ''; onSearchChange(true); }
+    });
     goBtn.addEventListener('click', () => onSearchChange(true));
     clearBtn.addEventListener('click', () => { searchInput.value = ''; onSearchChange(true); searchInput.focus(); });
 
+    const heroTownSel = document.getElementById('svHeroTownSel');
+    const barTownSel = document.getElementById('svTownSel');
+    const syncTown = val => {
+      catalogState.town = val || 'all';
+      if (heroTownSel && heroTownSel.value !== catalogState.town) heroTownSel.value = catalogState.town;
+      if (barTownSel && barTownSel.value !== catalogState.town) barTownSel.value = catalogState.town;
+      refreshHomeResultsOnly();
+    };
+    if (heroTownSel) heroTownSel.addEventListener('change', e => syncTown(e.target.value));
     document.getElementById('svCatSel').addEventListener('change', e => { catalogState.cat = e.target.value; refreshHomeResultsOnly(); });
-    document.getElementById('svTownSel').addEventListener('change', e => { catalogState.town = e.target.value; refreshHomeResultsOnly(); });
+    if (barTownSel) barTownSel.addEventListener('change', e => syncTown(e.target.value));
     document.getElementById('svMobileChk').addEventListener('change', e => { catalogState.mobile = e.target.checked; refreshHomeResultsOnly(); });
     document.getElementById('svSortSel').addEventListener('change', e => { catalogState.sort = e.target.value; refreshHomeResultsOnly(); });
 
@@ -541,19 +867,183 @@ const MMServices = (function () {
           window.scrollTo({ top: 180, behavior: 'smooth' });
           return;
         }
-        if (e.target.id === 'svResetFilters' || e.target.id === 'svClearCatBtn') {
+        if (e.target.id === 'svResetFilters') {
           catalogState = { q: '', cat: 'all', town: 'all', mobile: false, sort: 'featured' };
           paintHome(host);
           refreshHomeResultsOnly();
+          return;
+        }
+        if (e.target.id === 'svClearCatBtn') {
+          catalogState.cat = 'all';
+          const sel = document.getElementById('svCatSel');
+          if (sel) sel.value = 'all';
+          refreshHomeResultsOnly();
+          return;
+        }
+        if (e.target.id === 'svRetryHome') {
+          mountHome();
         }
       });
     }
   }
 
   /* ================= 2. VERIFIED PROVIDERS DIRECTORY (#/services/providers) ================= */
-  async function mountDirectory() {
+  function getFilteredLoadedProviders() {
+    const list = (dirData && dirData.providers) || [];
+    const needle = String(dirState.q || '').trim().toLowerCase();
+    return list.filter(p => {
+      if (!matchesTown(p.municipality, p.coverageAreas, dirState.town)) return false;
+      if (dirState.cat !== 'all') {
+        const ids = (p.stats && p.stats.categoryIds) || [];
+        if (ids.length && !ids.includes(dirState.cat)) return false;
+      }
+      if (dirState.mobile && !p.mobileService) return false;
+      if (!needle) return true;
+      const hay = [
+        p.displayName, p.fullName, p.description, p.municipality, p.barangay,
+        ...(p.coverageAreas || []), ...(p.credentials || []), ...(p.categoryNames || [])
+      ].join(' ').toLowerCase();
+      return hay.includes(needle);
+    });
+  }
+
+  function syncDirectoryLiveResults(overrideList) {
+    const box = document.getElementById('svDirResults');
+    const meta = document.getElementById('svDirMeta');
+    if (!box) return;
+    const list = overrideList || getFilteredLoadedProviders();
+    const townSuffix = dirState.town !== 'all' ? ` in ${dirState.town}` : '';
+    const hasFilter = !!(dirState.q.trim() || dirState.town !== 'all' || dirState.cat !== 'all' || dirState.mobile);
+    if (meta) {
+      meta.textContent = `${list.length} verified ${list.length === 1 ? 'provider' : 'providers'}${townSuffix}`;
+    }
+    box.innerHTML = list.length
+      ? `<div class="sv-prov-grid">${list.map(renderProviderCard).join('')}</div>`
+      : `<div class="sv-empty"><div style="font-size:32px">🧭</div><h3>No verified providers found${esc(townSuffix)}</h3><p>${hasFilter
+          ? 'No active, admin-verified professionals match your current keyword or municipality filter.'
+          : 'Approved service providers will appear here once reviewed and verified by the admin.'}</p><div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">${hasFilter ? '<button class="btn sm line" type="button" id="svDirReset">Clear filters</button>' : ''}<a class="btn sm sun" href="#/services/provider">Register Free</a></div></div>`;
+  }
+
+  async function refreshDirectoryResultsOnly() {
+    syncDirectoryLiveResults();
+    if (dirData && dirData._offline) return;
+    const seq = ++dirReqSeq;
+    const myRoute = routeRenderSeq;
+    const qs = new URLSearchParams();
+    if (dirState.q.trim()) qs.set('q', dirState.q.trim());
+    if (dirState.town !== 'all') qs.set('town', dirState.town);
+    if (dirState.cat !== 'all') qs.set('cat', dirState.cat);
+    if (dirState.mobile) qs.set('mobile', '1');
+    qs.set('sort', dirState.sort);
+    try {
+      const data = await api('/api/services/providers?' + qs.toString());
+      if (seq !== dirReqSeq || !isActiveRoute(myRoute)) return;
+      dirData = data;
+      syncDirectoryLiveResults(data.providers || []);
+    } catch (err) {
+      if (seq === dirReqSeq && isActiveRoute(myRoute)) toast(err.message, 'bad');
+    }
+  }
+
+  function paintDirectory(host) {
+    const data = dirData || buildFallbackDirectory();
+    const towns = (data.towns && data.towns.length) ? data.towns : MARINDUQUE_TOWNS;
+    const categories = (data.categories && data.categories.length) ? data.categories : FALLBACK_CATEGORIES;
+    host.innerHTML = `<section class="wrap sv-wrap">
+      <div class="block-head row" style="margin-bottom:14px">
+        <div>
+          <a href="#/services" style="font-size:13px;color:var(--brand)">← Back to Verified Services</a>
+          <h1 style="margin:4px 0 2px">Verified Service Providers Directory</h1>
+          <p style="margin:0;color:var(--muted)">Only active, admin-verified professionals and businesses appear here.</p>
+        </div>
+        <a class="btn sm sun" href="#/services/provider">Become a Verified Provider (Free)</a>
+      </div>
+
+      <div class="sv-searchbar sv-dir-searchbar" style="margin-bottom:12px">
+        <input type="search" id="svDirQ" placeholder="Search provider name, trade, skill, credential, or barangay…" value="${esc(dirState.q)}" aria-label="Search verified service providers" autocomplete="off">
+        <button type="button" id="svDirClear" class="sv-search-clear" aria-label="Clear provider search" ${dirState.q ? '' : 'hidden'}>×</button>
+        <span class="sv-searchbar-sep" aria-hidden="true"></span>
+        <select id="svDirTown" aria-label="Filter providers by municipality">
+          <option value="all">All municipalities</option>
+          ${towns.map(t => `<option value="${esc(t)}" ${dirState.town === t ? 'selected' : ''}>📍 ${esc(t)}</option>`).join('')}
+        </select>
+        <button class="btn sm" type="button" id="svDirGo">Search</button>
+      </div>
+
+      <div class="sv-filters">
+        <select id="svDirCat" aria-label="Filter providers by category">
+          <option value="all">All categories (${categories.length})</option>
+          ${categories.map(c => `<option value="${esc(c.id)}" ${dirState.cat === c.id ? 'selected' : ''}>${esc(c.ico)} ${esc(c.name)}</option>`).join('')}
+        </select>
+        <label class="sv-check"><input type="checkbox" id="svDirMob" ${dirState.mobile ? 'checked' : ''}> Mobile / home service</label>
+        <select id="svDirSort" aria-label="Sort providers">
+          <option value="featured" ${dirState.sort === 'featured' ? 'selected' : ''}>Featured</option>
+          <option value="rating" ${dirState.sort === 'rating' ? 'selected' : ''}>Highest rated</option>
+          <option value="services" ${dirState.sort === 'services' ? 'selected' : ''}>Most listings</option>
+          <option value="newest" ${dirState.sort === 'newest' ? 'selected' : ''}>Recently verified</option>
+        </select>
+        <span class="sv-filters-meta" id="svDirMeta"></span>
+      </div>
+
+      ${data._offline ? `<div class="panel" style="margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#fef3c7;border-color:#fcd34d">
+        <span style="font-size:13.5px;color:#92400e">Unable to reach the live providers directory right now. Retry below once the server is available.</span>
+        <button class="btn sm line" type="button" id="svDirRetry">Retry connection</button>
+      </div>` : ''}
+
+      <div id="svDirResults"></div>
+      <p class="sv-disclosure"><strong>Verification note:</strong> ${esc(data.verificationDisclosure || DEFAULT_DISCLOSURE)}</p>
+    </section>`;
+
+    syncDirectoryLiveResults(data.providers || []);
+
+    const qEl = document.getElementById('svDirQ');
+    const clearEl = document.getElementById('svDirClear');
+    const goEl = document.getElementById('svDirGo');
+    const triggerDir = immediate => {
+      dirState.q = qEl.value;
+      clearEl.hidden = !dirState.q;
+      syncDirectoryLiveResults();
+      clearTimeout(searchDebounce);
+      if (immediate) refreshDirectoryResultsOnly();
+      else searchDebounce = setTimeout(refreshDirectoryResultsOnly, 150);
+    };
+    qEl.addEventListener('input', () => triggerDir(false));
+    qEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); triggerDir(true); }
+      else if (e.key === 'Escape' && qEl.value) { qEl.value = ''; triggerDir(true); }
+    });
+    goEl.addEventListener('click', () => triggerDir(true));
+    clearEl.addEventListener('click', () => { qEl.value = ''; triggerDir(true); qEl.focus(); });
+    document.getElementById('svDirTown').addEventListener('change', e => { dirState.town = e.target.value; refreshDirectoryResultsOnly(); });
+    document.getElementById('svDirCat').addEventListener('change', e => { dirState.cat = e.target.value; refreshDirectoryResultsOnly(); });
+    document.getElementById('svDirMob').addEventListener('change', e => { dirState.mobile = e.target.checked; refreshDirectoryResultsOnly(); });
+    document.getElementById('svDirSort').addEventListener('change', e => { dirState.sort = e.target.value; refreshDirectoryResultsOnly(); });
+
+    if (!host.dataset.svDirBound) {
+      host.dataset.svDirBound = '1';
+      host.addEventListener('click', e => {
+        if (e.target.id === 'svDirReset') {
+          dirState = { q: '', town: 'all', cat: 'all', mobile: false, sort: 'featured' };
+          paintDirectory(host);
+          refreshDirectoryResultsOnly();
+        } else if (e.target.id === 'svDirRetry') {
+          mountDirectory(null, routeRenderSeq);
+        }
+      });
+    }
+  }
+
+  async function mountDirectory(params, routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
+    if (params) {
+      if (params.get('q') !== null) dirState.q = params.get('q');
+      if (params.get('town')) dirState.town = params.get('town');
+      if (params.get('cat')) dirState.cat = params.get('cat');
+      if (params.get('mobile') !== null) dirState.mobile = params.get('mobile') === '1';
+      if (params.get('sort')) dirState.sort = params.get('sort');
+    }
+    const seq = ++dirReqSeq;
     try {
       const qs = new URLSearchParams();
       if (dirState.q.trim()) qs.set('q', dirState.q.trim());
@@ -562,61 +1052,30 @@ const MMServices = (function () {
       if (dirState.mobile) qs.set('mobile', '1');
       qs.set('sort', dirState.sort);
       const data = await api('/api/services/providers?' + qs.toString());
-      host.innerHTML = `<section class="wrap sv-wrap">
-        <div class="block-head row" style="margin-bottom:14px">
-          <div>
-            <a href="#/services" style="font-size:13px;color:var(--brand)">← Back to Verified Services</a>
-            <h1 style="margin:4px 0 2px">Verified Service Providers Directory</h1>
-            <p style="margin:0;color:var(--muted)">Only active, admin-verified professionals and businesses appear here.</p>
-          </div>
-          <a class="btn sm sun" href="#/services/provider">Become a Verified Provider (Free)</a>
-        </div>
-        <div class="sv-filters">
-          <input type="search" id="svDirQ" placeholder="Search provider name, skill, or barangay…" value="${esc(dirState.q)}" style="flex:1;min-width:200px">
-          <select id="svDirTown">
-            <option value="all">All municipalities</option>
-            ${data.towns.map(t => `<option value="${esc(t)}" ${dirState.town === t ? 'selected' : ''}>📍 ${esc(t)}</option>`).join('')}
-          </select>
-          <select id="svDirCat">
-            <option value="all">All categories</option>
-            ${data.categories.map(c => `<option value="${esc(c.id)}" ${dirState.cat === c.id ? 'selected' : ''}>${esc(c.ico)} ${esc(c.name)}</option>`).join('')}
-          </select>
-          <label class="sv-check"><input type="checkbox" id="svDirMob" ${dirState.mobile ? 'checked' : ''}> Mobile service</label>
-          <select id="svDirSort">
-            <option value="featured" ${dirState.sort === 'featured' ? 'selected' : ''}>Featured</option>
-            <option value="rating" ${dirState.sort === 'rating' ? 'selected' : ''}>Highest rated</option>
-            <option value="services" ${dirState.sort === 'services' ? 'selected' : ''}>Most listings</option>
-            <option value="newest" ${dirState.sort === 'newest' ? 'selected' : ''}>Recently verified</option>
-          </select>
-        </div>
-        ${data.providers.length
-          ? `<div class="sv-prov-grid">${data.providers.map(renderProviderCard).join('')}</div>`
-          : `<div class="sv-empty"><div style="font-size:32px">🧭</div><h3>No verified providers found</h3><p>Approved service providers matching your search will appear here after admin verification.</p><a class="btn sm sun" href="#/services/provider">Register Free</a></div>`}
-        <p class="sv-disclosure"><strong>Verification note:</strong> ${esc(data.verificationDisclosure)}</p>
-      </section>`;
-
-      const qEl = document.getElementById('svDirQ');
-      qEl.addEventListener('input', () => {
-        dirState.q = qEl.value;
-        clearTimeout(searchDebounce);
-        searchDebounce = setTimeout(mountDirectory, 220);
-      });
-      document.getElementById('svDirTown').addEventListener('change', e => { dirState.town = e.target.value; mountDirectory(); });
-      document.getElementById('svDirCat').addEventListener('change', e => { dirState.cat = e.target.value; mountDirectory(); });
-      document.getElementById('svDirMob').addEventListener('change', e => { dirState.mobile = e.target.checked; mountDirectory(); });
-      document.getElementById('svDirSort').addEventListener('change', e => { dirState.sort = e.target.value; mountDirectory(); });
+      if (seq !== dirReqSeq || !isActiveRoute(routeSeq)) return;
+      if (data.storageMode === 'ephemeral') {
+        data.categories = applyClientCategoryFallback(data.categories, true);
+      }
+      dirData = data;
+      paintDirectory(host);
     } catch (err) {
-      host.innerHTML = `<section class="wrap sv-wrap"><div class="panel"><p style="color:#991b1b">${esc(err.message)}</p></div></section>`;
+      if (seq !== dirReqSeq || !isActiveRoute(routeSeq)) return;
+      const fb = buildFallbackDirectory();
+      fb.categories = applyClientCategoryFallback(fb.categories, true);
+      dirData = fb;
+      paintDirectory(host);
     }
   }
 
   /* ================= 3. SERVICE DETAIL PAGE (#/services/item/:id) ================= */
-  async function mountServiceDetail(id) {
+  async function mountServiceDetail(id, routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
     await ensureSessionReady();
+    if (!isActiveRoute(routeSeq)) return;
     try {
       const data = await api('/api/services/items/' + encodeURIComponent(id));
+      if (!isActiveRoute(routeSeq)) return;
       const s = data.service;
       const p = data.provider;
       const imgs = s.images && s.images.length ? s.images : [];
@@ -957,12 +1416,14 @@ const MMServices = (function () {
   }
 
   /* ================= 4. PUBLIC PROVIDER STOREFRONT (#/services/provider/:id) ================= */
-  async function mountProviderStorefront(id) {
+  async function mountProviderStorefront(id, routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
     await ensureSessionReady();
+    if (!isActiveRoute(routeSeq)) return;
     try {
       const data = await api('/api/services/providers/' + encodeURIComponent(id));
+      if (!isActiveRoute(routeSeq)) return;
       const p = data.provider;
       const rb = data.ratingBreakdown;
       host.innerHTML = `<section class="wrap sv-wrap">
@@ -1049,10 +1510,11 @@ const MMServices = (function () {
   }
 
   /* ================= 5. CUSTOMER INQUIRIES & QUOTES (#/services/my) ================= */
-  async function mountCustomerMy() {
+  async function mountCustomerMy(routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
     await ensureSessionReady();
+    if (!isActiveRoute(routeSeq)) return;
     if (!getAuthToken()) {
       host.innerHTML = signInBridgeCard('My Service Inquiries & Quotes', 'Sign in to view inquiries and quotation requests you sent to verified local service providers.');
       wireBridgeButton();
@@ -1060,6 +1522,7 @@ const MMServices = (function () {
     }
     try {
       const data = await api('/api/services/my');
+      if (!isActiveRoute(routeSeq)) return;
       host.innerHTML = `<section class="wrap sv-wrap">
         <div class="block-head row" style="margin-bottom:14px">
           <div>
@@ -1109,11 +1572,12 @@ const MMServices = (function () {
   }
 
   /* ================= 6. PROVIDER REGISTRATION & DASHBOARD (#/services/provider) ================= */
-  async function mountProviderDashboard(sub) {
+  async function mountProviderDashboard(sub, routeSeq) {
     const host = document.getElementById('svRoot');
     if (!host) return;
     if (sub && PROVIDER_SUBVIEWS.has(sub)) providerTab = sub;
     await ensureSessionReady();
+    if (!isActiveRoute(routeSeq)) return;
     if (!getAuthToken()) {
       host.innerHTML = signInBridgeCard('Service Provider Registration & Dashboard', 'Sign in to register for FREE as a local service provider or manage your verified service listings.');
       wireBridgeButton();
@@ -1121,14 +1585,28 @@ const MMServices = (function () {
     }
     try {
       providerDash = await api('/api/services/provider/dashboard');
+      if (!isActiveRoute(routeSeq)) return;
       paintProviderDashboard(host);
     } catch (err) {
+      if (!isActiveRoute(routeSeq)) return;
       if (err.status === 401) {
         host.innerHTML = signInBridgeCard('Verify your session', err.message);
         wireBridgeButton();
         return;
       }
-      host.innerHTML = `<section class="wrap sv-wrap"><div class="panel"><p style="color:#991b1b">${esc(err.message)}</p></div></section>`;
+      host.innerHTML = `<section class="wrap sv-wrap">
+        <div class="panel" style="max-width:560px;margin:12px auto">
+          <h2 style="margin:0 0 6px">Unable to load Provider Dashboard</h2>
+          <p style="color:var(--muted);margin:0 0 14px">${esc(err.message || 'The services server could not be reached right now.')}</p>
+          <div class="split-actions">
+            <button class="btn sm" type="button" id="svRetryProvDash">Retry</button>
+            <a class="btn sm line" href="#/services">Back to Services</a>
+            <a class="btn sm line" href="#/services/providers">Browse Providers</a>
+          </div>
+        </div>
+      </section>`;
+      const retryBtn = document.getElementById('svRetryProvDash');
+      if (retryBtn) retryBtn.addEventListener('click', () => mountProviderDashboard(providerTab, routeRenderSeq));
     }
   }
 
@@ -2022,15 +2500,56 @@ const MMServices = (function () {
     }
     try {
       adminData = await api('/api/services/admin/overview');
+      if (adminData.storageMode === 'ephemeral' && !ephemeralCatsRestored) {
+        const savedCats = getPersistedClientCategories();
+        ephemeralCatsRestored = true;
+        if (savedCats && savedCats.length) {
+          try {
+            const restored = await api('/api/services/admin/categories', {
+              method: 'POST',
+              body: { action: 'restore_snapshot', categories: savedCats }
+            });
+            if (restored && Array.isArray(restored.categories)) {
+              adminData.categories = restored.categories;
+            }
+          } catch (e) { /* keep server defaults if restore skipped */ }
+        }
+      } else if (adminData.storageMode === 'supabase' && Array.isArray(adminData.categories)) {
+        syncCategoriesToSiteSettings(adminData.categories);
+      }
       const badgeEl = document.getElementById('srvCount');
       if (badgeEl) badgeEl.textContent = adminData.counts.totalPending;
+      const catBadgeEl = document.getElementById('srvCatCount');
+      if (catBadgeEl) catBadgeEl.textContent = adminData.categories.length;
       paintAdminServices(host);
     } catch (err) {
-      host.innerHTML = `<div class="panel"><p style="color:#991b1b">${esc(err.message)}</p></div>`;
+      host.innerHTML = `<div class="panel">
+        <h3 style="margin:0 0 6px">Unable to load Verified Services admin</h3>
+        <p style="color:#991b1b;margin:0 0 12px">${esc(err.message)}</p>
+        <button class="btn sm line" type="button" id="svAdmRetryBtn">Retry</button>
+      </div>`;
+      const rb = document.getElementById('svAdmRetryBtn');
+      if (rb) rb.addEventListener('click', mountAdminServices);
     }
   }
 
+  function renderStorageNoticeHtml() {
+    if (!adminData || adminData.storageMode !== 'ephemeral') return '';
+    return `<div class="panel" style="margin-bottom:14px;background:#fef3c7;border-color:#fcd34d;padding:12px 14px">
+      <strong style="color:#92400e;display:block;margin-bottom:4px">Permanent Vercel Storage Setup Needed</strong>
+      <p style="margin:0;font-size:13px;color:#78350f;line-height:1.5">
+        Service categories are already backed up to your connected Supabase site settings when signed in as admin.
+        To permanently keep <b>all</b> Verified Services &amp; Digital Products records (providers, listings, credits, sellers, products, and reviews) across Vercel redeploys and inactivity, run the latest schema SQL in Supabase and add <code>SUPABASE_SERVICE_ROLE_KEY</code> in Vercel Project Settings → Environment Variables, then redeploy.
+      </p>
+    </div>`;
+  }
+
   function paintAdminServices(host) {
+    if (adminStandaloneCats) {
+      host.innerHTML = `${renderStorageNoticeHtml()}<div id="svAdminBody"></div>`;
+      paintAdmCategories(document.getElementById('svAdminBody'), true);
+      return;
+    }
     const c = adminData.counts;
     const tabs = [
       ['overview', 'Overview'],
@@ -2043,6 +2562,7 @@ const MMServices = (function () {
       ['audit', 'Audit Logs']
     ];
     host.innerHTML = `
+      ${renderStorageNoticeHtml()}
       <div class="sv-subnav">
         ${tabs.map(([k, l]) => `<button type="button" class="sv-subtab ${adminSubTab === k ? 'on' : ''}" data-satab="${k}">${esc(l)}</button>`).join('')}
       </div>
@@ -2056,7 +2576,7 @@ const MMServices = (function () {
     else if (adminSubTab === 'providers') paintAdmProviders(body);
     else if (adminSubTab === 'services') paintAdmServices(body);
     else if (adminSubTab === 'credits') paintAdmCredits(body);
-    else if (adminSubTab === 'categories') paintAdmCategories(body);
+    else if (adminSubTab === 'categories') paintAdmCategories(body, false);
     else if (adminSubTab === 'reports') paintAdmReports(body);
     else if (adminSubTab === 'leads') paintAdmLeads(body);
     else if (adminSubTab === 'audit') paintAdmAudit(body);
@@ -2388,54 +2908,328 @@ const MMServices = (function () {
     });
   }
 
-  function paintAdmCategories(body) {
-    body.innerHTML = `
-      <div class="panel" style="margin-bottom:16px">
-        <h2 style="margin:0 0 10px">Add Service Category</h2>
-        <form id="svAddCatForm" class="sv-form-grid">
-          <div class="sv-field"><label>Category Name *</label><input id="svCatName" required placeholder="e.g. Borehole & Water Drilling"></div>
-          <div class="sv-field"><label>Icon Emoji</label><input id="svCatIco" value="🔧" maxlength="8"></div>
-          <div class="sv-field full"><label>Description</label><input id="svCatDesc" placeholder="Short description"></div>
-          <div class="full"><button class="btn sm sun" type="submit">Add Category</button></div>
-        </form>
-      </div>
-      <div class="panel">
-        <h2 style="margin:0 0 10px">All Service Categories (${adminData.categories.length})</h2>
-        <div class="sv-row-list">
-          ${adminData.categories.map(c => `<div class="sv-row">
-            <span style="font-size:22px">${esc(c.ico || '🔧')}</span>
-            <div class="sv-row-info"><b>${esc(c.name)}</b> ${statusPill(c.active ? 'approved' : 'archived')}<p>${esc(c.description || '')}</p></div>
-            <div class="sv-row-acts">
-              <button class="btn sm line" type="button" data-tog-cat="${esc(c.id)}" data-cat-act="${c.active ? '0' : '1'}">${c.active ? 'Disable' : 'Enable'}</button>
-            </div>
-          </div>`).join('')}
+  function confirmDeleteCategoryModal(cat) {
+    return new Promise(resolve => {
+      openModal(`
+        <div>
+          <h3 style="margin:0 0 6px">Delete service category?</h3>
+          <p style="margin:0 0 14px;color:var(--muted);font-size:14px">
+            Are you sure you want to permanently remove <b>${esc(cat.ico || '🔧')} ${esc(cat.name)}</b>?
+            This action removes it from the Verified Services Portal and provider submission form.
+          </p>
+          <div style="display:flex;gap:8px;justify-content:flex-end">
+            <button type="button" class="btn sm line" id="svDelCatCancel">Cancel</button>
+            <button type="button" class="btn sm" id="svDelCatOk" style="background:#991b1b;border-color:#991b1b">Delete category</button>
+          </div>
         </div>
+      `);
+      let settled = false;
+      const done = ok => {
+        if (settled) return;
+        settled = true;
+        closeModal();
+        resolve(ok);
+      };
+      const cancel = document.getElementById('svDelCatCancel');
+      const okBtn = document.getElementById('svDelCatOk');
+      const dlg = document.getElementById('modal');
+      if (cancel) cancel.addEventListener('click', () => done(false));
+      if (okBtn) okBtn.addEventListener('click', () => done(true));
+      if (dlg) dlg.addEventListener('close', () => done(false), { once: true });
+    });
+  }
+
+  function paintAdmCategories(body, standalone) {
+    const allCats = (adminData.categories || []).slice().sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
+    const editing = editingCatId ? allCats.find(c => c.id === editingCatId) || null : null;
+    if (editingCatId && !editing) editingCatId = null;
+    const activeCount = allCats.filter(c => c.active).length;
+    const hiddenCount = allCats.length - activeCount;
+    const inUseCount = allCats.filter(c => (Number(c.listingCount) || 0) > 0).length;
+    const existingSlugs = new Set(allCats.map(c => String(c.slug || '').toLowerCase()));
+    const existingNames = new Set(allCats.map(c => String(c.name || '').trim().toLowerCase()));
+
+    const updateAfterCatMutation = (res, message) => {
+      if (res && Array.isArray(res.categories)) {
+        adminData.categories = res.categories;
+        if (res.storageMode) adminData.storageMode = res.storageMode;
+        syncCategoriesToSiteSettings(res.categories);
+        const catBadgeEl = document.getElementById('srvCatCount');
+        if (catBadgeEl) catBadgeEl.textContent = res.categories.length;
+        const tabBtn = document.querySelector('[data-satab="categories"]');
+        if (tabBtn) tabBtn.textContent = `Categories (${res.categories.length})`;
+      }
+      toast(message, 'ok');
+      paintAdmCategories(body, standalone);
+    };
+
+    const renderListRows = () => {
+      const needle = adminCatSearch.trim().toLowerCase();
+      const filtered = allCats.filter(c => {
+        if (adminCatStatus === 'active' && !c.active) return false;
+        if (adminCatStatus === 'hidden' && c.active) return false;
+        if (!needle) return true;
+        return [c.name, c.slug, c.description].join(' ').toLowerCase().includes(needle);
+      });
+      const countEl = document.getElementById('svAdmCatMeta');
+      if (countEl) countEl.textContent = `Showing ${filtered.length} of ${allCats.length}`;
+      const listEl = document.getElementById('svAdmCatList');
+      if (!listEl) return;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="sv-empty" style="padding:20px 14px">
+          <p style="margin:0 0 8px">No service categories match your current filter.</p>
+          <button type="button" class="btn sm line" id="svAdmCatResetFilter">Clear filter</button>
+        </div>`;
+        return;
+      }
+      const canReorder = !needle && adminCatStatus === 'all';
+      listEl.innerHTML = filtered.map((c, idx) => {
+        const lCount = Number(c.listingCount) || 0;
+        const isEditing = editing && editing.id === c.id;
+        return `<div class="sv-row ${isEditing ? 'sv-row-editing' : ''}">
+          <span class="sv-cat-adm-ico">${esc(c.ico || '🔧')}</span>
+          <div class="sv-row-info">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+              <b>${esc(c.name)}</b>
+              ${statusPill(c.active ? 'approved' : 'archived')}
+              <span class="sv-cat-meta-tag">#${esc(c.sortOrder || idx + 1)}</span>
+              <span class="sv-cat-meta-tag">${lCount} ${lCount === 1 ? 'listing' : 'listings'}</span>
+              <code class="sv-cat-slug">${esc(c.slug || '')}</code>
+            </div>
+            <p>${esc(c.description || 'No description added yet.')}</p>
+          </div>
+          <div class="sv-row-acts">
+            ${canReorder ? `
+              <button class="btn sm line" type="button" data-move-cat="${esc(c.id)}" data-move-dir="-1" title="Move up" aria-label="Move ${esc(c.name)} up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button class="btn sm line" type="button" data-move-cat="${esc(c.id)}" data-move-dir="1" title="Move down" aria-label="Move ${esc(c.name)} down" ${idx === filtered.length - 1 ? 'disabled' : ''}>↓</button>
+            ` : ''}
+            <button class="btn sm line" type="button" data-edit-cat="${esc(c.id)}">Edit</button>
+            <button class="btn sm line" type="button" data-tog-cat="${esc(c.id)}" data-cat-act="${c.active ? '0' : '1'}">${c.active ? 'Hide' : 'Enable'}</button>
+            <button class="btn sm line" type="button" data-del-cat="${esc(c.id)}" ${lCount > 0 ? 'title="Reassign or remove listings before deleting"' : ''} style="${lCount > 0 ? 'opacity:.55' : 'color:#991b1b;border-color:#fecaca'}">Delete</button>
+          </div>
+        </div>`;
+      }).join('');
+    };
+
+    body.innerHTML = `
+      <div class="block-head row" style="margin-bottom:14px">
+        <div>
+          <h2 style="margin:0">Verified Service Categories</h2>
+          <p style="margin:2px 0 0;color:var(--muted)">Create, edit, reorder, hide, or remove categories such as Plumbing, Electrical, and HVAC shown across the portal.</p>
+        </div>
+        <div class="split-actions">
+          ${standalone ? '<button type="button" class="btn sm line" id="svOpenFullAdminBtn">Full Verified Services Admin →</button>' : ''}
+          <a class="btn sm line" href="#/services">Preview Portal ↗</a>
+        </div>
+      </div>
+
+      <div class="sv-kpis" style="margin-bottom:16px">
+        <div class="sv-kpi"><b>${allCats.length}</b><small>Total categories</small></div>
+        <div class="sv-kpi accent"><b>${activeCount}</b><small>Active on portal</small></div>
+        <div class="sv-kpi"><b>${hiddenCount}</b><small>Hidden / disabled</small></div>
+        <div class="sv-kpi"><b>${inUseCount}</b><small>With listings</small></div>
+      </div>
+
+      <div class="panel" style="margin-bottom:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <h3 style="margin:0">${editing ? `Edit Category: ${esc(editing.name)}` : 'Add New Service Category'}</h3>
+          ${editing ? '<button type="button" class="btn sm line" id="svCancelEditCat">Cancel editing</button>' : ''}
+        </div>
+        <form id="svAddCatForm" class="sv-form-grid">
+          <div class="sv-field">
+            <label for="svCatName">Category Name *</label>
+            <input id="svCatName" required minlength="2" maxlength="80" value="${esc(editing ? editing.name : '')}" placeholder="e.g. HVAC Systems, Plumbing, Electrical">
+          </div>
+          <div class="sv-field">
+            <label for="svCatIco">Icon Emoji</label>
+            <input id="svCatIco" value="${esc(editing ? (editing.ico || '🔧') : '🔧')}" maxlength="8">
+          </div>
+          <div class="sv-field">
+            <label for="svCatOrder">Display Order</label>
+            <input id="svCatOrder" type="number" min="1" max="999" value="${esc(editing ? (editing.sortOrder || 1) : (allCats.length + 1))}">
+          </div>
+          <div class="sv-field" style="justify-content:flex-end">
+            <label class="sv-check" style="padding:8px 0">
+              <input type="checkbox" id="svCatActive" ${!editing || editing.active ? 'checked' : ''}>
+              Active (visible on portal)
+            </label>
+          </div>
+          <div class="sv-field full">
+            <span style="font-size:12px;color:var(--muted);margin-bottom:4px;display:block">Quick icon pick</span>
+            <div class="sv-emoji-strip">
+              ${CAT_EMOJI_CHOICES.map(em => `<button type="button" class="sv-emoji-btn" data-pick-ico="${esc(em)}" aria-label="Use icon ${esc(em)}">${esc(em)}</button>`).join('')}
+            </div>
+          </div>
+          <div class="sv-field full">
+            <label for="svCatDesc">Short Description</label>
+            <input id="svCatDesc" maxlength="220" value="${esc(editing ? (editing.description || '') : '')}" placeholder="Services included under this category">
+          </div>
+          <div class="full" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button class="btn sm sun" type="submit">${editing ? 'Save Changes' : 'Add Category'}</button>
+            ${editing ? '<button class="btn sm line" type="button" id="svCancelEditCat2">Cancel</button>' : ''}
+          </div>
+        </form>
+
+        ${!editing ? `<div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <span style="font-size:12px;font-weight:600;color:var(--muted);display:block;margin-bottom:6px">Quick-add common trades</span>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${CAT_PRESETS.map((pr, i) => {
+              const slug = pr.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+              const exists = existingSlugs.has(slug) || existingNames.has(pr.name.toLowerCase());
+              return `<button type="button" class="btn sm line" data-preset-cat="${i}" ${exists ? 'disabled style="opacity:.6"' : ''}>${exists ? '✓ ' : '+ '}${esc(pr.ico)} ${esc(pr.name)}</button>`;
+            }).join('')}
+          </div>
+        </div>` : ''}
+      </div>
+
+      <div class="panel">
+        <div class="sv-filters" style="margin-bottom:12px">
+          <input type="search" id="svAdmCatSearch" value="${esc(adminCatSearch)}" placeholder="Filter categories by name, slug, or description…" style="flex:1;min-width:200px" autocomplete="off">
+          <select id="svAdmCatStatus" aria-label="Filter category status">
+            <option value="all" ${adminCatStatus === 'all' ? 'selected' : ''}>All statuses (${allCats.length})</option>
+            <option value="active" ${adminCatStatus === 'active' ? 'selected' : ''}>Active (${activeCount})</option>
+            <option value="hidden" ${adminCatStatus === 'hidden' ? 'selected' : ''}>Hidden (${hiddenCount})</option>
+          </select>
+          <span class="sv-filters-meta" id="svAdmCatMeta"></span>
+        </div>
+        <div class="sv-row-list" id="svAdmCatList"></div>
       </div>`;
+
+    renderListRows();
+
+    const openFullBtn = document.getElementById('svOpenFullAdminBtn');
+    if (openFullBtn) {
+      openFullBtn.addEventListener('click', () => {
+        adminStandaloneCats = false;
+        adminSubTab = 'overview';
+        const tabBtn = document.querySelector('#admTabs .tab[data-tab="services"]');
+        if (tabBtn) tabBtn.click();
+        else paintAdminServices(document.getElementById('svAdminRoot'));
+      });
+    }
+
+    const cancelEdit = () => {
+      editingCatId = null;
+      paintAdmCategories(body, standalone);
+    };
+    const c1 = document.getElementById('svCancelEditCat');
+    const c2 = document.getElementById('svCancelEditCat2');
+    if (c1) c1.addEventListener('click', cancelEdit);
+    if (c2) c2.addEventListener('click', cancelEdit);
+
+    body.querySelectorAll('[data-pick-ico]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const icoInput = document.getElementById('svCatIco');
+        if (icoInput) icoInput.value = btn.dataset.pickIco;
+      });
+    });
+
+    body.querySelectorAll('[data-preset-cat]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pr = CAT_PRESETS[Number(btn.dataset.presetCat)];
+        if (!pr) return;
+        btn.disabled = true;
+        try {
+          const res = await api('/api/services/admin/categories', {
+            method: 'POST',
+            body: { name: pr.name, ico: pr.ico, description: pr.description, active: true }
+          });
+          updateAfterCatMutation(res, `Added "${pr.name}" category!`);
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message, 'bad');
+        }
+      });
+    });
+
     document.getElementById('svAddCatForm').addEventListener('submit', async e => {
       e.preventDefault();
+      const payload = {
+        name: document.getElementById('svCatName').value.trim(),
+        ico: document.getElementById('svCatIco').value.trim() || '🔧',
+        description: document.getElementById('svCatDesc').value.trim(),
+        sortOrder: Number(document.getElementById('svCatOrder').value) || (allCats.length + 1),
+        active: document.getElementById('svCatActive').checked
+      };
+      if (editing) payload.id = editing.id;
       try {
-        await api('/api/services/admin/categories', {
-          method: 'POST',
-          body: {
-            name: document.getElementById('svCatName').value.trim(),
-            ico: document.getElementById('svCatIco').value.trim() || '🔧',
-            description: document.getElementById('svCatDesc').value.trim()
-          }
-        });
-        toast('Category created!', 'ok');
-        mountAdminServices();
+        const res = await api('/api/services/admin/categories', { method: 'POST', body: payload });
+        const msg = editing ? `Updated "${payload.name}" category.` : `Created "${payload.name}" category!`;
+        editingCatId = null;
+        updateAfterCatMutation(res, msg);
       } catch (err) { toast(err.message, 'bad'); }
     });
-    body.querySelectorAll('[data-tog-cat]').forEach(b => b.addEventListener('click', async () => {
-      try {
-        await api('/api/services/admin/categories', {
-          method: 'POST',
-          body: { id: b.dataset.togCat, active: b.dataset.catAct === '1' }
-        });
-        toast('Category updated.', 'ok');
-        mountAdminServices();
-      } catch (err) { toast(err.message, 'bad'); }
-    }));
+
+    const searchEl = document.getElementById('svAdmCatSearch');
+    const statusEl = document.getElementById('svAdmCatStatus');
+    searchEl.addEventListener('input', () => { adminCatSearch = searchEl.value; renderListRows(); });
+    statusEl.addEventListener('change', () => { adminCatStatus = statusEl.value; renderListRows(); });
+
+    const listEl = document.getElementById('svAdmCatList');
+    listEl.addEventListener('click', async e => {
+      if (e.target.id === 'svAdmCatResetFilter') {
+        adminCatSearch = '';
+        adminCatStatus = 'all';
+        searchEl.value = '';
+        statusEl.value = 'all';
+        renderListRows();
+        return;
+      }
+      const editBtn = e.target.closest('[data-edit-cat]');
+      if (editBtn) {
+        editingCatId = editBtn.dataset.editCat;
+        paintAdmCategories(body, standalone);
+        const inp = document.getElementById('svCatName');
+        if (inp) { inp.focus(); inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+        return;
+      }
+      const togBtn = e.target.closest('[data-tog-cat]');
+      if (togBtn) {
+        try {
+          const makeActive = togBtn.dataset.catAct === '1';
+          const res = await api('/api/services/admin/categories', {
+            method: 'POST',
+            body: { id: togBtn.dataset.togCat, active: makeActive }
+          });
+          updateAfterCatMutation(res, makeActive ? 'Category enabled.' : 'Category hidden from portal.');
+        } catch (err) { toast(err.message, 'bad'); }
+        return;
+      }
+      const moveBtn = e.target.closest('[data-move-cat]');
+      if (moveBtn) {
+        const id = moveBtn.dataset.moveCat;
+        const dir = Number(moveBtn.dataset.moveDir) || 0;
+        const ids = allCats.map(c => c.id);
+        const idx = ids.indexOf(id);
+        const swap = idx + dir;
+        if (idx < 0 || swap < 0 || swap >= ids.length) return;
+        [ids[idx], ids[swap]] = [ids[swap], ids[idx]];
+        try {
+          const res = await api('/api/services/admin/categories', {
+            method: 'POST',
+            body: { action: 'reorder', orderedIds: ids }
+          });
+          updateAfterCatMutation(res, 'Category order saved.');
+        } catch (err) { toast(err.message, 'bad'); }
+        return;
+      }
+      const delBtn = e.target.closest('[data-del-cat]');
+      if (delBtn) {
+        const cat = allCats.find(c => c.id === delBtn.dataset.delCat);
+        if (!cat) return;
+        if ((Number(cat.listingCount) || 0) > 0) {
+          toast(`Cannot delete "${cat.name}" while ${cat.listingCount} listing(s) use it. Hide it or reassign them first.`, 'bad');
+          return;
+        }
+        const confirmed = await confirmDeleteCategoryModal(cat);
+        if (!confirmed) return;
+        try {
+          const res = await api('/api/services/admin/categories/' + encodeURIComponent(cat.id), { method: 'DELETE' });
+          if (editingCatId === cat.id) editingCatId = null;
+          updateAfterCatMutation(res, `Deleted "${cat.name}" category.`);
+        } catch (err) { toast(err.message, 'bad'); }
+      }
+    });
   }
 
   function paintAdmReports(body) {
@@ -2508,21 +3302,29 @@ const MMServices = (function () {
 
   /* ================= ROUTE & ADMIN ENTRYPOINTS ================= */
   function renderRoute(path, params) {
-    const parts = path.split('/').filter(Boolean);
+    const mySeq = ++routeRenderSeq;
+    const parts = String(path || '').split('/').filter(Boolean);
+    const sub = (parts[1] || '').toLowerCase();
+    const arg = parts[2] ? safeDecode(parts[2]) : '';
+    const argLower = arg.toLowerCase();
     setTimeout(() => {
-      if (parts.length === 1) mountHome(params);
-      else if (parts[1] === 'providers') mountDirectory();
-      else if (parts[1] === 'item' && parts[2]) mountServiceDetail(decodeURIComponent(parts[2]));
-      else if (parts[1] === 'my') mountCustomerMy();
-      else if (parts[1] === 'provider' && parts[2] && PROVIDER_SUBVIEWS.has(parts[2])) mountProviderDashboard(parts[2]);
-      else if (parts[1] === 'provider' && parts[2]) mountProviderStorefront(decodeURIComponent(parts[2]));
-      else if (parts[1] === 'provider') mountProviderDashboard('overview');
-      else mountHome(params);
+      if (!isActiveRoute(mySeq)) return;
+      if (parts.length <= 1 || sub === 'browse' || sub === 'catalog') mountHome(params, mySeq);
+      else if (sub === 'providers' || sub === 'directory') mountDirectory(params, mySeq);
+      else if (sub === 'item' && arg) mountServiceDetail(arg, mySeq);
+      else if (sub === 'my') mountCustomerMy(mySeq);
+      else if (sub === 'register' || sub === 'apply' || sub === 'dashboard') mountProviderDashboard('overview', mySeq);
+      else if (sub === 'provider' && arg && PROVIDER_SUBVIEWS.has(argLower)) mountProviderDashboard(argLower, mySeq);
+      else if (sub === 'provider' && arg) mountProviderStorefront(arg, mySeq);
+      else if (sub === 'provider') mountProviderDashboard('overview', mySeq);
+      else mountHome(params, mySeq);
     }, 0);
     return `<div id="svRoot"><section class="wrap sv-wrap"><div class="panel"><p style="color:var(--muted);margin:0">Loading Verified Services Portal…</p></div></section></div>`;
   }
 
-  function renderAdminSection() {
+  function renderAdminSection(initialSubTab, opts) {
+    if (initialSubTab) adminSubTab = initialSubTab;
+    adminStandaloneCats = !!(opts && opts.standalone);
     setTimeout(mountAdminServices, 0);
     return `<div id="svAdminRoot"><div class="panel"><p style="color:var(--muted);margin:0">Loading Verified Services administration…</p></div></div>`;
   }

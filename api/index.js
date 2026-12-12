@@ -1,6 +1,6 @@
 // MorionMarket — Unified Vercel Serverless Function for Digital Products & Verified Services APIs.
-// Runs both backend modules in the same instance so auth sessions, private document vault,
-// media storage, and the shared notification inbox stay unified on Vercel deployments.
+// Supports both vercel.json rewrites (?__mm_prefix=...&__mm_path=...) and native catch-all routes
+// (/api/digital/[...path].js and /api/services/[...path].js).
 
 const { handleDigitalApi } = require('../digital-backend');
 const { handleServicesApi } = require('../services-backend');
@@ -22,7 +22,11 @@ function sendBadRequest(res) {
   res.end(JSON.stringify({ error: 'Bad request URL.' }));
 }
 
-function resolveRequestUrl(req) {
+function safeDecode(seg) {
+  try { return decodeURIComponent(seg); } catch (e) { return seg; }
+}
+
+function resolveRequestUrl(req, forcedPrefix) {
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost';
   const proto = req.headers['x-forwarded-proto'] === 'http' ? 'http' : 'https';
   const urlObj = new URL(req.url || '/', `${proto}://${host}`);
@@ -31,28 +35,40 @@ function resolveRequestUrl(req) {
     return { blocked: true };
   }
 
-  const prefix = urlObj.searchParams.get('__mm_prefix');
+  const prefix = forcedPrefix || urlObj.searchParams.get('__mm_prefix');
   let urlPath;
   if (prefix === 'digital' || prefix === 'services') {
-    const rawParts = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
-    const joined = rawParts.join('/').replace(/^\/+/, '');
-    urlPath = `/api/${prefix}/${decodeURIComponent(joined)}`;
+    const fromRewrite = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
+    const fromQuery = req.query && req.query.path
+      ? (Array.isArray(req.query.path) ? req.query.path : [req.query.path]).filter(Boolean)
+      : [];
+    const expectedBase = `/api/${prefix}/`;
+    if (fromRewrite.length) {
+      urlPath = expectedBase + safeDecode(fromRewrite.join('/').replace(/^\/+/, ''));
+    } else if (fromQuery.length) {
+      urlPath = expectedBase + fromQuery.map(s => safeDecode(String(s))).join('/').replace(/^\/+/, '');
+    } else if (urlObj.pathname.startsWith(expectedBase)) {
+      urlPath = safeDecode(urlObj.pathname);
+    } else {
+      urlPath = `/api/${prefix}`;
+    }
     urlObj.searchParams.delete('__mm_prefix');
     urlObj.searchParams.delete('__mm_path');
+    urlObj.searchParams.delete('path');
   } else {
-    urlPath = decodeURIComponent(urlObj.pathname);
+    urlPath = safeDecode(urlObj.pathname);
   }
   urlObj.searchParams.delete('__mm_block');
 
-  // Re-sync pathname on urlObj to match the decoded logical API route.
+  if (urlPath.length > 1) urlPath = urlPath.replace(/\/+$/, '');
   urlObj.pathname = urlPath;
   return { blocked: false, urlPath, urlObj };
 }
 
-async function handler(req, res) {
+async function handler(req, res, forcedPrefix) {
   let parsed;
   try {
-    parsed = resolveRequestUrl(req);
+    parsed = resolveRequestUrl(req, forcedPrefix);
   } catch (e) {
     return sendBadRequest(res);
   }
@@ -75,7 +91,6 @@ async function handler(req, res) {
   res.end(JSON.stringify({ error: 'API route not found.' }));
 }
 
-// Disable Vercel's default body parser so backend handles raw JSON streaming and size limits directly.
 handler.config = {
   api: {
     bodyParser: false

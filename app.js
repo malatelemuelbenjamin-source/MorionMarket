@@ -37,40 +37,52 @@ function renderHeader() {
 
 /* ---------- routing ---------- */
 function routeInfo() {
-  const raw = location.hash.replace(/^#\/?/, '');
-  const [path, qs] = raw.split('?');
-  return { path: path || '', params: new URLSearchParams(qs || '') };
+  const hasHash = location.hash && location.hash.length > 1;
+  if (hasHash) {
+    const raw = location.hash.replace(/^#\/?/, '');
+    const [rawPath, qs] = raw.split('?');
+    const path = (rawPath || '').replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, '');
+    return { path, params: new URLSearchParams(qs || ''), fromPathname: false };
+  }
+  const cleanPath = (location.pathname || '').replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, '');
+  const path = cleanPath && cleanPath.toLowerCase() !== 'index.html' ? cleanPath : '';
+  return { path, params: new URLSearchParams(location.search || ''), fromPathname: !!path };
 }
 
 function render() {
   if (window.__mmTimer) { clearInterval(window.__mmTimer); window.__mmTimer = null; }
   applyAccent();
   renderHeader();
-  const { path, params } = routeInfo();
+  const { path, params, fromPathname } = routeInfo();
+  if (fromPathname && path && typeof history.replaceState === 'function') {
+    const qs = params.toString();
+    history.replaceState(null, '', '/#/' + path + (qs ? '?' + qs : ''));
+  }
   const view = $('#view');
-  const parts = path.split('/');
+  const parts = path.split('/').filter(Boolean);
+  const head = (parts[0] || '').toLowerCase();
 
   if (path === '') view.innerHTML = viewHome();
-  else if (parts[0] === 'stores') view.innerHTML = viewStores(params);
-  else if (parts[0] === 'store' && parts[1]) view.innerHTML = viewStore(parts[1]);
-  else if (path === 'account') view.innerHTML = viewAccount();
-  else if (path === 'seller') view.innerHTML = viewSeller();
-  else if (path === 'rider') view.innerHTML = viewRider();
-  else if (path === 'drive') view.innerHTML = viewDrive();
-  else if (path === 'sakay') view.innerHTML = viewSakay();
-  else if (path === 'deliver') view.innerHTML = viewDeliver(params);
-  else if (parts[0] === 'digital') view.innerHTML = typeof MMDigital === 'object' ? MMDigital.renderRoute(path, params) : notFound();
-  else if (parts[0] === 'services') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
-  else if (path === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
-  else if (path === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
+  else if (head === 'stores') view.innerHTML = viewStores(params);
+  else if (head === 'store' && parts[1]) view.innerHTML = viewStore(parts[1]);
+  else if (head === 'account') view.innerHTML = viewAccount();
+  else if (head === 'seller') view.innerHTML = viewSeller();
+  else if (head === 'rider') view.innerHTML = viewRider();
+  else if (head === 'drive') view.innerHTML = viewDrive();
+  else if (head === 'sakay') view.innerHTML = viewSakay();
+  else if (head === 'deliver') view.innerHTML = viewDeliver(params);
+  else if (head === 'digital') view.innerHTML = typeof MMDigital === 'object' ? MMDigital.renderRoute(path, params) : notFound();
+  else if (head === 'services' || head === 'service') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
+  else if (head === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
+  else if (head === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
   else view.innerHTML = notFound();
 
   window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
-  if (path === 'stores') paintStores(params);
-  if (path === 'admin' && isAdmin() && typeof adminMounted === 'function') adminMounted();
-  if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(path) && typeof portalMounted === 'function') portalMounted();
+  if (head === 'stores') paintStores(params);
+  if (head === 'admin' && isAdmin() && typeof adminMounted === 'function') adminMounted();
+  if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(head) && typeof portalMounted === 'function') portalMounted();
   if (path === '') startCountdown();
-  if (parts[0] === 'store') attachReviewForm(parts[1]);
+  if (head === 'store') attachReviewForm(parts[1]);
   if (typeof mountMaps === 'function') mountMaps();
 }
 
@@ -171,6 +183,7 @@ function viewHome() {
       </div>
       <div class="hero-cta">
         <a class="btn sun" href="#/stores">Browse stores</a>
+        <a class="btn ghost" href="#/services">Browse services</a>
         <button class="btn ghost" data-sell="1">Create my storefront — ${peso(s.price)}/month</button>
       </div>
       <div class="stat-row">
@@ -889,6 +902,7 @@ nav.addEventListener('click', e => {
 });
 
 window.addEventListener('hashchange', render);
+window.addEventListener('popstate', render);
 
 (async function boot() {
   if (window.MMDB && MMDB.hasKeys()) {
@@ -901,8 +915,12 @@ window.addEventListener('hashchange', render);
     }
   }
   if (typeof MMDigital === 'object') {
-    await MMDigital.syncSession();
-    MMDigital.refreshNotificationCount();
+    try {
+      await MMDigital.syncSession();
+      MMDigital.refreshNotificationCount();
+    } catch (err) {
+      console.warn('Session sync:', err && err.message ? err.message : err);
+    }
   }
   renderHeader();
   render();

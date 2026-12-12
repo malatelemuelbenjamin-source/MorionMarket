@@ -58,11 +58,166 @@ const _fallbackSecrets = (!process.env.SESSION_SECRET || !process.env.DOWNLOAD_S
   ? loadOrCreateSecrets() : {};
 
 const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
-const SUPABASE_URL = 'https://ofetqprrcpomjnrhdfga.supabase.co';
+const DEFAULT_SUPABASE_URL = 'https://ofetqprrcpomjnrhdfga.supabase.co';
+const SUPABASE_URL = (() => {
+  const raw = String(process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '');
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? raw : DEFAULT_SUPABASE_URL;
+  } catch (e) {
+    return DEFAULT_SUPABASE_URL;
+  }
+})();
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9mZXRxcHJyY3BvbWpucmhkZmdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk5OTQsImV4cCI6MjExMjUzNTk5NH0.ZGCYASxnlLwSgqxQSr9y9sBO06KQ9kZ1EBJAFPg7Nrc';
+const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+const IS_EPHEMERAL_RUNTIME = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION);
 
 const SESSION_SECRET = process.env.SESSION_SECRET || _fallbackSecrets.session;
 const DOWNLOAD_SECRET = process.env.DOWNLOAD_SECRET || _fallbackSecrets.download;
+
+/* ---------- optional Supabase server-side persistence (for Vercel / serverless) ---------- */
+const REMOTE_CACHE_TTL_MS = 2000;
+let remoteFlushChain = Promise.resolve();
+let pendingRemoteWrites = 0;
+let remoteTableReady = true;
+let digitalLastHydratedAt = 0;
+let digitalHydratePromise = null;
+
+function hasRemoteStore() {
+  return !!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+}
+
+function getStorageMode() {
+  if (hasRemoteStore() && remoteTableReady) return 'supabase';
+  if (IS_EPHEMERAL_RUNTIME) return 'ephemeral';
+  return 'local_disk';
+}
+
+function remoteHeaders(extra) {
+  return {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: 'Bearer ' + SUPABASE_SERVICE_ROLE_KEY,
+    'Content-Type': 'application/json',
+    ...(extra || {})
+  };
+}
+
+async function remoteReadStore(storeKey) {
+  if (!hasRemoteStore()) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 7000);
+  try {
+    const endpoint = `${SUPABASE_URL}/rest/v1/portal_kv_store?store_key=eq.${encodeURIComponent(storeKey)}&select=payload,updated_at&limit=1`;
+    const res = await fetch(endpoint, {
+      method: 'GET',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      if (res.status === 404) remoteTableReady = false;
+      const msg = await res.text().catch(() => '');
+      if (msg.includes('portal_kv_store')) remoteTableReady = false;
+      return null;
+    }
+    remoteTableReady = true;
+    const rows = await res.json();
+    if (Array.isArray(rows) && rows[0] && rows[0].payload && typeof rows[0].payload === 'object') {
+      return rows[0].payload;
+    }
+    return null;
+  } catch (err) {
+    console.warn('[MorionMarket] Remote read skipped:', err && err.message);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function queueRemoteSave(storeKey, snapshotObj) {
+  if (!hasRemoteStore()) return;
+  let cloned;
+  try {
+    cloned = JSON.parse(JSON.stringify(snapshotObj));
+  } catch (e) {
+    return;
+  }
+  pendingRemoteWrites += 1;
+  remoteFlushChain = remoteFlushChain.then(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const endpoint = `${SUPABASE_URL}/rest/v1/portal_kv_store?on_conflict=store_key`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: remoteHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify([{
+          store_key: storeKey,
+          payload: cloned,
+          updated_at: new Date().toISOString()
+        }]),
+        signal: ctrl.signal
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        if (res.status === 404 || msg.includes('portal_kv_store')) remoteTableReady = false;
+        console.warn('[MorionMarket] Remote write failed:', res.status);
+      } else {
+        remoteTableReady = true;
+      }
+    } catch (err) {
+      console.warn('[MorionMarket] Remote write error:', err && err.message);
+    } finally {
+      clearTimeout(timer);
+      pendingRemoteWrites = Math.max(0, pendingRemoteWrites - 1);
+    }
+  });
+}
+
+function queueRemoteSyncServiceCategories(categories, deletedId) {
+  if (!hasRemoteStore() || !Array.isArray(categories)) return;
+  const rows = categories.map(c => ({
+    id: String(c.id || ''),
+    slug: String(c.slug || ''),
+    name: String(c.name || ''),
+    ico: String(c.ico || '🔧'),
+    description: String(c.description || ''),
+    active: c.active !== false,
+    sort_order: Math.max(1, Math.round(Number(c.sortOrder) || 99))
+  })).filter(r => r.id && r.slug && r.name);
+  pendingRemoteWrites += 1;
+  remoteFlushChain = remoteFlushChain.then(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6000);
+    try {
+      if (rows.length) {
+        await fetch(`${SUPABASE_URL}/rest/v1/service_categories?on_conflict=id`, {
+          method: 'POST',
+          headers: remoteHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
+          body: JSON.stringify(rows),
+          signal: ctrl.signal
+        });
+      }
+      if (deletedId) {
+        await fetch(`${SUPABASE_URL}/rest/v1/service_categories?id=eq.${encodeURIComponent(deletedId)}`, {
+          method: 'DELETE',
+          headers: remoteHeaders({ Prefer: 'return=minimal' }),
+          signal: ctrl.signal
+        });
+      }
+    } catch (err) {
+      // Relational mirror is best-effort; portal_kv_store remains the primary full snapshot.
+    } finally {
+      clearTimeout(timer);
+      pendingRemoteWrites = Math.max(0, pendingRemoteWrites - 1);
+    }
+  });
+}
+
+async function flushRemoteSaves() {
+  if (pendingRemoteWrites > 0) {
+    try { await remoteFlushChain; } catch (e) { /* logged above */ }
+  }
+}
 
 const MAX_PRODUCT_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_IMAGE_FILE_BYTES = 5 * 1024 * 1024;    // 5 MB
@@ -182,7 +337,7 @@ function loadDb() {
   return fresh;
 }
 
-function saveDb(dbObj) {
+function writeDbDiskOnly(dbObj) {
   ensureDirs();
   const payload = JSON.stringify(dbObj, null, 2);
   const tmp = DB_FILE + '.tmp.' + process.pid;
@@ -193,7 +348,39 @@ function saveDb(dbObj) {
   fs.renameSync(tmp, DB_FILE);
 }
 
-let db = loadDb();
+function saveDb(dbObj) {
+  writeDbDiskOnly(dbObj);
+  queueRemoteSave('digital_db', dbObj);
+}
+
+const db = loadDb();
+
+async function ensureDigitalHydrated(force) {
+  if (!hasRemoteStore()) return;
+  const now = Date.now();
+  if (!force && digitalLastHydratedAt && (now - digitalLastHydratedAt) < REMOTE_CACHE_TTL_MS) return;
+  if (digitalHydratePromise) return digitalHydratePromise;
+  digitalHydratePromise = (async () => {
+    const remote = await remoteReadStore('digital_db');
+    if (remote) {
+      const base = emptyDb();
+      const merged = {
+        ...base,
+        ...remote,
+        categories: Array.isArray(remote.categories) && remote.categories.length ? remote.categories : base.categories,
+        creditAccounts: remote.creditAccounts || {},
+        creditRequests: Array.isArray(remote.creditRequests) ? remote.creditRequests : [],
+        users: remote.users || {}
+      };
+      Object.assign(db, merged);
+      try { writeDbDiskOnly(db); } catch (e) { /* ignore */ }
+    }
+    digitalLastHydratedAt = Date.now();
+  })().finally(() => {
+    digitalHydratePromise = null;
+  });
+  return digitalHydratePromise;
+}
 
 /* ---------- helpers & security primitives ---------- */
 const nowIso = () => new Date().toISOString();
@@ -354,13 +541,20 @@ function clearSessionCookie(req, res) {
 
 function sendJson(res, status, data, extraHeaders) {
   const body = JSON.stringify(data);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-store',
-    ...(extraHeaders || {})
-  });
-  res.end(body);
+  const finish = () => {
+    if (res.writableEnded) return;
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+      ...(extraHeaders || {})
+    });
+    res.end(body);
+  };
+  if (pendingRemoteWrites > 0) {
+    return flushRemoteSaves().then(finish);
+  }
+  finish();
 }
 
 function verifyMutationOrigin(req) {
@@ -827,6 +1021,9 @@ function adminHasCredential() {
 async function handleDigitalApi(req, res, urlPath, urlObj) {
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
+  if (method !== 'OPTIONS' && !(method === 'GET' && urlPath.startsWith('/api/digital/media/'))) {
+    await ensureDigitalHydrated(method !== 'GET');
+  }
 
   // Media serving (validated thumbnails, previews, seller avatars — never vault files!)
   if (method === 'GET' && urlPath.startsWith('/api/digital/media/')) {
@@ -2249,7 +2446,13 @@ const shared = {
   storeMediaImage,
   deleteVaultFile,
   addSharedNotification,
-  adminHasCredential
+  adminHasCredential,
+  hasRemoteStore,
+  getStorageMode,
+  remoteReadStore,
+  queueRemoteSave,
+  queueRemoteSyncServiceCategories,
+  flushRemoteSaves
 };
 
 module.exports = { handleDigitalApi, shared };

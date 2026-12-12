@@ -1013,4 +1013,18 @@ create policy "service reports access" on public.service_reports for all using (
 drop policy if exists "service audit logs admin" on public.service_audit_logs;
 create policy "service audit logs admin" on public.service_audit_logs for select using (public.is_admin());
 
+-- ============================================================
+-- SERVER-SIDE PORTAL SNAPSHOT STORE (Permanent Vercel Storage)
+-- Locked down with RLS and zero public policies; accessed only
+-- by the server API using SUPABASE_SERVICE_ROLE_KEY.
+-- ============================================================
+create table if not exists public.portal_kv_store (
+  store_key text primary key,
+  payload jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.portal_kv_store enable row level security;
+
+
 

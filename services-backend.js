@@ -29,7 +29,12 @@ const {
   validateSafeBuffer,
   storeMediaImage,
   addSharedNotification,
-  adminHasCredential
+  adminHasCredential,
+  hasRemoteStore,
+  getStorageMode,
+  remoteReadStore,
+  queueRemoteSave,
+  queueRemoteSyncServiceCategories
 } = shared;
 
 const SRV_DB_FILE = path.resolve(DATA_DIR, 'services-db.json');
@@ -167,7 +172,7 @@ function loadSrvDb() {
   }
 }
 
-function saveSrvDb(dbObj) {
+function writeSrvDbDiskOnly(dbObj) {
   ensureDirs();
   dbObj.updatedAt = nowIso();
   const payload = JSON.stringify(dbObj, null, 2);
@@ -179,7 +184,60 @@ function saveSrvDb(dbObj) {
   fs.renameSync(tmp, SRV_DB_FILE);
 }
 
+function saveSrvDb(dbObj) {
+  writeSrvDbDiskOnly(dbObj);
+  queueRemoteSave('services_db', dbObj);
+}
+
 const sdb = loadSrvDb();
+
+const SRV_REMOTE_CACHE_TTL_MS = 2000;
+let srvLastHydratedAt = 0;
+let srvHydratePromise = null;
+
+async function ensureServicesHydrated(force) {
+  if (!hasRemoteStore()) return;
+  const now = Date.now();
+  if (!force && srvLastHydratedAt && (now - srvLastHydratedAt) < SRV_REMOTE_CACHE_TTL_MS) return;
+  if (srvHydratePromise) return srvHydratePromise;
+  srvHydratePromise = (async () => {
+    const remote = await remoteReadStore('services_db');
+    if (remote) {
+      const base = emptyServicesDb();
+      const merged = { ...base, ...remote };
+      if (!Array.isArray(merged.categories) || !merged.categories.length) {
+        merged.categories = base.categories;
+      }
+      Object.assign(sdb, merged);
+      try { writeSrvDbDiskOnly(sdb); } catch (e) { /* ignore */ }
+    }
+    srvLastHydratedAt = Date.now();
+  })().finally(() => {
+    srvHydratePromise = null;
+  });
+  return srvHydratePromise;
+}
+
+function makeCategorySlug(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64);
+}
+
+function enrichedCategoriesList() {
+  const totalMap = new Map();
+  const pubMap = new Map();
+  for (const s of sdb.services) {
+    totalMap.set(s.categoryId, (totalMap.get(s.categoryId) || 0) + 1);
+    if (s.status === 'published') pubMap.set(s.categoryId, (pubMap.get(s.categoryId) || 0) + 1);
+  }
+  return sdb.categories
+    .slice()
+    .sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99))
+    .map(c => ({
+      ...c,
+      listingCount: totalMap.get(c.id) || 0,
+      publishedCount: pubMap.get(c.id) || 0
+    }));
+}
 
 /* ---------- helpers ---------- */
 function safeExternalUrl(val) {
@@ -521,6 +579,7 @@ function hasCustomerInteracted(email, providerId) {
 
 /* ---------- main API handler ---------- */
 async function handleServicesApi(req, res, urlPath, urlObj) {
+  if (urlPath && urlPath.length > 1) urlPath = urlPath.replace(/\/+$/, '');
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
 
@@ -538,6 +597,8 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     if (method !== 'GET' && !verifyMutationOrigin(req)) {
       return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     }
+
+    await ensureServicesHydrated(method !== 'GET');
 
     /* ================= PRIVATE VERIFICATION DOCUMENT VAULT ================= */
     if (method === 'GET' && urlPath.startsWith('/api/services/private-doc/')) {
@@ -643,12 +704,43 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
           String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''));
       });
 
-      const spotlightProviders = approvedProviders
-        .map(publicProviderShape)
-        .sort((a, b) => (Number(b.featured) - Number(a.featured)) || (b.stats.ratingAvg - a.stats.ratingAvg) || (b.stats.publishedCount - a.stats.publishedCount))
-        .slice(0, 6);
+      const providerShapes = approvedProviders
+        .map(p => {
+          const shape = publicProviderShape(p);
+          shape.categoryNames = (shape.stats.categoryIds || [])
+            .map(cid => catMap.get(cid)?.name)
+            .filter(Boolean);
+          return shape;
+        })
+        .sort((a, b) => (Number(b.featured) - Number(a.featured)) || (b.stats.ratingAvg - a.stats.ratingAvg) || (b.stats.publishedCount - a.stats.publishedCount));
+
+      let matchingProviders = providerShapes.slice();
+      if (cat && cat !== 'all') {
+        matchingProviders = matchingProviders.filter(p => (p.stats.categoryIds || []).some(cid => cid === cat || catMap.get(cid)?.slug === cat));
+      }
+      if (town && town !== 'all') {
+        matchingProviders = matchingProviders.filter(p =>
+          String(p.municipality || '').toLowerCase() === town ||
+          (p.coverageAreas || []).some(a => a.toLowerCase() === town || a.toLowerCase().includes(town))
+        );
+      }
+      if (mobileOnly) {
+        matchingProviders = matchingProviders.filter(p => p.mobileService);
+      }
+      if (q) {
+        matchingProviders = matchingProviders.filter(p => {
+          const hay = [
+            p.displayName, p.fullName, p.description, p.municipality, p.barangay,
+            ...(p.coverageAreas || []), ...(p.credentials || []), ...(p.categoryNames || [])
+          ].join(' ').toLowerCase();
+          return hay.includes(q);
+        });
+      }
+
+      const spotlightProviders = matchingProviders.slice(0, 6);
 
       return sendJson(res, 200, {
+        storageMode: getStorageMode(),
         listingFeePhp: LISTING_FEE_PHP,
         creditPackages: SERVICE_CREDIT_PACKAGES,
         towns: MARINDUQUE_TOWNS,
@@ -656,6 +748,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         categories,
         services: items,
         spotlightProviders,
+        matchingProviders: matchingProviders.slice(0, 12),
         totals: {
           services: allPublished.length,
           providers: approvedProviders.length,
@@ -672,7 +765,12 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const mobileOnly = urlObj.searchParams.get('mobile') === '1';
       const sort = sanitizeStr(urlObj.searchParams.get('sort') || 'featured', 30);
 
-      let list = sdb.providers.filter(isApprovedProvider).map(publicProviderShape);
+      const catMap = mapById(sdb.categories);
+      let list = sdb.providers.filter(isApprovedProvider).map(p => {
+        const shape = publicProviderShape(p);
+        shape.categoryNames = (shape.stats.categoryIds || []).map(cid => catMap.get(cid)?.name).filter(Boolean);
+        return shape;
+      });
       if (town && town !== 'all') {
         list = list.filter(p =>
           p.municipality.toLowerCase() === town ||
@@ -680,14 +778,17 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         );
       }
       if (cat && cat !== 'all') {
-        list = list.filter(p => p.stats.categoryIds.includes(cat));
+        list = list.filter(p => p.stats.categoryIds.some(cid => cid === cat || catMap.get(cid)?.slug === cat));
       }
       if (mobileOnly) {
         list = list.filter(p => p.mobileService);
       }
       if (q) {
         list = list.filter(p => {
-          const hay = [p.displayName, p.fullName, p.description, p.municipality, p.barangay, ...p.coverageAreas, ...p.credentials].join(' ').toLowerCase();
+          const hay = [
+            p.displayName, p.fullName, p.description, p.municipality, p.barangay,
+            ...p.coverageAreas, ...p.credentials, ...(p.categoryNames || [])
+          ].join(' ').toLowerCase();
           return hay.includes(q);
         });
       }
@@ -698,6 +799,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         return (Number(b.featured) - Number(a.featured)) || (b.stats.ratingAvg - a.stats.ratingAvg) || (b.stats.publishedCount - a.stats.publishedCount);
       });
       return sendJson(res, 200, {
+        storageMode: getStorageMode(),
         providers: list,
         towns: MARINDUQUE_TOWNS,
         categories: sdb.categories.filter(c => c.active).sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99)),
@@ -1836,6 +1938,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
           };
         });
         return sendJson(res, 200, {
+          storageMode: getStorageMode(),
           adminClaimed: adminHasCredential(),
           listingFeePhp: LISTING_FEE_PHP,
           creditPackages: SERVICE_CREDIT_PACKAGES,
@@ -1859,7 +1962,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
           },
           providers,
           services,
-          categories: sdb.categories.slice().sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99)),
+          categories: enrichedCategoriesList(),
           creditRequests: sdb.creditRequests.slice(0, 150),
           creditTransactions: sdb.creditTransactions.slice(0, 200),
           reports: sdb.reports.slice(0, 150),
@@ -2179,26 +2282,86 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         return sendJson(res, 200, { request: cr });
       }
 
+      if (method === 'GET' && urlPath === '/api/services/admin/categories') {
+        return sendJson(res, 200, {
+          storageMode: getStorageMode(),
+          categories: enrichedCategoriesList()
+        });
+      }
+
       if (method === 'POST' && urlPath === '/api/services/admin/categories') {
-        const body = await readJsonBody(req, 16 * 1024);
+        const body = await readJsonBody(req, 64 * 1024);
+
+        if (body.action === 'reorder' && Array.isArray(body.orderedIds)) {
+          const orderMap = new Map();
+          let rank = 1;
+          for (const rawId of body.orderedIds) {
+            const cid = sanitizeStr(rawId, 80);
+            if (cid && !orderMap.has(cid)) orderMap.set(cid, rank++);
+          }
+          sdb.categories.forEach(c => {
+            if (orderMap.has(c.id)) c.sortOrder = orderMap.get(c.id);
+            else c.sortOrder = rank++;
+          });
+          addSrvAudit(user.email, 'reorder_categories', 'category', 'all', 'Updated service category display order', {});
+          saveSrvDb(sdb);
+          queueRemoteSyncServiceCategories(sdb.categories);
+          return sendJson(res, 200, { storageMode: getStorageMode(), categories: enrichedCategoriesList() });
+        }
+
+        if (body.action === 'restore_snapshot' && Array.isArray(body.categories) && getStorageMode() === 'ephemeral') {
+          const cleaned = [];
+          const seenIds = new Set();
+          const seenSlugs = new Set();
+          for (const item of body.categories.slice(0, 100)) {
+            if (!item || typeof item !== 'object') continue;
+            const name = sanitizeStr(item.name, 80);
+            const slug = makeCategorySlug(item.slug || name);
+            const id = sanitizeStr(item.id, 80) || makeId('srv_cat');
+            if (name.length < 2 || !slug || seenIds.has(id) || seenSlugs.has(slug)) continue;
+            seenIds.add(id);
+            seenSlugs.add(slug);
+            cleaned.push({
+              id,
+              slug,
+              name,
+              ico: sanitizeStr(item.ico || '🔧', 8) || '🔧',
+              description: sanitizeStr(item.description || '', 220),
+              active: item.active !== false,
+              sortOrder: Math.max(1, Math.min(999, Math.round(Number(item.sortOrder) || (cleaned.length + 1))))
+            });
+          }
+          if (cleaned.length) {
+            sdb.categories = cleaned;
+            saveSrvDb(sdb);
+          }
+          return sendJson(res, 200, { storageMode: getStorageMode(), categories: enrichedCategoriesList() });
+        }
+
         if (body.id) {
           const cat = sdb.categories.find(c => c.id === body.id);
           if (!cat) return sendJson(res, 404, { error: 'Category not found.' });
           if (body.name !== undefined) {
             const nm = sanitizeStr(body.name, 80);
-            if (nm.length < 2) return sendJson(res, 400, { error: 'Category name is too short.' });
+            if (nm.length < 2) return sendJson(res, 400, { error: 'Category name must be at least 2 characters.' });
+            const nextSlug = makeCategorySlug(nm);
+            if (!nextSlug) return sendJson(res, 400, { error: 'Category name must include letters or numbers.' });
+            if (sdb.categories.some(c => c.id !== cat.id && c.slug === nextSlug)) {
+              return sendJson(res, 409, { error: 'Another service category already uses that name.' });
+            }
             cat.name = nm;
-            cat.slug = nm.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            cat.slug = nextSlug;
           }
-          if (body.ico !== undefined) cat.ico = sanitizeStr(body.ico || '🔧', 8);
+          if (body.ico !== undefined) cat.ico = sanitizeStr(body.ico || '🔧', 8) || '🔧';
           if (body.description !== undefined) cat.description = sanitizeStr(body.description, 220);
           if (body.active !== undefined) cat.active = !!body.active;
           if (body.sortOrder !== undefined) cat.sortOrder = Math.max(1, Math.min(999, Math.round(Number(body.sortOrder) || cat.sortOrder)));
-          addSrvAudit(user.email, 'update_category', 'category', cat.id, `${cat.name} (active=${cat.active})`, {});
+          addSrvAudit(user.email, 'update_category', 'category', cat.id, `${cat.name} (active=${cat.active}, order=${cat.sortOrder})`, {});
         } else {
           const name = sanitizeStr(body.name, 80);
           if (name.length < 2) return sendJson(res, 400, { error: 'Category name is required.' });
-          const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+          const slug = makeCategorySlug(name);
+          if (!slug) return sendJson(res, 400, { error: 'Category name must include letters or numbers.' });
           if (sdb.categories.some(c => c.slug === slug)) {
             return sendJson(res, 409, { error: 'A service category with that name already exists.' });
           }
@@ -2206,16 +2369,35 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
             id: makeId('srv_cat'),
             slug,
             name,
-            ico: sanitizeStr(body.ico || '🔧', 8),
+            ico: sanitizeStr(body.ico || '🔧', 8) || '🔧',
             description: sanitizeStr(body.description || '', 220),
-            active: true,
-            sortOrder: Math.max(1, Number(body.sortOrder) || sdb.categories.length + 1)
+            active: body.active === undefined ? true : !!body.active,
+            sortOrder: Math.max(1, Math.min(999, Math.round(Number(body.sortOrder) || (sdb.categories.length + 1))))
           };
           sdb.categories.push(cat);
           addSrvAudit(user.email, 'create_category', 'category', cat.id, name, {});
         }
         saveSrvDb(sdb);
-        return sendJson(res, 200, { categories: sdb.categories.slice().sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99)) });
+        queueRemoteSyncServiceCategories(sdb.categories);
+        return sendJson(res, 200, { storageMode: getStorageMode(), categories: enrichedCategoriesList() });
+      }
+
+      if (method === 'DELETE' && urlPath.startsWith('/api/services/admin/categories/')) {
+        const catId = decodeURIComponent(urlPath.slice('/api/services/admin/categories/'.length));
+        const idx = sdb.categories.findIndex(c => c.id === catId);
+        if (idx < 0) return sendJson(res, 404, { error: 'Category not found.' });
+        const cat = sdb.categories[idx];
+        const attached = sdb.services.filter(s => s.categoryId === catId).length;
+        if (attached > 0) {
+          return sendJson(res, 409, {
+            error: `Cannot delete "${cat.name}" because ${attached} service ${attached === 1 ? 'listing uses' : 'listings use'} it. Disable it or reassign those listings first.`
+          });
+        }
+        sdb.categories.splice(idx, 1);
+        addSrvAudit(user.email, 'delete_category', 'category', cat.id, cat.name, {});
+        saveSrvDb(sdb);
+        queueRemoteSyncServiceCategories(sdb.categories, cat.id);
+        return sendJson(res, 200, { storageMode: getStorageMode(), categories: enrichedCategoriesList() });
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/services/admin/reports/')) {

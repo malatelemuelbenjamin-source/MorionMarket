@@ -24,6 +24,7 @@ function viewAdmin() {
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
       <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
+      <button class="tab" data-tab="service_categories">Service Categories <span id="srvCatCount"></span></button>
       <button class="tab" data-tab="design">Site design</button>
       <button class="tab" data-tab="people">People &amp; reviews</button>
     </div>
@@ -49,7 +50,8 @@ function paintAdmin() {
     : adminTab === 'stores' ? admStores()
     : adminTab === 'ops' ? admOps()
     : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
-    : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection() : '<div class="panel">Verified Services module unavailable.</div>')
+    : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')
+    : adminTab === 'service_categories' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('categories', { standalone: true }) : '<div class="panel">Service Categories module unavailable.</div>')
     : adminTab === 'design' ? admDesign()
     : admPeople();
   if (adminTab === 'design') attachDesignForm();
