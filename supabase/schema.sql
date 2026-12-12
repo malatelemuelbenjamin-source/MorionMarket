@@ -694,3 +694,323 @@ create policy "digital notifications access" on public.digital_notifications for
 drop policy if exists "digital audit logs admin" on public.digital_audit_logs;
 create policy "digital audit logs admin" on public.digital_audit_logs for select using (public.is_admin());
 
+-- ============================================================
+-- VERIFIED SERVICES PORTAL (Additive, backward-compatible)
+-- ============================================================
+
+create table if not exists public.service_categories (
+  id text primary key,
+  slug text unique not null,
+  name text not null,
+  ico text default '🔧',
+  description text default '',
+  active boolean not null default true,
+  sort_order integer not null default 99,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.service_providers (
+  id text primary key,
+  email text unique not null,
+  full_name text not null,
+  business_name text default '',
+  account_type text not null default 'individual',
+  contact_number text not null,
+  show_email boolean not null default false,
+  description text not null,
+  province text not null default 'Marinduque',
+  municipality text not null,
+  barangay text default '',
+  address_detail text default '',
+  coverage_areas jsonb not null default '[]'::jsonb,
+  mobile_service boolean not null default false,
+  credentials jsonb not null default '[]'::jsonb,
+  years_experience integer not null default 0,
+  logo_url text default '',
+  banner_url text default '',
+  status text not null default 'pending'
+    check (status in ('pending','under_review','approved','rejected','additional_info_required','suspended')),
+  review_reason text default '',
+  featured boolean not null default false,
+  verified_at timestamptz,
+  history jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.service_private_docs (
+  id text primary key,
+  provider_id text references public.service_providers(id) on delete cascade,
+  owner_email text not null,
+  label text not null default 'Supporting Document',
+  file_name text not null,
+  content_type text not null,
+  size_bytes integer not null,
+  sha256 text not null,
+  storage_key text not null,
+  uploaded_at timestamptz not null default now()
+);
+
+create table if not exists public.service_credit_accounts (
+  id text primary key,
+  provider_id text unique not null references public.service_providers(id) on delete cascade,
+  email text not null,
+  available integer not null default 0 check (available >= 0),
+  reserved integer not null default 0 check (reserved >= 0),
+  used integer not null default 0 check (used >= 0),
+  total_granted integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.service_credit_requests (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  email text not null,
+  credits integer not null check (credits > 0),
+  amount_php integer not null check (amount_php > 0),
+  reference_no text default '',
+  note text default '',
+  status text not null default 'pending' check (status in ('pending','fulfilled','declined')),
+  admin_note text default '',
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+
+create table if not exists public.service_listings (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  category_id text not null references public.service_categories(id),
+  title text not null,
+  description text not null,
+  price_type text not null default 'fixed' check (price_type in ('fixed','starting','range','negotiable')),
+  price_min numeric(12,2) not null default 0,
+  price_max numeric(12,2) not null default 0,
+  images jsonb not null default '[]'::jsonb,
+  portfolio jsonb not null default '[]'::jsonb,
+  province text not null default 'Marinduque',
+  municipality text not null default '',
+  coverage_areas jsonb not null default '[]'::jsonb,
+  mobile_service boolean not null default false,
+  schedule text default '',
+  contact_info text default '',
+  requirements text default '',
+  warranty text default '',
+  credentials jsonb not null default '[]'::jsonb,
+  status text not null default 'draft'
+    check (status in ('draft','submitted','pending_review','revision_required','approved','published','rejected','suspended','archived')),
+  credit_state text not null default 'none' check (credit_state in ('none','reserved','consumed','released')),
+  featured boolean not null default false,
+  views integer not null default 0,
+  review_reason text default '',
+  review_checklist jsonb not null default '[]'::jsonb,
+  history jsonb not null default '[]'::jsonb,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.service_credit_transactions (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  email text not null,
+  type text not null check (type in ('grant','adjustment','reserve','consume','release')),
+  credits integer not null,
+  php_value integer not null default 0,
+  balance_available integer not null default 0,
+  balance_reserved integer not null default 0,
+  balance_used integer not null default 0,
+  service_id text references public.service_listings(id) on delete set null,
+  request_id text references public.service_credit_requests(id) on delete set null,
+  reference_no text default '',
+  reason text default '',
+  actor_email text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.service_portfolios (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  title text not null,
+  description text default '',
+  location text default '',
+  completed_date text default '',
+  image_url text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.service_inquiries (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  service_id text references public.service_listings(id) on delete set null,
+  service_title text default '',
+  customer_email text not null,
+  customer_name text not null,
+  contact_number text default '',
+  location text default '',
+  preferred_date text default '',
+  message text not null,
+  status text not null default 'new' check (status in ('new','replied','closed')),
+  provider_reply text default '',
+  replied_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.service_quotes (
+  id text primary key,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  service_id text references public.service_listings(id) on delete set null,
+  service_title text default '',
+  customer_email text not null,
+  customer_name text not null,
+  contact_number text default '',
+  municipality text not null,
+  barangay text default '',
+  preferred_schedule text default '',
+  budget_note text default '',
+  project_details text not null,
+  status text not null default 'pending' check (status in ('pending','quoted','accepted','declined','completed')),
+  quoted_amount numeric(12,2),
+  provider_note text default '',
+  responded_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.service_reviews (
+  id text primary key,
+  service_id text not null references public.service_listings(id) on delete cascade,
+  provider_id text not null references public.service_providers(id) on delete cascade,
+  reviewer_email text not null,
+  reviewer_name text not null,
+  rating integer not null check (rating between 1 and 5),
+  comment text not null,
+  verified_client boolean not null default false,
+  hidden boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (service_id, reviewer_email)
+);
+
+create table if not exists public.service_reports (
+  id text primary key,
+  reporter_email text not null,
+  reporter_name text default '',
+  target_type text not null,
+  target_id text default '',
+  target_title text default '',
+  reason text not null,
+  details text not null,
+  status text not null default 'open' check (status in ('open','reviewing','resolved','dismissed')),
+  admin_note text default '',
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz
+);
+
+create table if not exists public.service_audit_logs (
+  id text primary key,
+  actor_email text not null,
+  action text not null,
+  target_type text not null,
+  target_id text not null,
+  reason text default '',
+  meta jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_service_providers_status on public.service_providers(status);
+create index if not exists idx_service_providers_municipality on public.service_providers(municipality);
+create index if not exists idx_service_listings_status_cat on public.service_listings(status, category_id);
+create index if not exists idx_service_listings_provider on public.service_listings(provider_id);
+create index if not exists idx_service_credit_tx_provider on public.service_credit_transactions(provider_id, created_at desc);
+create index if not exists idx_service_inquiries_provider on public.service_inquiries(provider_id, created_at desc);
+create index if not exists idx_service_quotes_provider on public.service_quotes(provider_id, created_at desc);
+create index if not exists idx_service_reviews_service on public.service_reviews(service_id);
+
+alter table public.service_categories enable row level security;
+alter table public.service_providers enable row level security;
+alter table public.service_private_docs enable row level security;
+alter table public.service_credit_accounts enable row level security;
+alter table public.service_credit_requests enable row level security;
+alter table public.service_listings enable row level security;
+alter table public.service_credit_transactions enable row level security;
+alter table public.service_portfolios enable row level security;
+alter table public.service_inquiries enable row level security;
+alter table public.service_quotes enable row level security;
+alter table public.service_reviews enable row level security;
+alter table public.service_reports enable row level security;
+alter table public.service_audit_logs enable row level security;
+
+drop policy if exists "service categories read" on public.service_categories;
+create policy "service categories read" on public.service_categories for select using (active = true or public.is_admin());
+drop policy if exists "service categories admin" on public.service_categories;
+create policy "service categories admin" on public.service_categories for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "service providers read" on public.service_providers;
+create policy "service providers read" on public.service_providers for select using (status = 'approved' or email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "service providers write" on public.service_providers;
+create policy "service providers write" on public.service_providers for all using (email = auth.jwt() ->> 'email' or public.is_admin()) with check (email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "service private docs restricted" on public.service_private_docs;
+create policy "service private docs restricted" on public.service_private_docs for all using (owner_email = auth.jwt() ->> 'email' or public.is_admin()) with check (owner_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "service credits owner or admin" on public.service_credit_accounts;
+create policy "service credits owner or admin" on public.service_credit_accounts for select using (email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "service credit tx owner or admin" on public.service_credit_transactions;
+create policy "service credit tx owner or admin" on public.service_credit_transactions for select using (email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "service credit req owner or admin" on public.service_credit_requests;
+create policy "service credit req owner or admin" on public.service_credit_requests for all using (email = auth.jwt() ->> 'email' or public.is_admin()) with check (email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "service listings read" on public.service_listings;
+create policy "service listings read" on public.service_listings for select using (
+  (status = 'published' and exists (select 1 from public.service_providers p where p.id = provider_id and p.status = 'approved'))
+  or exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+);
+drop policy if exists "service listings write" on public.service_listings;
+create policy "service listings write" on public.service_listings for all using (
+  exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+) with check (
+  exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+);
+
+drop policy if exists "service portfolios read" on public.service_portfolios;
+create policy "service portfolios read" on public.service_portfolios for select using (
+  exists (select 1 from public.service_providers p where p.id = provider_id and (p.status = 'approved' or p.email = auth.jwt() ->> 'email'))
+  or public.is_admin()
+);
+
+drop policy if exists "service inquiries access" on public.service_inquiries;
+create policy "service inquiries access" on public.service_inquiries for all using (
+  customer_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+) with check (
+  customer_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+);
+
+drop policy if exists "service quotes access" on public.service_quotes;
+create policy "service quotes access" on public.service_quotes for all using (
+  customer_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+) with check (
+  customer_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.service_providers p where p.id = provider_id and p.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+);
+
+drop policy if exists "service reviews read" on public.service_reviews;
+create policy "service reviews read" on public.service_reviews for select using (hidden = false or public.is_admin());
+drop policy if exists "service reviews insert" on public.service_reviews;
+create policy "service reviews insert" on public.service_reviews for insert with check (reviewer_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "service reports access" on public.service_reports;
+create policy "service reports access" on public.service_reports for all using (reporter_email = auth.jwt() ->> 'email' or public.is_admin()) with check (reporter_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "service audit logs admin" on public.service_audit_logs;
+create policy "service audit logs admin" on public.service_audit_logs for select using (public.is_admin());
+
+

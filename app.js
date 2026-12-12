@@ -60,6 +60,7 @@ function render() {
   else if (path === 'sakay') view.innerHTML = viewSakay();
   else if (path === 'deliver') view.innerHTML = viewDeliver(params);
   else if (parts[0] === 'digital') view.innerHTML = typeof MMDigital === 'object' ? MMDigital.renderRoute(path, params) : notFound();
+  else if (parts[0] === 'services') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
   else if (path === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
   else if (path === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
   else view.innerHTML = notFound();
@@ -612,6 +613,17 @@ function viewAccount() {
         <a class="btn sm" href="#/digital/library">My Digital Library &amp; Downloads</a>
         <a class="btn sm sun" href="#/digital/seller">Digital Seller Studio</a>
         <a class="btn sm line" href="#/digital">Browse Digital Products</a>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="block-head row" style="margin-bottom:10px">
+        <div><h2 style="margin:0">Verified Services Portal</h2><p>Track service inquiries &amp; quotes, or register free as a verified local service provider (₱10/listing · no monthly fee).</p></div>
+      </div>
+      <div class="split-actions">
+        <a class="btn sm" href="#/services/my">My Inquiries &amp; Quotes</a>
+        <a class="btn sm sun" href="#/services/provider">Service Provider Dashboard</a>
+        <a class="btn sm line" href="#/services">Browse Verified Services</a>
       </div>
     </div>
   </section>`;

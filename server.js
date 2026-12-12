@@ -7,6 +7,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { handleDigitalApi } = require('./digital-backend');
+const { handleServicesApi } = require('./services-backend');
 
 const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
@@ -15,6 +16,7 @@ const HOST = '0.0.0.0';
 const PRIVATE_PATHS = new Set([
   '/server.js',
   '/digital-backend.js',
+  '/services-backend.js',
   '/package.json',
   '/package-lock.json',
   '/vercel.json'
@@ -59,10 +61,13 @@ const server = http.createServer((req, res) => {
   if (urlPath.startsWith('/api/digital/')) {
     return handleDigitalApi(req, res, urlPath, urlObj);
   }
+  if (urlPath.startsWith('/api/services/')) {
+    return handleServicesApi(req, res, urlPath, urlObj);
+  }
 
-  // Block hidden files, vault/data directories, and backend scripts.
+  // Block hidden files, vault/data directories, serverless handlers, and backend scripts.
   const segments = urlPath.split('/').filter(Boolean);
-  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || PRIVATE_PATHS.has(urlPath)) {
+  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || segments[0] === 'api' || PRIVATE_PATHS.has(urlPath)) {
     return send(res, 403, 'Forbidden');
   }
 

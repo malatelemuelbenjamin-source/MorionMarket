@@ -5,22 +5,64 @@
 // orders, reviews, reports, notifications, analytics, and audit logs.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ROOT = __dirname;
-const DATA_DIR = path.resolve(ROOT, '.mm_data');
+
+function resolveDataDir() {
+  if (process.env.MM_DATA_DIR) return path.resolve(process.env.MM_DATA_DIR);
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION) {
+    return path.resolve(os.tmpdir(), 'morionmarket_data');
+  }
+  const localDir = path.resolve(ROOT, '.mm_data');
+  try {
+    if (!fs.existsSync(localDir)) fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+    fs.accessSync(localDir, fs.constants.W_OK);
+    return localDir;
+  } catch (e) {
+    return path.resolve(os.tmpdir(), 'morionmarket_data');
+  }
+}
+
+const DATA_DIR = resolveDataDir();
 const VAULT_DIR = path.resolve(DATA_DIR, 'vault');
 const MEDIA_DIR = path.resolve(DATA_DIR, 'media');
 const DB_FILE = path.resolve(DATA_DIR, 'digital-db.json');
 const DB_BACKUP = path.resolve(DATA_DIR, 'digital-db.bak.json');
+const SECRETS_FILE = path.resolve(DATA_DIR, '.mm_secrets.json');
+
+function loadOrCreateSecrets() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    if (fs.existsSync(SECRETS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(SECRETS_FILE, 'utf8'));
+      if (parsed && parsed.session && parsed.download) return parsed;
+    }
+    const created = {
+      session: crypto.randomBytes(32).toString('hex'),
+      download: crypto.randomBytes(32).toString('hex')
+    };
+    fs.writeFileSync(SECRETS_FILE, JSON.stringify(created), { encoding: 'utf8', mode: 0o600 });
+    return created;
+  } catch (e) {
+    return {
+      session: crypto.randomBytes(32).toString('hex'),
+      download: crypto.randomBytes(32).toString('hex')
+    };
+  }
+}
+
+const _fallbackSecrets = (!process.env.SESSION_SECRET || !process.env.DOWNLOAD_SECRET)
+  ? loadOrCreateSecrets() : {};
 
 const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
 const SUPABASE_URL = 'https://ofetqprrcpomjnrhdfga.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9mZXRxcHJyY3BvbWpucmhkZmdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk5OTQsImV4cCI6MjExMjUzNTk5NH0.ZGCYASxnlLwSgqxQSr9y9sBO06KQ9kZ1EBJAFPg7Nrc';
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const DOWNLOAD_SECRET = process.env.DOWNLOAD_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET = process.env.SESSION_SECRET || _fallbackSecrets.session;
+const DOWNLOAD_SECRET = process.env.DOWNLOAD_SECRET || _fallbackSecrets.download;
 
 const MAX_PRODUCT_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 const MAX_IMAGE_FILE_BYTES = 5 * 1024 * 1024;    // 5 MB
@@ -228,6 +270,26 @@ function clientIp(req) {
 
 /* ---------- request body & cookie parsing ---------- */
 function readJsonBody(req, maxBytes = 38 * 1024 * 1024) {
+  // Support serverless runtimes that pre-parse req.body before invoking the handler.
+  if (req.body !== undefined && req.body !== null) {
+    if (typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+      const size = Buffer.byteLength(JSON.stringify(req.body), 'utf8');
+      if (size > maxBytes) {
+        return Promise.reject(Object.assign(new Error('Request payload too large.'), { statusCode: 413 }));
+      }
+      return Promise.resolve(req.body);
+    }
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body), 'utf8');
+    if (raw.length > maxBytes) {
+      return Promise.reject(Object.assign(new Error('Request payload too large.'), { statusCode: 413 }));
+    }
+    if (!raw.length) return Promise.resolve({});
+    try {
+      return Promise.resolve(JSON.parse(raw.toString('utf8')));
+    } catch (e) {
+      return Promise.reject(Object.assign(new Error('Invalid JSON payload.'), { statusCode: 400 }));
+    }
+  }
   return new Promise((resolve, reject) => {
     let total = 0;
     const chunks = [];
@@ -2158,4 +2220,37 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
   }
 }
 
-module.exports = { handleDigitalApi };
+function addSharedNotification(recipientEmail, audience, type, title, message, refType, refId, dedupeKey) {
+  addNotification(recipientEmail, audience, type, title, message, refType, refId, dedupeKey);
+  saveDb(db);
+}
+
+const shared = {
+  DATA_DIR,
+  VAULT_DIR,
+  MEDIA_DIR,
+  ADMIN_EMAIL,
+  CREDIT_PACKAGES,
+  BLOCKED_EXTS,
+  nowIso,
+  todayDate,
+  normEmail,
+  isAdminEmail,
+  makeId,
+  sanitizeStr,
+  checkRateLimit,
+  clientIp,
+  readJsonBody,
+  sendJson,
+  verifyMutationOrigin,
+  getSessionUser,
+  decodeBase64Payload,
+  validateSafeBuffer,
+  storeMediaImage,
+  deleteVaultFile,
+  addSharedNotification,
+  adminHasCredential
+};
+
+module.exports = { handleDigitalApi, shared };
+

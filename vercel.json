@@ -6,6 +6,23 @@
   "outputDirectory": ".",
   "cleanUrls": true,
   "trailingSlash": false,
+  "functions": {
+    "api/index.js": {
+      "maxDuration": 30,
+      "includeFiles": "{digital-backend.js,services-backend.js}"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/digital/:path*", "destination": "/api/index?__mm_prefix=digital&__mm_path=:path*" },
+    { "source": "/api/services/:path*", "destination": "/api/index?__mm_prefix=services&__mm_path=:path*" },
+    { "source": "/server.js", "destination": "/api/index?__mm_block=1" },
+    { "source": "/digital-backend.js", "destination": "/api/index?__mm_block=1" },
+    { "source": "/services-backend.js", "destination": "/api/index?__mm_block=1" },
+    { "source": "/package.json", "destination": "/api/index?__mm_block=1" },
+    { "source": "/package-lock.json", "destination": "/api/index?__mm_block=1" },
+    { "source": "/supabase/:path*", "destination": "/api/index?__mm_block=1" },
+    { "source": "/((?!api/|.*\\..*).*)", "destination": "/index.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

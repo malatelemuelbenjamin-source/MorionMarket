@@ -2976,6 +2976,8 @@ const MMDigital = (function () {
   }
 
   return {
+    getToken: () => sessionToken,
+    getUser: () => sessionUser,
     syncSession,
     onAuthSuccess,
     onSignOut,
