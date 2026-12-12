@@ -98,9 +98,12 @@ window.MMDB = (function () {
 
     if (settings && settings[0] && settings[0].data) {
       const site = { ...state.site, ...settings[0].data };
-      // The first database copy used ₱99. Move it to the new rates.
-      if (Number(site.price) === 99) site.price = 200;
-      if (!site.riderPrice) site.riderPrice = 100;
+      // Updated rates: store ₱199, rider and COM Sakay ₱99. Migrate legacy defaults automatically.
+      if (!site.price || Number(site.price) === 200 || Number(site.price) === 99) site.price = 199;
+      if (!site.riderPrice || Number(site.riderPrice) === 100) site.riderPrice = 99;
+      if (site.promo === 'Store owners pay ₱200 a month for a storefront. COM Rider and COM Sakay drivers pay ₱100 a month.') {
+        site.promo = 'Store owners pay ₱199 a month for a storefront. COM Rider and COM Sakay drivers pay ₱99 a month.';
+      }
       state.site = site;
     }
     state.stores = stores.map(s => mapStore(s, products, reviews));

@@ -3,8 +3,8 @@
 A low-budget marketplace for **Marinduque**. Six towns, local stalls, home cooks, bakeries, hardware shops and services.
 
 - Buyers join free and save their favorite suki.
-- A store owner or an online shop owner pays **₱200 a month** to create a storefront.
-- A **COM Rider** and a **COM Sakay** driver register for **₱100 a month**.
+- A store owner or an online shop owner pays **₱199 a month** to create a storefront.
+- A **COM Rider** and a **COM Sakay** driver register for **₱99 a month**.
 - **COM Rider** delivers market orders around the town.
 - **COM Sakay** books tricycle, habal-habal and van rides between towns.
 - One hidden admin dashboard owns the marketplace.
@@ -40,12 +40,12 @@ Built as a static site (HTML, CSS, plain JavaScript) with **Supabase** for the d
 
 | Who | Price |
 | --- | --- |
-| Store owner or online shop owner (own storefront) | ₱200 a month |
-| Delivery rider (COM Rider) | ₱100 a month, no platform fee |
-| COM Sakay driver | ₱100 a month |
+| Store owner or online shop owner (own storefront) | ₱199 a month |
+| Delivery rider (COM Rider) | ₱99 a month, no platform fee |
+| COM Sakay driver | ₱99 a month |
 | Buyer | free |
 
-A rider pays ₱100 a month and keeps 100% of every delivery fee. MorionMarket takes ₱0 from it.
+A rider pays ₱99 a month and keeps 100% of every delivery fee. MorionMarket takes ₱0 from it.
 
 The admin changes both prices in **Admin → Design**. `data.js` holds the defaults (`state.site.price` for a store, `state.site.riderPrice` for a rider or driver).
 
