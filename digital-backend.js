@@ -635,7 +635,7 @@ async function resolveSessionUser(req, res) {
   const auth = String(req.headers.authorization || '').trim();
   const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
 
-  if (local && (local.isAdmin || !supaHdr)) return local;
+  if (local && (local.isAdmin || !supaHdr || (bearer && bearer.split('.').length === 2))) return local;
 
   const candidate = supaHdr || (bearer.split('.').length === 3 ? bearer : '');
   if (!candidate) return local || null;

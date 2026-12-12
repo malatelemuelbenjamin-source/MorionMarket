@@ -66,6 +66,19 @@
     return '';
   }
 
+  function decodeJwtEmail(jwt) {
+    try {
+      const parts = String(jwt || '').split('.');
+      if (parts.length !== 3) return '';
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const obj = JSON.parse(atob(pad));
+      return String(obj && obj.email || '').trim().toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
   async function buildAuthHeaders(extra) {
     const headers = Object.assign({ 'X-Requested-With': 'MorionMarket' }, extra || {});
     const tok = readTokenFallback();
@@ -81,8 +94,14 @@
     }
     if (!supaJwt) supaJwt = readSupabaseJwtSync();
     if (supaJwt) {
-      headers['X-Supabase-Auth'] = supaJwt;
-      if (!tok) headers.Authorization = 'Bearer ' + supaJwt;
+      const jwtEmail = decodeJwtEmail(supaJwt);
+      const curU = (typeof MMDigital === 'object' && typeof MMDigital.getUser === 'function' && MMDigital.getUser())
+        || (typeof currentUser === 'function' ? currentUser() : null);
+      const curEmail = String(curU && curU.email || '').trim().toLowerCase();
+      if (!tok || !curEmail || !jwtEmail || jwtEmail === curEmail) {
+        headers['X-Supabase-Auth'] = supaJwt;
+        if (!tok) headers.Authorization = 'Bearer ' + supaJwt;
+      }
     }
     return headers;
   }

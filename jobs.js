@@ -215,6 +215,19 @@ window.MMJobs = (function () {
     return readStoredSupabaseJwt();
   }
 
+  function decodeJwtEmail(jwt) {
+    try {
+      const parts = String(jwt || '').split('.');
+      if (parts.length !== 3) return '';
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const obj = JSON.parse(atob(pad));
+      return String(obj && obj.email || '').trim().toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
   async function buildAuthHeaders(extra, syncIfMissing, tryRefresh) {
     const dig = getDigital();
     let tok = (dig && typeof dig.getToken === 'function') ? dig.getToken() : '';
@@ -235,8 +248,14 @@ window.MMJobs = (function () {
     }
     const supaJwt = await getSupabaseJwt(!!tryRefresh);
     if (supaJwt) {
-      headers['X-Supabase-Auth'] = supaJwt;
-      if (!tok) headers.Authorization = 'Bearer ' + supaJwt;
+      const jwtEmail = decodeJwtEmail(supaJwt);
+      const curU = (dig && typeof dig.getUser === 'function' && dig.getUser())
+        || (typeof currentUser === 'function' ? currentUser() : null);
+      const curEmail = String(curU && curU.email || '').trim().toLowerCase();
+      if (!tok || !curEmail || !jwtEmail || jwtEmail === curEmail) {
+        headers['X-Supabase-Auth'] = supaJwt;
+        if (!tok) headers.Authorization = 'Bearer ' + supaJwt;
+      }
     }
     return headers;
   }
@@ -393,7 +412,7 @@ window.MMJobs = (function () {
   function bindAuthGate(root) {
     const btn = root.querySelector('#jbAuthTrigger');
     if (btn) btn.addEventListener('click', () => {
-      if (typeof openAuth === 'function') openAuth();
+      if (typeof openAuth === 'function') openAuth('in', 'Sign in to continue to Post & Jobs Portal.');
       else say('Use the Sign in button in the top menu.');
     });
   }

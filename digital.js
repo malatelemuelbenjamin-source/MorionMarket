@@ -136,6 +136,19 @@ const MMDigital = (function () {
     return '';
   }
 
+  function decodeJwtEmail(jwt) {
+    try {
+      const parts = String(jwt || '').split('.');
+      if (parts.length !== 3) return '';
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const obj = JSON.parse(atob(pad));
+      return String(obj && obj.email || '').trim().toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
   async function getSupabaseJwt(tryRefresh) {
     const db = typeof MMDB === 'object' ? MMDB : (window.MMDB || null);
     if (db && db.client && db.client.auth) {
@@ -164,8 +177,12 @@ const MMDigital = (function () {
       if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
       const supaJwt = await getSupabaseJwt(!!tryRefresh);
       if (supaJwt) {
-        headers['X-Supabase-Auth'] = supaJwt;
-        if (!sessionToken) headers.Authorization = 'Bearer ' + supaJwt;
+        const jwtEmail = decodeJwtEmail(supaJwt);
+        const curEmail = String(sessionUser && sessionUser.email || '').trim().toLowerCase();
+        if (!sessionToken || !curEmail || !jwtEmail || jwtEmail === curEmail) {
+          headers['X-Supabase-Auth'] = supaJwt;
+          if (!sessionToken) headers.Authorization = 'Bearer ' + supaJwt;
+        }
       }
       return fetch(url, {
         method: o.method || 'GET',
@@ -200,6 +217,28 @@ const MMDigital = (function () {
     });
   }
 
+  function applyResolvedStateSession(u) {
+    if (!u || !u.email || typeof state !== 'object' || !state) return;
+    const em = typeof normEmail === 'function' ? normEmail(u.email) : String(u.email || '').trim().toLowerCase();
+    const adminFlag = !!(u.isAdmin || (typeof isAdminEmail === 'function' && isAdminEmail(em)));
+    if (Array.isArray(state.users)) {
+      const existing = state.users.find(x => (typeof normEmail === 'function' ? normEmail(x.email) : String(x.email || '').toLowerCase()) === em);
+      if (existing) {
+        if (adminFlag) existing.role = 'admin';
+      } else {
+        state.users.push({ email: em, name: u.name || (adminFlag ? 'Lemuel Benjamin Malate' : em.split('@')[0]), pass: '', role: adminFlag ? 'admin' : 'buyer' });
+      }
+    }
+    const curEmail = state.session && state.session.email
+      ? (typeof normEmail === 'function' ? normEmail(state.session.email) : String(state.session.email).toLowerCase())
+      : '';
+    if (!curEmail || curEmail !== em || (adminFlag && state.session.role !== 'admin')) {
+      state.session = { email: em, role: adminFlag ? 'admin' : (typeof roleOf === 'function' ? roleOf({ email: em }) : 'buyer') };
+      if (typeof saveLocal === 'function') saveLocal();
+      if (window.__mmBooted && typeof renderHeader === 'function') renderHeader();
+    }
+  }
+
   async function syncSession() {
     try {
       const sess = await api('/api/digital/auth/session');
@@ -207,19 +246,20 @@ const MMDigital = (function () {
       const serverUser = sess.user || null;
       const at = await getSupabaseJwt(false);
       if (at) {
-        let supaEmail = '';
-        if (window.MMDB && MMDB.client && MMDB.client.auth) {
+        let supaEmail = decodeJwtEmail(at);
+        if (!supaEmail && window.MMDB && MMDB.client && MMDB.client.auth) {
           try {
             const { data } = await MMDB.client.auth.getSession();
             supaEmail = String(data && data.session && data.session.user && data.session.user.email || '').trim().toLowerCase();
           } catch (e) { /* ignore */ }
         }
         const serverEmail = String(serverUser && serverUser.email || '').trim().toLowerCase();
-        if (!serverUser || (supaEmail && supaEmail !== serverEmail)) {
+        if (!serverUser || (!serverUser.isAdmin && supaEmail && supaEmail !== serverEmail)) {
           try {
             const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
             saveTok(ex.token || '');
             sessionUser = ex.user || null;
+            applyResolvedStateSession(sessionUser);
             return sessionUser;
           } catch (e) { /* fall through to server session */ }
         }
@@ -227,6 +267,7 @@ const MMDigital = (function () {
       if (sess.token) saveTok(sess.token);
       if (serverUser) {
         sessionUser = serverUser;
+        applyResolvedStateSession(sessionUser);
         return sessionUser;
       }
       saveTok('');
@@ -239,8 +280,16 @@ const MMDigital = (function () {
 
   async function onAuthSuccess(mode, email, pass, name) {
     try {
+      const targetEmail = typeof normEmail === 'function' ? normEmail(email) : String(email || '').trim().toLowerCase();
       const at = await getSupabaseJwt(false);
-      if (at) {
+      let supaEmail = at ? decodeJwtEmail(at) : '';
+      if (at && !supaEmail && window.MMDB && MMDB.client && MMDB.client.auth) {
+        try {
+          const { data } = await MMDB.client.auth.getSession();
+          supaEmail = String(data && data.session && data.session.user && data.session.user.email || '').trim().toLowerCase();
+        } catch (e) { /* ignore */ }
+      }
+      if (at && supaEmail && supaEmail === targetEmail) {
         try {
           const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
           saveTok(ex.token || '');
@@ -252,7 +301,7 @@ const MMDigital = (function () {
       if (isAdminEmail(email)) {
         const res = await api('/api/digital/auth/login', {
           method: 'POST',
-          body: { email, password: pass, autoClaim: true }
+          body: { email: targetEmail, password: pass, autoClaim: true }
         });
         saveTok(res.token || '');
         sessionUser = res.user || null;
@@ -3097,7 +3146,15 @@ const MMDigital = (function () {
   }
 
   function attachBridgeHandlers() {
-    $('#portalSignin')?.addEventListener('click', () => openAuth('in'));
+    const btn = $('#portalSignin');
+    if (btn && !btn.dataset.dpBound) {
+      btn.dataset.dpBound = '1';
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openAuth('in');
+      });
+    }
   }
 
   /* ================= NOTIFICATIONS MODAL ================= */

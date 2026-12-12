@@ -181,14 +181,33 @@ const MMServices = (function () {
     return readStoredSupabaseJwt();
   }
 
+  function decodeJwtEmail(jwt) {
+    try {
+      const parts = String(jwt || '').split('.');
+      if (parts.length !== 3) return '';
+      const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const obj = JSON.parse(atob(pad));
+      return String(obj && obj.email || '').trim().toLowerCase();
+    } catch (e) {
+      return '';
+    }
+  }
+
   async function authHeaders(extra, tryRefresh) {
     const h = Object.assign({ 'X-Requested-With': 'MorionMarket' }, extra || {});
     const tok = getAuthToken();
     if (tok) h.Authorization = 'Bearer ' + tok;
     const supaJwt = await getSupabaseJwt(!!tryRefresh);
     if (supaJwt) {
-      h['X-Supabase-Auth'] = supaJwt;
-      if (!tok) h.Authorization = 'Bearer ' + supaJwt;
+      const jwtEmail = decodeJwtEmail(supaJwt);
+      const curU = (typeof MMDigital === 'object' && typeof MMDigital.getUser === 'function' && MMDigital.getUser())
+        || (typeof currentUser === 'function' ? currentUser() : null);
+      const curEmail = String(curU && curU.email || '').trim().toLowerCase();
+      if (!tok || !curEmail || !jwtEmail || jwtEmail === curEmail) {
+        h['X-Supabase-Auth'] = supaJwt;
+        if (!tok) h.Authorization = 'Bearer ' + supaJwt;
+      }
     }
     return h;
   }
@@ -319,8 +338,9 @@ const MMServices = (function () {
     revokeBlobs();
     openModal(`<div style="padding:12px 4px"><h3 style="margin:0 0 8px">Loading private document…</h3><p style="color:var(--muted)">Verifying access permissions securely.</p></div>`);
     try {
+      const headers = await authHeaders();
       const res = await fetch('/api/services/private-doc/' + encodeURIComponent(docId), {
-        headers: authHeaders(),
+        headers,
         credentials: 'same-origin'
       });
       if (!res.ok) {

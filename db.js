@@ -10,9 +10,21 @@ window.MMDB = (function () {
   let pushing = false;
   let pendingPush = false;
   let lastDocsSig = '';
+  let preserveLocalOnNextSignOut = false;
 
   const cfg = () => window.MM_CONFIG || {};
   const hasKeys = () => !!(cfg().SUPABASE_URL && cfg().SUPABASE_ANON_KEY);
+
+  function clearStoredSupabaseTokens() {
+    try {
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (/^sb-[a-z0-9]+-auth-token$/i.test(k)) toRemove.push(k);
+      }
+      toRemove.forEach(k => localStorage.removeItem(k));
+    } catch (e) { /* ignore */ }
+  }
 
   async function init() {
     if (!hasKeys()) return false;
@@ -27,6 +39,10 @@ window.MMDB = (function () {
     await refresh();
     client.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
+        if (preserveLocalOnNextSignOut) {
+          preserveLocalOnNextSignOut = false;
+          return;
+        }
         state.session = null;
         saveLocal();
       } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && session.user && session.user.email) {
@@ -207,10 +223,17 @@ window.MMDB = (function () {
     return { ok: true };
   }
 
-  async function signOut() {
-    if (online) { try { await client.auth.signOut(); } catch (e) { /* ignore */ } }
-    state.session = null;
-    saveLocal();
+  async function signOut(opts) {
+    const keepLocal = !!(opts && opts.keepLocal);
+    if (online && client) {
+      if (keepLocal) preserveLocalOnNextSignOut = true;
+      try { await client.auth.signOut(); } catch (e) { /* ignore */ }
+    }
+    clearStoredSupabaseTokens();
+    if (!keepLocal) {
+      state.session = null;
+      saveLocal();
+    }
     return true;
   }
 

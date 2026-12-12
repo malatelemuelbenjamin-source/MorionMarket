@@ -726,14 +726,36 @@ function openAuth(tab, noteOrCb) {
     const mode = form.dataset.mode;
     if (!email || pass.length < 4) { toast('Use a valid email and a password of 4 or more characters.', 'bad'); return; }
 
-    // Live mode: Supabase handles the account and the session.
+    const curHead = routeInfo().path.split('/')[0].toLowerCase();
+    const stayInPortal = !!curHead && !['account', 'admin'].includes(curHead);
+
+    // Live mode: Supabase handles regular accounts; owner admin can authenticate via Supabase OR MorionMarket secure backend DB.
     if (window.MMDB && MMDB.online) {
       const owner = isAdminEmail(email);
       let out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
       if (!out.ok && owner && mode === 'up') {
         out = await MMDB.signIn(email, pass);
       }
-      if (!out.ok) { toast(out.error || 'Sign in failed.', 'bad'); return; }
+
+      let digAuth = { ok: true };
+      if (!out.ok) {
+        if (!owner) {
+          toast(out.error || 'Sign in failed.', 'bad');
+          return;
+        }
+        // Clear any stale non-admin Supabase session before authenticating against backend admin DB.
+        await MMDB.signOut({ keepLocal: true });
+        if (typeof MMDigital !== 'object') {
+          toast(out.error || 'Sign in failed.', 'bad');
+          return;
+        }
+        digAuth = await MMDigital.onAuthSuccess(mode, email, pass, name || 'Lemuel Benjamin Malate');
+        if (!digAuth || !digAuth.ok) {
+          toast((digAuth && digAuth.error) || out.error || 'Invalid admin password.', 'bad');
+          return;
+        }
+      }
+
       if (!state.users.some(u => normEmail(u.email) === email)) {
         state.users.push({ email, name: name || (owner ? 'Lemuel Benjamin Malate' : email.split('@')[0]), pass: '', role: owner ? 'admin' : 'buyer' });
       }
@@ -741,8 +763,8 @@ function openAuth(tab, noteOrCb) {
       if (owner) me.role = 'admin';
       state.session = { email, role: owner ? 'admin' : roleOf(me) };
       saveLocal();
-      let digAuth = { ok: true };
-      if (typeof MMDigital === 'object') {
+
+      if (out.ok && typeof MMDigital === 'object') {
         digAuth = await MMDigital.onAuthSuccess(mode, email, pass, name);
         if (owner && (!digAuth || !digAuth.ok) && typeof MMDigital.syncSession === 'function') {
           await MMDigital.syncSession();
@@ -752,7 +774,7 @@ function openAuth(tab, noteOrCb) {
       renderHeader();
       toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
       if (onSuccess) onSuccess();
-      else if (owner) go('#/admin');
+      else if (owner && !stayInPortal) go('#/admin');
       else render();
       return;
     }
@@ -796,7 +818,7 @@ function openAuth(tab, noteOrCb) {
     renderHeader();
     toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${String(user.name || user.email || 'friend').split(' ')[0]}!`, 'ok');
     if (onSuccess) onSuccess();
-    else if (owner) go('#/admin');
+    else if (owner && !stayInPortal) go('#/admin');
     else render();
   });
 }
@@ -927,9 +949,14 @@ document.addEventListener('click', e => {
   }
   if (t.closest('[data-signout]')) {
     e.preventDefault();
-    if (window.MMDB && MMDB.online) MMDB.signOut();
+    state.session = null;
+    saveLocal();
     if (typeof MMDigital === 'object') MMDigital.onSignOut();
-    state.session = null; saveLocal(); toast('Signed out.'); go('#/'); render(); return;
+    if (window.MMDB && MMDB.online) MMDB.signOut();
+    toast('Signed out.');
+    go('#/');
+    render();
+    return;
   }
   if (t.closest('#dpNotifBtn')) {
     e.preventDefault();
