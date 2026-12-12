@@ -14,6 +14,7 @@ const {
   DATA_DIR,
   VAULT_DIR,
   MEDIA_DIR,
+  ADMIN_EMAIL,
   BLOCKED_EXTS,
   nowIso,
   todayDate,
@@ -25,7 +26,7 @@ const {
   readJsonBody,
   sendJson,
   verifyMutationOrigin,
-  getSessionUser,
+  resolveSessionUser,
   decodeBase64Payload,
   validateSafeBuffer,
   storeMediaImage,
@@ -448,6 +449,51 @@ function ensureFeeRecordForSubmission(userEmail, targetType, target) {
   return { feeRecord: rec, created: true };
 }
 
+function ensureAdminWaivedFeeRecord(adminEmail, targetType, target) {
+  const e = normEmail(adminEmail);
+  const fee = listingFeePhp();
+  const note = 'Published directly by administrator (owner fee waived)';
+  const existing = jdb.feeRecords.find(f =>
+    f.targetType === targetType &&
+    f.targetId === target.id &&
+    ['pending_verification', 'settled', 'waived'].includes(f.status)
+  );
+  if (existing) {
+    existing.targetTitle = target.title;
+    if (existing.status === 'pending_verification') {
+      existing.status = 'waived';
+      existing.methodNote = note;
+      existing.recordedBy = e;
+      existing.settledAt = nowIso();
+    }
+    existing.updatedAt = nowIso();
+    target.feeRecordId = existing.id;
+    target.feeStatus = existing.status;
+    return { feeRecord: existing, created: false };
+  }
+  const now = nowIso();
+  const rec = {
+    id: makeId('jfee'),
+    referenceId: makeFeeRef(),
+    ownerEmail: e,
+    targetType,
+    targetId: target.id,
+    targetTitle: target.title,
+    amountPhp: fee,
+    status: 'waived',
+    methodNote: note,
+    recordedBy: e,
+    settledAt: now,
+    createdAt: now,
+    updatedAt: now
+  };
+  jdb.feeRecords.unshift(rec);
+  target.feeRecordId = rec.id;
+  target.feeStatus = 'waived';
+  addJobAudit(e, 'create_fee_record', 'fee', rec.id, `${rec.referenceId} · ₱${fee} · waived (${targetType}: ${target.title})`, { targetId: target.id, adminDirect: true });
+  return { feeRecord: rec, created: true };
+}
+
 function finalizeFeeOnApprove(target, adminEmail, settleMode, note) {
   const fee = jdb.feeRecords.find(f => f.id === target.feeRecordId)
     || jdb.feeRecords.find(f => f.targetType === (target.vacancies !== undefined ? 'job' : 'ad') && f.targetId === target.id);
@@ -799,16 +845,20 @@ function enrichedCategories(group) {
     .map(c => ({ ...c, listingCount: counts.get(c.id) || 0 }));
 }
 
-function validateJobPayload(body, isDraft) {
+function validateJobPayload(body, isDraft, isAdminDirect) {
   const title = sanitizeStr(body.title, 120);
-  const companyName = sanitizeStr(body.companyName, 120);
+  const rawCompany = sanitizeStr(body.companyName, 120);
+  const companyName = rawCompany || (isAdminDirect ? 'MorionMarket Official' : '');
   const categoryId = sanitizeStr(body.categoryId, 80);
   const description = sanitizeStr(body.description, 4000);
-  const responsibilities = sanitizeStr(body.responsibilities, 3000);
-  const qualifications = sanitizeStr(body.qualifications, 3000);
-  const skills = cleanTags(body.skills, 25, 48);
-  const education = sanitizeStr(body.education, 200);
-  const experience = sanitizeStr(body.experience, 200);
+  const rawResp = sanitizeStr(body.responsibilities, 3000);
+  const responsibilities = rawResp || (isAdminDirect ? description : '');
+  const rawQual = sanitizeStr(body.qualifications, 3000);
+  const qualifications = rawQual || (isAdminDirect ? 'See job description for full qualifications.' : '');
+  const rawSkills = cleanTags(body.skills, 25, 48);
+  const skills = rawSkills.length ? rawSkills : (isAdminDirect ? ['General'] : []);
+  const education = sanitizeStr(body.education, 200) || (isAdminDirect ? 'Open' : '');
+  const experience = sanitizeStr(body.experience, 200) || (isAdminDirect ? 'Open' : '');
   const employmentType = EMPLOYMENT_TYPES.includes(String(body.employmentType || '').toLowerCase())
     ? String(body.employmentType).toLowerCase() : 'full-time';
   const workSetup = WORK_SETUPS.includes(String(body.workSetup || '').toLowerCase())
@@ -817,20 +867,28 @@ function validateJobPayload(body, isDraft) {
   const salaryMax = body.salaryMax !== '' && body.salaryMax != null ? Math.max(0, Math.round(Number(body.salaryMax) || 0)) : null;
   const salaryNote = sanitizeStr(body.salaryNote, 80);
   const vacancies = Math.max(1, Math.min(999, Math.round(Number(body.vacancies) || 1)));
-  const workLocation = sanitizeStr(body.workLocation, 220);
   const province = sanitizeStr(body.province || DEFAULT_PROVINCE, 80) || DEFAULT_PROVINCE;
-  const municipality = sanitizeStr(body.municipality, 80);
+  const municipality = sanitizeStr(body.municipality, 80) || (isAdminDirect ? 'Boac' : '');
   const barangay = sanitizeStr(body.barangay, 80);
-  const deadline = sanitizeStr(body.deadline, 20);
-  const contactInfo = sanitizeStr(body.contactInfo, 220);
-  const instructions = sanitizeStr(body.instructions, 1200);
+  const rawLoc = sanitizeStr(body.workLocation, 220);
+  const workLocation = rawLoc || (isAdminDirect ? [barangay, municipality, province].filter(Boolean).join(', ') : '');
+  const fallbackDeadline = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const rawDeadline = sanitizeStr(body.deadline, 20);
+  const deadline = rawDeadline || (isAdminDirect ? fallbackDeadline : '');
+  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? ADMIN_EMAIL : '');
+  const instructions = sanitizeStr(body.instructions, 1200)
+    || (isAdminDirect ? 'Click Apply Now on MorionMarket or reach out through the listed contact details.' : '');
   const urgent = !!body.urgent;
   const submissionKey = sanitizeStr(body.submissionKey, 80);
 
   if (title.length < 3) throw Object.assign(new Error('Job title must be at least 3 characters.'), { statusCode: 400 });
-  const cat = jdb.categories.find(c => c.id === categoryId && c.group === 'job' && (isDraft || c.active));
+  const fallbackJobCat = jdb.categories.find(c => c.group === 'job' && c.active) || DEFAULT_JOB_CATEGORIES[0];
+  const cat = jdb.categories.find(c => c.id === categoryId && c.group === 'job' && (isDraft || c.active))
+    || (isAdminDirect ? fallbackJobCat : null);
   if (!isDraft && !cat) throw Object.assign(new Error('Please select an active job category.'), { statusCode: 400 });
-  if (!isDraft) {
+  if (!isDraft && isAdminDirect) {
+    if (description.length < 5) throw Object.assign(new Error('Please enter a short job description.'), { statusCode: 400 });
+  } else if (!isDraft) {
     if (companyName.length < 2) throw Object.assign(new Error('Company or employer name is required.'), { statusCode: 400 });
     if (description.length < 25) throw Object.assign(new Error('Job description must be at least 25 characters.'), { statusCode: 400 });
     if (responsibilities.length < 10) throw Object.assign(new Error('Responsibilities are required.'), { statusCode: 400 });
@@ -854,21 +912,21 @@ function validateJobPayload(body, isDraft) {
     description, responsibilities, qualifications, skills, education, experience,
     employmentType, workSetup, salaryMin, salaryMax, salaryNote, vacancies,
     workLocation, province, municipality: municipality || 'Boac', barangay,
-    deadline: deadline || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    deadline: /^\d{4}-\d{2}-\d{2}$/.test(deadline) ? deadline : fallbackDeadline,
     contactInfo, instructions, urgent, submissionKey
   };
 }
 
-function validateAdPayload(body, isDraft) {
+function validateAdPayload(body, isDraft, isAdminDirect) {
   const title = sanitizeStr(body.title, 120);
   const categoryId = sanitizeStr(body.categoryId, 80);
   const description = sanitizeStr(body.description, 3500);
-  const businessName = sanitizeStr(body.businessName, 120);
-  const contactInfo = sanitizeStr(body.contactInfo, 220);
-  const location = sanitizeStr(body.location, 220);
+  const businessName = sanitizeStr(body.businessName, 120) || (isAdminDirect ? 'MorionMarket Official' : '');
+  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? ADMIN_EMAIL : '');
   const province = sanitizeStr(body.province || DEFAULT_PROVINCE, 80) || DEFAULT_PROVINCE;
-  const municipality = sanitizeStr(body.municipality, 80);
+  const municipality = sanitizeStr(body.municipality, 80) || (isAdminDirect ? 'Boac' : '');
   const barangay = sanitizeStr(body.barangay, 80);
+  const location = sanitizeStr(body.location, 220) || (isAdminDirect ? [barangay, municipality, province].filter(Boolean).join(', ') : '');
   const rawDays = Number(body.durationDays) || 30;
   const durationDays = AD_DURATIONS.includes(rawDays) ? rawDays : 30;
   const externalUrl = safeExternalUrl(body.externalUrl || '');
@@ -878,9 +936,13 @@ function validateAdPayload(body, isDraft) {
     throw Object.assign(new Error('External link must start with http:// or https://.'), { statusCode: 400 });
   }
   if (title.length < 3) throw Object.assign(new Error('Post title must be at least 3 characters.'), { statusCode: 400 });
-  const cat = jdb.categories.find(c => c.id === categoryId && c.group === 'ad' && (isDraft || c.active));
+  const fallbackAdCat = jdb.categories.find(c => c.group === 'ad' && c.active) || DEFAULT_AD_CATEGORIES[0];
+  const cat = jdb.categories.find(c => c.id === categoryId && c.group === 'ad' && (isDraft || c.active))
+    || (isAdminDirect ? fallbackAdCat : null);
   if (!isDraft && !cat) throw Object.assign(new Error('Please select an active advertisement category.'), { statusCode: 400 });
-  if (!isDraft) {
+  if (!isDraft && isAdminDirect) {
+    if (description.length < 5) throw Object.assign(new Error('Please enter a short advertisement description.'), { statusCode: 400 });
+  } else if (!isDraft) {
     if (description.length < 20) throw Object.assign(new Error('Description must be at least 20 characters.'), { statusCode: 400 });
     if (businessName.length < 2) throw Object.assign(new Error('Business or organization name is required.'), { statusCode: 400 });
     if (contactInfo.length < 5) throw Object.assign(new Error('Contact information is required.'), { statusCode: 400 });
@@ -961,7 +1023,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= PRIVATE RESUME / CV VAULT ================= */
     if (method === 'GET' && urlPath.startsWith('/api/jobs/private-cv/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Authentication required to access resumes.' });
       const docId = safeDecode(urlPath.slice('/api/jobs/private-cv/'.length));
       const doc = jdb.privateCvs.find(d => d.id === docId);
@@ -997,7 +1059,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= PUBLIC PORTAL HOME & BROWSE ================= */
     if (method === 'GET' && urlPath === '/api/jobs/home') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const savedSet = user ? new Set(jdb.savedJobs.filter(s => normEmail(s.userEmail) === user.email).map(s => s.jobId)) : new Set();
       const activeEmployers = jdb.employers.filter(e => !e.suspended);
       const empMap = mapById(activeEmployers);
@@ -1083,7 +1145,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath === '/api/jobs/listings') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const savedSet = user ? new Set(jdb.savedJobs.filter(s => normEmail(s.userEmail) === user.email).map(s => s.jobId)) : new Set();
       const activeEmployers = jdb.employers.filter(e => !e.suspended);
       const empMap = mapById(activeEmployers);
@@ -1115,7 +1177,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const job = jdb.jobs.find(j => j.id === id);
       if (!job) return sendJson(res, 404, { error: 'Job listing not found.' });
       const emp = jdb.employers.find(e => e.id === job.employerId);
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const isOwner = !!(user && normEmail(job.ownerEmail) === user.email);
       const canSeeUnpublished = isOwner || !!(user && user.isAdmin);
       if (!canSeeUnpublished && (job.status !== 'published' || !emp || emp.suspended)) {
@@ -1181,7 +1243,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const id = safeDecode(urlPath.slice('/api/jobs/ads/'.length));
       const ad = jdb.ads.find(a => a.id === id);
       if (!ad) return sendJson(res, 404, { error: 'Advertisement not found.' });
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const isOwner = !!(user && normEmail(ad.ownerEmail) === user.email);
       const canSeeUnpublished = isOwner || !!(user && user.isAdmin);
       if (!canSeeUnpublished && ad.status !== 'published') {
@@ -1218,7 +1280,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= AUTHENTICATED IMAGE / CV UPLOAD ================= */
     if (method === 'POST' && urlPath === '/api/jobs/upload-image') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to upload an image.' });
       const body = await readJsonBody(req, 8 * 1024 * 1024);
       const url = storeMediaImage(body.name || 'upload.jpg', body.data);
@@ -1227,7 +1289,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= SAVE JOB / APPLY / REPORT ================= */
     if (method === 'POST' && /^\/api\/jobs\/listings\/[^/]+\/save$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to save jobs.' });
       const id = safeDecode(urlPath.split('/')[4]);
       const job = jdb.jobs.find(j => j.id === id && j.status === 'published');
@@ -1241,7 +1303,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/jobs\/listings\/[^/]+\/apply$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to apply for this job.' });
       const id = safeDecode(urlPath.split('/')[4]);
       const job = jdb.jobs.find(j => j.id === id);
@@ -1314,7 +1376,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/reports') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to report a listing.' });
       const body = await readJsonBody(req, 16 * 1024);
       const targetType = ['job', 'ad', 'employer'].includes(body.targetType) ? body.targetType : 'job';
@@ -1347,7 +1409,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= JOB SEEKER DASHBOARD & APPLICATIONS ================= */
     if (method === 'GET' && urlPath === '/api/jobs/seeker/dashboard') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to open the Job Seeker Dashboard.' });
       const profile = getSeekerByEmail(user.email);
       const jobMap = mapById(jdb.jobs);
@@ -1380,7 +1442,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/seeker/profile') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const body = await readJsonBody(req, 16 * 1024 * 1024);
       const fullName = sanitizeStr(body.fullName, 120);
@@ -1424,7 +1486,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath.startsWith('/api/jobs/applications/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const id = safeDecode(urlPath.slice('/api/jobs/applications/'.length));
       const app = jdb.applications.find(a => a.id === id);
@@ -1448,7 +1510,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/jobs\/applications\/[^/]+\/withdraw$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const id = safeDecode(urlPath.split('/')[4]);
       const app = jdb.applications.find(a => a.id === id);
@@ -1471,7 +1533,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= EMPLOYER DASHBOARD & JOB CRUD ================= */
     if (method === 'GET' && urlPath === '/api/jobs/employer/dashboard') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to open the Employer Dashboard.' });
       const employer = getEmployerByEmail(user.email);
       const catMap = mapById(jdb.categories);
@@ -1527,7 +1589,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/employer/profile') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const body = await readJsonBody(req, 8 * 1024 * 1024);
       const companyName = sanitizeStr(body.companyName, 120);
@@ -1577,15 +1639,19 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/employer/listings') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
-      const emp = getEmployerByEmail(user.email);
-      if (!emp) return sendJson(res, 400, { error: 'Please create your Employer Profile first before posting a job.' });
-      if (emp.suspended) return sendJson(res, 403, { error: 'Your employer account is currently suspended: ' + (emp.suspendReason || 'Contact admin.') });
+      let emp = getEmployerByEmail(user.email);
+      if (!emp && !user.isAdmin) {
+        return sendJson(res, 400, { error: 'Please create your Employer Profile first before posting a job.' });
+      }
+      if (emp && emp.suspended && !user.isAdmin) {
+        return sendJson(res, 403, { error: 'Your employer account is currently suspended: ' + (emp.suspendReason || 'Contact admin.') });
+      }
 
       const body = await readJsonBody(req, 8 * 1024 * 1024);
       const isDraft = body.mode === 'draft';
-      const fields = validateJobPayload(body, isDraft);
+      const fields = validateJobPayload(body, isDraft, !!user.isAdmin);
 
       // Idempotency protection: prevent duplicate job posts or duplicate ₱10 fees on double-submit/refresh.
       if (!body.id && fields.submissionKey) {
@@ -1596,6 +1662,35 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         }
       }
 
+      // Auto-provision a verified employer profile for the authenticated owner admin so they can post immediately.
+      if (!emp && user.isAdmin) {
+        const now = nowIso();
+        emp = {
+          id: makeId('jemp'),
+          email: user.email,
+          companyName: sanitizeStr(fields.companyName || 'MorionMarket Official', 120) || 'MorionMarket Official',
+          accountType: 'business',
+          industry: 'Marketplace Administration',
+          logoUrl: '',
+          description: 'Official MorionMarket administrator employer account.',
+          address: sanitizeStr(fields.workLocation || '', 220),
+          province: sanitizeStr(fields.province || DEFAULT_PROVINCE, 80) || DEFAULT_PROVINCE,
+          municipality: sanitizeStr(fields.municipality || 'Boac', 80) || 'Boac',
+          barangay: sanitizeStr(fields.barangay || '', 80),
+          contactNumber: sanitizeStr(fields.contactInfo || '', 40),
+          contactEmail: user.email,
+          websiteUrl: '',
+          verifiedBadge: true,
+          suspended: false,
+          suspendReason: '',
+          createdAt: now,
+          updatedAt: now
+        };
+        jdb.employers.push(emp);
+        addJobAudit(user.email, 'admin_auto_employer_profile', 'employer', emp.id, emp.companyName, {});
+      }
+
+      const directPublish = !!user.isAdmin && !isDraft;
       let job;
       let feeResult = { feeRecord: null, created: false };
       if (body.id) {
@@ -1603,7 +1698,14 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         if (!job) return sendJson(res, 404, { error: 'Job listing not found.' });
         const nextImg = body.image !== undefined ? resolveUploadedImage(body.image, 'job') : job.imageUrl;
         Object.assign(job, fields, { imageUrl: nextImg, updatedAt: nowIso() });
-        if (!isDraft && ['draft', 'rejected'].includes(job.status)) {
+        if (directPublish && ['draft', 'rejected', 'pending_review'].includes(job.status)) {
+          job.status = 'published';
+          job.publishedAt = job.publishedAt || nowIso();
+          job.reviewReason = '';
+          feeResult = ensureAdminWaivedFeeRecord(user.email, 'job', job);
+          addJobHistory(job.id, user.email, 'published', 'Published directly by administrator (no approval required; fee waived).');
+          addJobAudit(user.email, 'admin_publish_job', 'job', job.id, job.title, { feeStatus: job.feeStatus });
+        } else if (!isDraft && !user.isAdmin && ['draft', 'rejected'].includes(job.status)) {
           job.status = 'pending_review';
           job.reviewReason = '';
           feeResult = ensureFeeRecordForSubmission(user.email, 'job', job);
@@ -1615,24 +1717,29 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         }
       } else {
         const imageUrl = body.image ? resolveUploadedImage(body.image, 'job') : (emp.logoUrl || '');
+        const now = nowIso();
         job = {
           id: makeId('job'),
           employerId: emp.id,
           ownerEmail: user.email,
           ...fields,
           imageUrl,
-          featured: false,
-          status: isDraft ? 'draft' : 'pending_review',
+          featured: directPublish && !!body.featured,
+          status: isDraft ? 'draft' : (directPublish ? 'published' : 'pending_review'),
           reviewReason: '',
           feeRecordId: '',
           feeStatus: 'unbilled',
           views: 0,
-          publishedAt: null,
-          createdAt: nowIso(),
-          updatedAt: nowIso()
+          publishedAt: directPublish ? now : null,
+          createdAt: now,
+          updatedAt: now
         };
         jdb.jobs.unshift(job);
-        if (!isDraft) {
+        if (directPublish) {
+          feeResult = ensureAdminWaivedFeeRecord(user.email, 'job', job);
+          addJobHistory(job.id, user.email, 'published', 'Published directly by administrator (no approval required; fee waived).');
+          addJobAudit(user.email, 'admin_publish_job', 'job', job.id, job.title, { feeStatus: job.feeStatus });
+        } else if (!isDraft) {
           feeResult = ensureFeeRecordForSubmission(user.email, 'job', job);
           addJobHistory(job.id, user.email, 'submitted', `Submitted for review (${feeResult.feeRecord.referenceId}).`);
           addSharedNotification(
@@ -1660,7 +1767,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/jobs\/employer\/listings\/[^/]+\/status$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const id = safeDecode(urlPath.split('/')[5]);
       const job = jdb.jobs.find(j => j.id === id && normEmail(j.ownerEmail) === user.email);
@@ -1686,7 +1793,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/jobs\/employer\/applications\/[^/]+$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const emp = getEmployerByEmail(user.email);
       if (!emp) return sendJson(res, 403, { error: 'Employer profile required.' });
@@ -1726,7 +1833,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/credits/request') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in required.' });
       const body = await readJsonBody(req, 8 * 1024);
       const credits = Math.max(1, Math.min(200, Math.round(Number(body.credits) || 1)));
@@ -1753,7 +1860,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= USER ADVERTISEMENTS & CLASSIFIEDS ================= */
     if (method === 'GET' && urlPath === '/api/jobs/my-ads') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to manage your advertisements.' });
       const catMap = mapById(jdb.categories);
       const emp = getEmployerByEmail(user.email);
@@ -1780,13 +1887,13 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/jobs/my-ads') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to post an advertisement.' });
       const emp = getEmployerByEmail(user.email);
       if (emp && emp.suspended) return sendJson(res, 403, { error: 'Your account is currently suspended from posting.' });
       const body = await readJsonBody(req, 18 * 1024 * 1024);
       const isDraft = body.mode === 'draft';
-      const fields = validateAdPayload(body, isDraft);
+      const fields = validateAdPayload(body, isDraft, !!user.isAdmin);
 
       if (!body.id && fields.submissionKey) {
         const dup = jdb.ads.find(a => normEmail(a.ownerEmail) === user.email && a.submissionKey === fields.submissionKey);
@@ -1807,38 +1914,50 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         }
       }
 
+      const directPublish = !!user.isAdmin && !isDraft;
       let ad;
       let feeResult = { feeRecord: null, created: false };
       if (body.id) {
         ad = jdb.ads.find(a => a.id === body.id && normEmail(a.ownerEmail) === user.email);
         if (!ad) return sendJson(res, 404, { error: 'Advertisement not found.' });
         Object.assign(ad, fields, { images: body.images !== undefined ? images : ad.images, updatedAt: nowIso() });
-        if (!isDraft && ['draft', 'rejected'].includes(ad.status)) {
+        if (directPublish && ['draft', 'rejected', 'pending_review'].includes(ad.status)) {
+          ad.status = 'published';
+          ad.publishedAt = ad.publishedAt || nowIso();
+          ad.expiresAt = ad.expiresAt || new Date(Date.now() + (Number(ad.durationDays) || 30) * 86400000).toISOString();
+          ad.reviewReason = '';
+          feeResult = ensureAdminWaivedFeeRecord(user.email, 'ad', ad);
+          addJobAudit(user.email, 'admin_publish_ad', 'ad', ad.id, ad.title, { feeStatus: ad.feeStatus });
+        } else if (!isDraft && !user.isAdmin && ['draft', 'rejected'].includes(ad.status)) {
           ad.status = 'pending_review';
           ad.reviewReason = '';
           feeResult = ensureFeeRecordForSubmission(user.email, 'ad', ad);
           addSharedNotification(null, 'admin', 'ad_submitted', 'New advertisement pending review', `"${ad.title}" by ${ad.businessName} (${ad.municipality}).`, 'ad', ad.id);
         }
       } else {
+        const now = nowIso();
         ad = {
           id: makeId('jad'),
           ownerEmail: user.email,
           employerId: emp ? emp.id : '',
           ...fields,
           images,
-          featured: false,
-          status: isDraft ? 'draft' : 'pending_review',
+          featured: directPublish && !!body.featured,
+          status: isDraft ? 'draft' : (directPublish ? 'published' : 'pending_review'),
           reviewReason: '',
           feeRecordId: '',
           feeStatus: 'unbilled',
           views: 0,
-          publishedAt: null,
-          expiresAt: null,
-          createdAt: nowIso(),
-          updatedAt: nowIso()
+          publishedAt: directPublish ? now : null,
+          expiresAt: directPublish ? new Date(Date.now() + (Number(fields.durationDays) || 30) * 86400000).toISOString() : null,
+          createdAt: now,
+          updatedAt: now
         };
         jdb.ads.unshift(ad);
-        if (!isDraft) {
+        if (directPublish) {
+          feeResult = ensureAdminWaivedFeeRecord(user.email, 'ad', ad);
+          addJobAudit(user.email, 'admin_publish_ad', 'ad', ad.id, ad.title, { feeStatus: ad.feeStatus });
+        } else if (!isDraft) {
           feeResult = ensureFeeRecordForSubmission(user.email, 'ad', ad);
           addSharedNotification(
             user.email, 'user', 'ad_submitted',
@@ -1863,7 +1982,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
     /* ================= ADMIN MODERATION & MANAGEMENT ================= */
     if (urlPath.startsWith('/api/jobs/admin/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Admin sign-in required.' });
       if (!user.isAdmin) return sendJson(res, 403, { error: 'Administrator permission required.' });
 
@@ -1989,13 +2108,13 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           addJobAudit(user.email, 'approve_job', 'job', job.id, job.title, { feeStatus: job.feeStatus });
           addSharedNotification(job.ownerEmail, 'user', 'job_approved', 'Job post approved!', `Your job listing "${job.title}" is now live in the Post & Jobs Portal.`, 'job', job.id);
         } else if (action === 'reject') {
-          if (reason.length < 4) return sendJson(res, 400, { error: 'Please provide a rejection reason (min 4 characters).' });
+          const finalReason = reason || 'Declined by administrator.';
           job.status = 'rejected';
-          job.reviewReason = reason;
+          job.reviewReason = finalReason;
           releaseFeeOnReject(job, user.email);
-          addJobHistory(job.id, user.email, 'rejected', reason);
-          addJobAudit(user.email, 'reject_job', 'job', job.id, `${job.title}: ${reason}`, {});
-          addSharedNotification(job.ownerEmail, 'user', 'job_rejected', 'Job post not approved', `"${job.title}" was rejected: ${reason}`, 'job', job.id);
+          addJobHistory(job.id, user.email, 'rejected', finalReason);
+          addJobAudit(user.email, 'reject_job', 'job', job.id, `${job.title}: ${finalReason}`, {});
+          addSharedNotification(job.ownerEmail, 'user', 'job_rejected', 'Job post not approved', `"${job.title}" was declined: ${finalReason}`, 'job', job.id);
         } else if (action === 'unpublish' || action === 'remove') {
           job.status = 'rejected';
           job.reviewReason = reason || 'Removed by administrator.';
@@ -2039,12 +2158,12 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           addJobAudit(user.email, 'approve_ad', 'ad', ad.id, ad.title, { feeStatus: ad.feeStatus });
           addSharedNotification(ad.ownerEmail, 'user', 'ad_approved', 'Advertisement approved!', `Your advertisement "${ad.title}" is now published.`, 'ad', ad.id);
         } else if (action === 'reject') {
-          if (reason.length < 4) return sendJson(res, 400, { error: 'Please provide a rejection reason (min 4 characters).' });
+          const finalReason = reason || 'Declined by administrator.';
           ad.status = 'rejected';
-          ad.reviewReason = reason;
+          ad.reviewReason = finalReason;
           releaseFeeOnReject(ad, user.email);
-          addJobAudit(user.email, 'reject_ad', 'ad', ad.id, `${ad.title}: ${reason}`, {});
-          addSharedNotification(ad.ownerEmail, 'user', 'ad_rejected', 'Advertisement not approved', `"${ad.title}" was rejected: ${reason}`, 'ad', ad.id);
+          addJobAudit(user.email, 'reject_ad', 'ad', ad.id, `${ad.title}: ${finalReason}`, {});
+          addSharedNotification(ad.ownerEmail, 'user', 'ad_rejected', 'Advertisement not approved', `"${ad.title}" was declined: ${finalReason}`, 'ad', ad.id);
         } else if (action === 'remove') {
           ad.status = 'rejected';
           ad.reviewReason = reason || 'Removed by administrator.';

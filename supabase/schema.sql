@@ -10,7 +10,7 @@ returns boolean
 language sql
 stable
 as $$
-  select coalesce(auth.jwt() ->> 'email', '') = 'lemuelbenjamin.malate@gmail.com'
+  select lower(coalesce(auth.jwt() ->> 'email', '')) in ('lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com')
 $$;
 
 /* ---------- settings ---------- */

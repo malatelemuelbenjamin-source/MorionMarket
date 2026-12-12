@@ -54,10 +54,8 @@ function loadOrCreateSecrets() {
   }
 }
 
-const _fallbackSecrets = (!process.env.SESSION_SECRET || !process.env.DOWNLOAD_SECRET)
-  ? loadOrCreateSecrets() : {};
-
-const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
+const ADMIN_EMAIL = 'lemuebenjamin.malate@gmail.com';
+const ADMIN_EMAILS = ['lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com'];
 const DEFAULT_SUPABASE_URL = 'https://ofetqprrcpomjnrhdfga.supabase.co';
 const SUPABASE_URL = (() => {
   const raw = String(process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '');
@@ -68,12 +66,22 @@ const SUPABASE_URL = (() => {
     return DEFAULT_SUPABASE_URL;
   }
 })();
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9mZXRxcHJyY3BvbWpucmhkZmdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk5OTQsImV4cCI6MjExMjUzNTk5NH0.ZGCYASxnlLwSgqxQSr9y9sBO06KQ9kZ1EBJAFPg7Nrc';
+const SUPABASE_ANON_KEY = String(
+  process.env.SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9mZXRxcHJyY3BvbWpucmhkZmdhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk5OTQsImV4cCI6MjExMjUzNTk5NH0.ZGCYASxnlLwSgqxQSr9y9sBO06KQ9kZ1EBJAFPg7Nrc'
+).trim();
 const SUPABASE_SERVICE_ROLE_KEY = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 const IS_EPHEMERAL_RUNTIME = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NOW_REGION);
 
-const SESSION_SECRET = process.env.SESSION_SECRET || _fallbackSecrets.session;
-const DOWNLOAD_SECRET = process.env.DOWNLOAD_SECRET || _fallbackSecrets.download;
+function deriveRuntimeSecret(purpose, baseKey) {
+  return crypto.createHmac('sha256', baseKey).update('morionmarket:' + purpose + ':v1').digest('hex');
+}
+const _fallbackSecrets = ((!process.env.SESSION_SECRET || !process.env.DOWNLOAD_SECRET) && !SUPABASE_SERVICE_ROLE_KEY)
+  ? loadOrCreateSecrets() : {};
+const SESSION_SECRET = process.env.SESSION_SECRET
+  || (SUPABASE_SERVICE_ROLE_KEY ? deriveRuntimeSecret('session', SUPABASE_SERVICE_ROLE_KEY) : _fallbackSecrets.session);
+const DOWNLOAD_SECRET = process.env.DOWNLOAD_SECRET
+  || (SUPABASE_SERVICE_ROLE_KEY ? deriveRuntimeSecret('download', SUPABASE_SERVICE_ROLE_KEY) : _fallbackSecrets.download);
 
 /* ---------- optional Supabase server-side persistence (for Vercel / serverless) ---------- */
 const REMOTE_CACHE_TTL_MS = 2000;
@@ -395,7 +403,7 @@ async function ensureDigitalHydrated(force) {
 const nowIso = () => new Date().toISOString();
 const todayDate = () => new Date().toISOString().slice(0, 10);
 const normEmail = e => String(e || '').trim().toLowerCase();
-const isAdminEmail = e => normEmail(e) === ADMIN_EMAIL;
+const isAdminEmail = e => ADMIN_EMAILS.includes(normEmail(e));
 const makeId = prefix => prefix + '_' + crypto.randomBytes(6).toString('hex');
 
 function sanitizeStr(val, max = 500) {
@@ -619,6 +627,35 @@ async function verifySupabaseJwt(accessToken) {
     email: normEmail(user.email),
     name: sanitizeStr((user.user_metadata && user.user_metadata.name) || user.email.split('@')[0], 120)
   };
+}
+
+async function resolveSessionUser(req, res) {
+  const local = getSessionUser(req);
+  const supaHdr = String(req.headers['x-supabase-auth'] || '').trim();
+  const auth = String(req.headers.authorization || '').trim();
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+
+  if (local && (local.isAdmin || !supaHdr)) return local;
+
+  const candidate = supaHdr || (bearer.split('.').length === 3 ? bearer : '');
+  if (!candidate) return local || null;
+
+  try {
+    const verified = await verifySupabaseJwt(candidate);
+    if (!verified || !verified.email) return local || null;
+    if (res && !res.headersSent) {
+      const fresh = signToken({ email: verified.email, name: verified.name, authMode: 'supabase' }, SESSION_SECRET, 7 * 86400 * 1000);
+      setSessionCookie(req, res, fresh);
+    }
+    return {
+      email: verified.email,
+      name: verified.name,
+      isAdmin: isAdminEmail(verified.email),
+      authMode: 'supabase'
+    };
+  } catch (e) {
+    return local || null;
+  }
 }
 
 /* ---------- file validation, malware scan & safe vault ---------- */
@@ -1133,9 +1170,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
   try {
     /* ================= AUTH ================= */
     if (method === 'GET' && urlPath === '/api/digital/auth/session') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
+      const token = user
+        ? signToken({ email: user.email, name: user.name, authMode: user.authMode || 'local' }, SESSION_SECRET, 7 * 86400 * 1000)
+        : '';
       return sendJson(res, 200, {
         user,
+        token,
         adminClaimed: adminHasCredential(),
         adminEmail: ADMIN_EMAIL
       });
@@ -1163,14 +1204,15 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const password = String(body.password || '');
       if (password.length < 6) return sendJson(res, 400, { error: 'Admin password must be at least 6 characters.' });
       const { salt, hash } = hashPassword(password);
+      const claimEmail = isAdminEmail(body.email) ? normEmail(body.email) : ADMIN_EMAIL;
       db.adminCredential = { salt, hash, claimedAt: nowIso() };
-      addAudit(ADMIN_EMAIL, 'admin_claim', 'auth', ADMIN_EMAIL, 'Initial admin password claimed', {});
+      addAudit(claimEmail, 'admin_claim', 'auth', claimEmail, 'Initial admin password claimed', {});
       saveDb(db);
-      const token = signToken({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
+      const token = signToken({ email: claimEmail, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
       setSessionCookie(req, res, token);
       return sendJson(res, 200, {
         token,
-        user: { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
+        user: { email: claimEmail, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
       });
     }
 
@@ -1218,11 +1260,11 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
         } else {
           return sendJson(res, 403, { error: 'Claim the admin password first.', needsAdminClaim: true });
         }
-        const token = signToken({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
+        const token = signToken({ email, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
         setSessionCookie(req, res, token);
         return sendJson(res, 200, {
           token,
-          user: { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
+          user: { email, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
         });
       }
 
@@ -2436,6 +2478,7 @@ const shared = {
   VAULT_DIR,
   MEDIA_DIR,
   ADMIN_EMAIL,
+  ADMIN_EMAILS,
   CREDIT_PACKAGES,
   BLOCKED_EXTS,
   nowIso,
@@ -2450,6 +2493,7 @@ const shared = {
   sendJson,
   verifyMutationOrigin,
   getSessionUser,
+  resolveSessionUser,
   decodeBase64Payload,
   validateSafeBuffer,
   storeMediaImage,

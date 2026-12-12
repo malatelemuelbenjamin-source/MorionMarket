@@ -172,36 +172,100 @@ window.MMJobs = (function () {
     return d.toISOString().slice(0, 10);
   }
 
-  async function ensureToken(requireAuth) {
-    let tok = (window.MMDigital && typeof MMDigital.getToken === 'function') ? MMDigital.getToken() : '';
-    const u = typeof currentUser === 'function' ? currentUser() : null;
-    if (!tok && u && window.MMDigital && typeof MMDigital.syncSession === 'function') {
+  function getDigital() {
+    return typeof MMDigital === 'object' ? MMDigital : (window.MMDigital || null);
+  }
+
+  function readStoredSessionTok() {
+    try { return sessionStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
+  }
+
+  function readStoredSupabaseJwt() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (/^sb-[a-z0-9]+-auth-token$/i.test(k)) {
+          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+          const tok = (parsed && typeof parsed.access_token === 'string' && parsed.access_token)
+            || (parsed && parsed.currentSession && typeof parsed.currentSession.access_token === 'string' && parsed.currentSession.access_token)
+            || '';
+          if (tok && tok.split('.').length === 3) {
+            return tok;
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  async function getSupabaseJwt(tryRefresh) {
+    const db = typeof MMDB === 'object' ? MMDB : (window.MMDB || null);
+    if (db && db.client && db.client.auth) {
       try {
-        await MMDigital.syncSession();
-        tok = MMDigital.getToken();
+        if (tryRefresh) {
+          const ref = await db.client.auth.refreshSession();
+          const rt = ref && ref.data && ref.data.session && ref.data.session.access_token;
+          if (rt) return rt;
+        }
+        const { data } = await db.client.auth.getSession();
+        const at = data && data.session && data.session.access_token;
+        if (at) return at;
       } catch (e) { /* ignore */ }
     }
-    if (requireAuth && !tok) {
-      throw Object.assign(new Error('Please sign in to your MorionMarket account to continue.'), { status: 401 });
+    return readStoredSupabaseJwt();
+  }
+
+  async function buildAuthHeaders(extra, syncIfMissing, tryRefresh) {
+    const dig = getDigital();
+    let tok = (dig && typeof dig.getToken === 'function') ? dig.getToken() : '';
+    if (!tok) tok = readStoredSessionTok();
+    const hasSessUser = !!(dig && typeof dig.getUser === 'function' && dig.getUser());
+    if (syncIfMissing && !tok && !hasSessUser && dig && typeof dig.syncSession === 'function') {
+      try {
+        await dig.syncSession();
+        tok = dig.getToken() || readStoredSessionTok();
+      } catch (e) { /* allow server cookie check */ }
     }
-    return tok;
+    const headers = {
+      'X-Requested-With': 'MorionMarket',
+      ...(extra || {})
+    };
+    if (tok) {
+      headers.Authorization = 'Bearer ' + tok;
+    }
+    const supaJwt = await getSupabaseJwt(!!tryRefresh);
+    if (supaJwt) {
+      headers['X-Supabase-Auth'] = supaJwt;
+      if (!tok) headers.Authorization = 'Bearer ' + supaJwt;
+    }
+    return headers;
   }
 
   async function api(endpoint, opts) {
     const options = opts || {};
-    const tok = await ensureToken(!!options.requireAuth);
-    const headers = { ...(options.headers || {}) };
-    if (tok) headers.Authorization = 'Bearer ' + tok;
-    let body = options.body;
-    if (body && typeof body === 'object' && !(body instanceof FormData)) {
-      headers['Content-Type'] = 'application/json';
-      body = JSON.stringify(body);
+    const doFetch = async forceSync => {
+      const dig = getDigital();
+      if (forceSync && dig && typeof dig.syncSession === 'function') {
+        try { await dig.syncSession(); } catch (e) { /* ignore */ }
+      }
+      const headers = await buildAuthHeaders(options.headers, !!options.requireAuth && !forceSync, forceSync);
+      let body = options.body;
+      if (body && typeof body === 'object' && !(body instanceof FormData)) {
+        headers['Content-Type'] = 'application/json';
+        body = JSON.stringify(body);
+      }
+      return fetch('/api/jobs' + endpoint, {
+        method: options.method || 'GET',
+        headers,
+        credentials: 'same-origin',
+        body
+      });
+    };
+
+    let res = await doFetch(false);
+    if (res.status === 401 && options.requireAuth) {
+      res = await doFetch(true);
     }
-    const res = await fetch('/api/jobs' + endpoint, {
-      method: options.method || 'GET',
-      headers,
-      body
-    });
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: 'Unexpected server response.' }; }
@@ -247,10 +311,11 @@ window.MMJobs = (function () {
   async function openPrivateCv(docId, fileName, downloadMode) {
     if (!docId) return;
     try {
-      const tok = await ensureToken(true);
+      const headers = await buildAuthHeaders({}, true);
       const q = downloadMode ? '?download=1' : '';
       const res = await fetch('/api/jobs/private-cv/' + encodeURIComponent(docId) + q, {
-        headers: { Authorization: 'Bearer ' + tok }
+        headers,
+        credentials: 'same-origin'
       });
       if (!res.ok) {
         let msg = 'Could not load resume/CV.';
@@ -641,7 +706,7 @@ window.MMJobs = (function () {
       const tv = root.querySelector('#jbHomeTown').value;
       if (qv) qs.set('q', qv);
       if (tv && tv !== 'all') qs.set('town', tv);
-      go('jobs/browse' + (qs.toString() ? '?' + qs.toString() : ''));
+      go('#/jobs/browse' + (qs.toString() ? '?' + qs.toString() : ''));
     });
 
     root.querySelectorAll('[data-cat-tab]').forEach(btn => {
@@ -789,7 +854,7 @@ window.MMJobs = (function () {
       if (ur) next.set('urgent', '1');
       if (so !== 'newest') next.set('sort', so);
       if (page > 1) next.set('page', String(page));
-      go('jobs/browse' + (next.toString() ? '?' + next.toString() : ''));
+      go('#/jobs/browse' + (next.toString() ? '?' + next.toString() : ''));
     };
 
     root.querySelector('#jbBrowseForm')?.addEventListener('submit', e => { e.preventDefault(); navigateWith(1); });
@@ -1016,7 +1081,7 @@ window.MMJobs = (function () {
           });
           closeModal();
           say('Application submitted successfully!');
-          go('jobs/application/' + encodeURIComponent(out.application.id));
+          go('#/jobs/application/' + encodeURIComponent(out.application.id));
         } catch (err) {
           btn.disabled = false;
           btn.textContent = 'Submit Application';
@@ -1104,14 +1169,15 @@ window.MMJobs = (function () {
     }
     if (seq !== routeRenderSeq) return;
 
-    const section = (!data.employer && sub !== 'profile' && sub !== 'credits') ? 'profile' : (sub || 'overview');
+    const ownerAdmin = !!(data.user && data.user.isAdmin) || (typeof isAdmin === 'function' && isAdmin());
+    const section = (!data.employer && sub !== 'profile' && sub !== 'credits' && !(ownerAdmin && (sub === 'new' || sub === 'posts'))) ? 'profile' : (sub || 'overview');
     const fee = Number(data.listingFeePhp ?? 10);
 
     let bodyHtml = '';
     if (section === 'overview') {
       const s = data.stats;
       bodyHtml = `
-        ${data.employer.suspended ? `<div class="jb-fee-banner" style="background:#fee2e2;border-color:#fca5a5"><strong>Employer account suspended:</strong> ${safeEsc(data.employer.suspendReason || 'Contact MorionMarket admin.')}</div>` : ''}
+        ${data.employer?.suspended ? `<div class="jb-fee-banner" style="background:#fee2e2;border-color:#fca5a5"><strong>Employer account suspended:</strong> ${safeEsc(data.employer.suspendReason || 'Contact MorionMarket admin.')}</div>` : ''}
         <div class="jb-kpis">
           <div class="jb-kpi"><strong>${s.totalJobs}</strong><span>Total Job Posts</span></div>
           <div class="jb-kpi"><strong>${s.publishedJobs}</strong><span>Published Jobs</span></div>
@@ -1217,13 +1283,14 @@ window.MMJobs = (function () {
     } else if (section === 'new') {
       const editId = params.get('edit') || '';
       const editing = editId ? data.jobs.find(j => j.id === editId) : null;
+      const emp = data.employer || {};
       const g = editing || {
-        companyName: data.employer.companyName || '',
-        municipality: data.employer.municipality || 'Boac',
-        barangay: data.employer.barangay || '',
-        province: data.employer.province || 'Marinduque',
-        workLocation: data.employer.address || '',
-        contactInfo: [data.employer.contactNumber, data.employer.contactEmail].filter(Boolean).join(' / '),
+        companyName: emp.companyName || (ownerAdmin ? 'MorionMarket Official' : ''),
+        municipality: emp.municipality || 'Boac',
+        barangay: emp.barangay || '',
+        province: emp.province || 'Marinduque',
+        workLocation: emp.address || '',
+        contactInfo: [emp.contactNumber, emp.contactEmail || (ownerAdmin ? data.user?.email : '')].filter(Boolean).join(' / '),
         vacancies: 1,
         employmentType: 'full-time',
         workSetup: 'onsite',
@@ -1232,12 +1299,16 @@ window.MMJobs = (function () {
       bodyHtml = `
         <div class="jb-fee-banner">
           <div>
-            <strong>${editing ? 'Editing existing job listing — ₱0 extra fee' : `Official listing rate: ₱${safeEsc(fee)} per new job post`}</strong>
+            <strong>${editing
+              ? 'Editing existing job listing — ₱0 extra fee'
+              : (ownerAdmin ? 'Admin Publishing — Published immediately (₱0 fee, no approval required)' : `Official listing rate: ₱${safeEsc(fee)} per new job post`)}</strong>
             <div class="jb-hint">${editing
               ? 'Updating an existing listing never generates a duplicate charge.'
-              : (data.credits.available >= 1
-                ? `You have ${data.credits.available} post credit(s) available — 1 credit will be reserved on submit and automatically released if rejected.`
-                : 'No online checkout required. Submitting creates a unique listing-fee reference (JBF-...) verified manually by admin before publication.')}
+              : (ownerAdmin
+                ? 'Signed in as administrator. Your job post goes live right away and your listing fee is automatically waived.'
+                : (data.credits.available >= 1
+                  ? `You have ${data.credits.available} post credit(s) available — 1 credit will be reserved on submit and automatically released if rejected.`
+                  : 'No online checkout required. Submitting creates a unique listing-fee reference (JBF-...) verified manually by admin before publication.'))}
             </div>
           </div>
         </div>
@@ -1347,7 +1418,9 @@ window.MMJobs = (function () {
               <label class="jb-check"><input type="checkbox" id="jjUrgent"${g.urgent ? ' checked' : ''}> Mark as Urgent Hiring</label>
             </div>
             <div class="span-2 split-actions">
-              <button class="btn" type="submit" data-mode="submit">${editing && editing.status === 'published' ? 'Save Changes (Free)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`}</button>
+              <button class="btn" type="submit" data-mode="submit">${editing && editing.status === 'published'
+                ? 'Save Changes (Free)'
+                : (ownerAdmin ? 'Publish Immediately (Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
               <button class="btn line" type="button" id="jjDraftBtn">Save as Draft</button>
               <button class="btn line" type="button" id="jjPreviewBtn">Preview</button>
             </div>
@@ -1519,7 +1592,7 @@ window.MMJobs = (function () {
           if (uploadedLogo !== undefined) payload.logo = uploadedLogo;
           await api('/employer/profile', { method: 'POST', requireAuth: true, body: payload });
           say('Employer profile saved!');
-          go('jobs/employer');
+          go('#/jobs/employer');
         } catch (err) {
           btn.disabled = false;
           say(err.message);
@@ -1578,15 +1651,18 @@ window.MMJobs = (function () {
 
       const submitJob = async mode => {
         try {
+          const prevJob = jobForm.dataset.editId ? data.jobs.find(j => j.id === jobForm.dataset.editId) : null;
           const out = await api('/employer/listings', { method: 'POST', requireAuth: true, body: collectJob(mode) });
           if (mode === 'draft') {
             say('Draft saved.');
+          } else if (out.job && out.job.status === 'published' && (!prevJob || prevJob.status !== 'published')) {
+            say('Job published immediately! It is now live on the portal.');
           } else if (out.feeRecord) {
             say(`Job submitted! Listing reference: ${out.feeRecord.referenceId} (${statusLabel(out.feeRecord.status)}).`);
           } else {
             say('Job listing updated.');
           }
-          go('jobs/employer/posts');
+          go('#/jobs/employer/posts');
         } catch (err) {
           say(err.message);
         }
@@ -1611,7 +1687,7 @@ window.MMJobs = (function () {
           <p class="jb-hint"><strong>Skills:</strong> ${safeEsc(p.skills)}</p>
           <p class="jb-hint"><strong>Contact:</strong> ${safeEsc(p.contactInfo)}</p>
           <div class="split-actions" style="margin-top:14px">
-            <button class="btn" id="jjPvSubmit">Submit for Review</button>
+            <button class="btn" id="jjPvSubmit">${ownerAdmin ? 'Publish Immediately' : 'Submit for Review'}</button>
             <button class="btn line" id="jjPvClose">Back to Edit</button>
           </div>
         `);
@@ -1623,7 +1699,7 @@ window.MMJobs = (function () {
     // Bind post filters & close/reopen
     root.querySelector('#jbEmpPostFilter')?.addEventListener('change', e => {
       const v = e.target.value;
-      go('jobs/employer/posts' + (v === 'all' ? '' : '?status=' + encodeURIComponent(v)));
+      go('#/jobs/employer/posts' + (v === 'all' ? '' : '?status=' + encodeURIComponent(v)));
     });
     root.querySelectorAll('[data-job-act]').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -1644,7 +1720,7 @@ window.MMJobs = (function () {
       const sv = root.querySelector('#jaStF')?.value;
       if (jv && jv !== 'all') qs.set('job', jv);
       if (sv && sv !== 'all') qs.set('status', sv);
-      go('jobs/employer/applicants' + (qs.toString() ? '?' + qs.toString() : ''));
+      go('#/jobs/employer/applicants' + (qs.toString() ? '?' + qs.toString() : ''));
     };
     root.querySelector('#jaJobF')?.addEventListener('change', navApps);
     root.querySelector('#jaStF')?.addEventListener('change', navApps);
@@ -1948,7 +2024,7 @@ window.MMJobs = (function () {
     });
     root.querySelector('#jsAppFilter')?.addEventListener('change', e => {
       const v = e.target.value;
-      go('jobs/seeker/applications' + (v === 'all' ? '' : '?status=' + encodeURIComponent(v)));
+      go('#/jobs/seeker/applications' + (v === 'all' ? '' : '?status=' + encodeURIComponent(v)));
     });
     root.querySelectorAll('[data-withdraw]').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -2106,7 +2182,7 @@ window.MMJobs = (function () {
       if (cv !== 'all') next.set('cat', cv);
       if (tv !== 'all') next.set('town', tv);
       if (p > 1) next.set('page', String(p));
-      go('jobs/ads' + (next.toString() ? '?' + next.toString() : ''));
+      go('#/jobs/ads' + (next.toString() ? '?' + next.toString() : ''));
     };
     root.querySelector('#jbAdFilterForm')?.addEventListener('submit', e => { e.preventDefault(); nav(1); });
     root.querySelector('#jafCat')?.addEventListener('change', () => nav(1));
@@ -2129,16 +2205,17 @@ window.MMJobs = (function () {
     }
     if (seq !== routeRenderSeq) return;
 
+    const ownerAdmin = !!(data.user && data.user.isAdmin) || (typeof isAdmin === 'function' && isAdmin());
     const editId = params.get('edit') || '';
     const editing = editId ? data.ads.find(a => a.id === editId) : null;
     const fee = Number(data.listingFeePhp ?? 10);
     const g = editing || {
-      businessName: data.employer?.companyName || data.user.name || '',
+      businessName: data.employer?.companyName || (ownerAdmin ? 'MorionMarket Official' : (data.user.name || '')),
       municipality: data.employer?.municipality || 'Boac',
       barangay: data.employer?.barangay || '',
       province: data.employer?.province || 'Marinduque',
       location: data.employer?.address || '',
-      contactInfo: data.employer?.contactNumber || '',
+      contactInfo: data.employer?.contactNumber || (ownerAdmin ? (data.user?.email || '') : ''),
       durationDays: 30,
       images: []
     };
@@ -2149,10 +2226,14 @@ window.MMJobs = (function () {
         ${subnavHtml('my-ads')}
         <div class="jb-fee-banner" style="margin-top:16px">
           <div>
-            <strong>${editing ? 'Editing advertisement — ₱0 extra fee' : `Official listing rate: ₱${safeEsc(fee)} per new advertisement`}</strong>
-            <div class="jb-hint">${data.credits.available >= 1 && !editing
-              ? `You have ${data.credits.available} post credit(s) available — 1 credit will be reserved on submit.`
-              : 'All advertisements are reviewed by an administrator prior to publication. No external payment checkout is required.'}</div>
+            <strong>${editing
+              ? 'Editing advertisement — ₱0 extra fee'
+              : (ownerAdmin ? 'Admin Publishing — Published immediately (₱0 fee, no approval required)' : `Official listing rate: ₱${safeEsc(fee)} per new advertisement`)}</strong>
+            <div class="jb-hint">${ownerAdmin && !editing
+              ? 'Signed in as administrator. Your advertisement or announcement goes live right away with the listing fee waived.'
+              : (data.credits.available >= 1 && !editing
+                ? `You have ${data.credits.available} post credit(s) available — 1 credit will be reserved on submit.`
+                : 'All advertisements are reviewed by an administrator prior to publication. No external payment checkout is required.')}</div>
           </div>
         </div>
         <div class="jb-box">
@@ -2212,7 +2293,9 @@ window.MMJobs = (function () {
               <div class="jb-gallery" id="jaImgGrid"></div>
             </div>
             <div class="span-2 split-actions">
-              <button class="btn sun" type="submit">${editing && editing.status === 'published' ? 'Save Changes (Free)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`}</button>
+              <button class="btn sun" type="submit">${editing && editing.status === 'published'
+                ? 'Save Changes (Free)'
+                : (ownerAdmin ? 'Publish Immediately (Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
               <button class="btn line" type="button" id="jaDraftBtn">Save as Draft</button>
               <button class="btn line" type="button" id="jaPreviewBtn">Preview</button>
             </div>
@@ -2269,9 +2352,10 @@ window.MMJobs = (function () {
       try {
         const out = await api('/my-ads', { method: 'POST', requireAuth: true, body: collectAd(mode) });
         if (mode === 'draft') say('Advertisement draft saved.');
+        else if (out.ad && out.ad.status === 'published' && (!editing || editing.status !== 'published')) say('Advertisement published immediately! It is now live on the portal.');
         else if (out.feeRecord) say(`Advertisement submitted! Ref: ${out.feeRecord.referenceId}.`);
         else say('Advertisement updated.');
-        go('jobs/my-ads');
+        go('#/jobs/my-ads');
       } catch (err) { say(err.message); }
     };
     form?.addEventListener('submit', e => { e.preventDefault(); submitAd('submit'); });
@@ -2286,7 +2370,7 @@ window.MMJobs = (function () {
         <div class="jb-prose" style="margin-top:12px">${safeEsc(p.description)}</div>
         <p class="jb-hint" style="margin-top:10px">Contact: ${safeEsc(p.contactInfo)}</p>
         <div class="split-actions" style="margin-top:14px">
-          <button class="btn sun" id="jaPvSub">Submit for Review</button>
+          <button class="btn sun" id="jaPvSub">${ownerAdmin ? 'Publish Immediately' : 'Submit for Review'}</button>
           <button class="btn line" id="jaPvCls">Back to Edit</button>
         </div>
       `);
@@ -2439,6 +2523,6 @@ window.MMJobs = (function () {
   return {
     renderRoute,
     renderAdminSection,
-    _shared: { api, safeEsc, safeUrl, say, fmtDate, fmtDateTime, statusLabel, badgeHtml, openPrivateCv, AD_DURATIONS }
+    _shared: { api, safeEsc, safeUrl, say, fmtDate, fmtDateTime, statusLabel, badgeHtml, openPrivateCv, AD_DURATIONS, TOWNS, EMP_TYPES, WORK_SETUPS, townOptions, uploadImageFile, newSubKey, defaultDeadline }
   };
 })();

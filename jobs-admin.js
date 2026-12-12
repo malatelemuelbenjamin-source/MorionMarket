@@ -17,24 +17,119 @@ window.MMJobsAdmin = (function () {
   async function mount(seq) {
     const host = document.getElementById('jbAdminHost');
     if (!host || seq !== mountSeq) return;
-    const { api, safeEsc, say, fmtDate, fmtDateTime, statusLabel, badgeHtml, openPrivateCv, AD_DURATIONS } = sh();
+    const { api, safeEsc, safeUrl, say, fmtDate, fmtDateTime, statusLabel, badgeHtml, openPrivateCv, AD_DURATIONS, EMP_TYPES, townOptions, uploadImageFile, newSubKey, defaultDeadline } = sh();
+
+    if ((typeof MMDigital === 'object' ? MMDigital : null) && typeof MMDigital.syncSession === 'function') {
+      try { await MMDigital.syncSession(); } catch (e) { /* server call handles final check */ }
+    }
+    if (seq !== mountSeq) return;
 
     let data;
     try {
       data = await api('/admin/overview', { requireAuth: true });
     } catch (err) {
       if (seq !== mountSeq) return;
+      if (err.status === 403) {
+        host.innerHTML = `<div class="panel" style="max-width:540px">
+          <h3 style="margin-top:0">Owner Access Only</h3>
+          <p style="color:var(--muted)">Only the MorionMarket owner account can approve or manage Post &amp; Jobs listings.</p>
+        </div>`;
+        return;
+      }
+      if (err.status === 401) {
+        let adminClaimed = true;
+        let ownerEmail = (typeof currentUser === 'function' && currentUser()?.email) || (typeof ADMIN_EMAIL === 'string' ? ADMIN_EMAIL : 'lemuebenjamin.malate@gmail.com');
+        try {
+          const sRes = await fetch('/api/digital/auth/session', { credentials: 'same-origin' });
+          if (sRes.ok) {
+            const sJson = await sRes.json();
+            adminClaimed = sJson.adminClaimed !== false;
+            if (sJson.adminEmail) ownerEmail = sJson.adminEmail;
+          }
+        } catch (e) { /* keep defaults */ }
+        if (seq !== mountSeq) return;
+
+        if (!adminClaimed) {
+          host.innerHTML = `<div class="panel" style="max-width:480px">
+            <h3 style="margin-top:0">Set Your Admin Password</h3>
+            <p class="jb-hint" style="margin-top:0">One-time setup for <strong>${safeEsc(ownerEmail)}</strong> so your approvals stay verified on the server across Digital, Services, and Post &amp; Jobs.</p>
+            <form id="jbaInlineClaim" class="jb-list" style="margin-top:12px">
+              <div class="jb-field"><label for="jbacP1">Create Password (min 6 characters)</label><input id="jbacP1" type="password" minlength="6" required></div>
+              <div class="jb-field"><label for="jbacP2">Confirm Password</label><input id="jbacP2" type="password" minlength="6" required></div>
+              <button class="btn" type="submit" id="jbacBtn">Save &amp; Open Approvals</button>
+            </form>
+          </div>`;
+          host.querySelector('#jbaInlineClaim')?.addEventListener('submit', async e => {
+            e.preventDefault();
+            const p1 = host.querySelector('#jbacP1').value;
+            const p2 = host.querySelector('#jbacP2').value;
+            if (p1 !== p2) return say('Passwords do not match.');
+            const btn = host.querySelector('#jbacBtn');
+            btn.disabled = true;
+            btn.textContent = 'Opening...';
+            try {
+              const r = await fetch('/api/digital/auth/claim-admin', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'MorionMarket' },
+                body: JSON.stringify({ email: ownerEmail, password: p1 })
+              });
+              const j = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(j.error || 'Could not save admin password.');
+              if (j.token) { try { sessionStorage.setItem('mm_dig_sess_tok', j.token); } catch (e3) { /* ignore */ } }
+              if ((typeof MMDigital === 'object' ? MMDigital : null) && typeof MMDigital.syncSession === 'function') await MMDigital.syncSession();
+              mount(seq);
+            } catch (e2) {
+              btn.disabled = false;
+              btn.textContent = 'Save & Open Approvals';
+              say(e2.message);
+            }
+          });
+          return;
+        }
+
+        host.innerHTML = `<div class="panel" style="max-width:460px">
+          <h3 style="margin-top:0">Confirm Admin Password</h3>
+          <p class="jb-hint" style="margin-top:0">You are already recognized as <strong>${safeEsc(ownerEmail)}</strong>. Enter your admin password once to keep Post &amp; Jobs approvals unlocked in this browser.</p>
+          <form id="jbaInlineUnlock" class="jb-list" style="margin-top:12px">
+            <div class="jb-field"><label for="jbauPass">Admin Password</label><input id="jbauPass" type="password" required autocomplete="current-password" placeholder="Enter your admin password"></div>
+            <button class="btn" type="submit" id="jbauBtn">Unlock Approvals</button>
+          </form>
+        </div>`;
+        host.querySelector('#jbaInlineUnlock')?.addEventListener('submit', async e => {
+          e.preventDefault();
+          const pass = host.querySelector('#jbauPass').value;
+          const btn = host.querySelector('#jbauBtn');
+          btn.disabled = true;
+          btn.textContent = 'Unlocking...';
+          try {
+            if ((typeof MMDigital === 'object' ? MMDigital : null) && typeof MMDigital.onAuthSuccess === 'function') {
+              const out = await MMDigital.onAuthSuccess('in', ownerEmail, pass, 'Admin');
+              if (!out || !out.ok) throw new Error((out && out.error) || 'Incorrect admin password.');
+            } else {
+              const r = await fetch('/api/digital/auth/login', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'MorionMarket' },
+                body: JSON.stringify({ email: ownerEmail, password: pass })
+              });
+              const j = await r.json().catch(() => ({}));
+              if (!r.ok) throw new Error(j.error || 'Incorrect admin password.');
+              if (j.token) { try { sessionStorage.setItem('mm_dig_sess_tok', j.token); } catch (e3) { /* ignore */ } }
+            }
+            mount(seq);
+          } catch (e2) {
+            btn.disabled = false;
+            btn.textContent = 'Unlock Approvals';
+            say(e2.message);
+          }
+        });
+        return;
+      }
       host.innerHTML = `<div class="panel">
-        <h3>Post &amp; Jobs Admin Access</h3>
+        <h3 style="margin-top:0">Could not load Post &amp; Jobs</h3>
         <p style="color:var(--muted)">${safeEsc(err.message)}</p>
-        <div class="split-actions">
-          <button class="btn sm" id="jbaRetry">Retry</button>
-          ${window.MMDigital && typeof MMDigital.openAdminClaimModal === 'function'
-            ? '<button class="btn sm sun" id="jbaClaim">Verify Admin Session</button>' : ''}
-        </div>
       </div>`;
-      host.querySelector('#jbaRetry')?.addEventListener('click', () => mount(seq));
-      host.querySelector('#jbaClaim')?.addEventListener('click', () => MMDigital.openAdminClaimModal());
       return;
     }
     if (seq !== mountSeq) return;
@@ -87,6 +182,8 @@ window.MMJobsAdmin = (function () {
 
     let body = '';
     if (activeTab === 'overview') {
+      const pendingJobRows = data.jobs.filter(j => j.status === 'pending_review');
+      const pendingAdRows = data.ads.filter(a => a.status === 'pending_review');
       body = `
         <div class="jb-kpis">
           <div class="jb-kpi"><strong>${c.pendingJobs}</strong><span>Pending Jobs</span></div>
@@ -99,6 +196,50 @@ window.MMJobsAdmin = (function () {
           <div class="jb-kpi"><strong>${c.openReports}</strong><span>Open Reports</span></div>
           <div class="jb-kpi"><strong>₱${safeEsc(c.settledTotal)}</strong><span>Settled Fees</span></div>
         </div>
+        ${(pendingJobRows.length || pendingAdRows.length) ? `
+        <div class="jb-box" style="margin-bottom:16px">
+          <div class="jb-section-head" style="margin-bottom:10px">
+            <h3 style="margin:0">Waiting for Your Approval (${pendingJobRows.length + pendingAdRows.length})</h3>
+          </div>
+          <div class="jb-list">
+            ${pendingJobRows.map(j => `
+              <div class="jb-row-card">
+                <div class="jb-row-main">
+                  <div class="jb-tags" style="margin-bottom:4px">
+                    <span class="jb-badge">Job</span> ${badgeHtml(j.feeStatus)}
+                    ${j.feeRef ? `<span class="jb-badge">${safeEsc(j.feeRef)}</span>` : ''}
+                  </div>
+                  <strong>${safeEsc(j.title)}</strong>
+                  <div class="jb-hint">${safeEsc(j.companyName)} (${safeEsc(j.ownerEmail)}) · ${safeEsc(j.categoryName)} · ${safeEsc(j.municipality)}</div>
+                </div>
+                <div class="jb-row-actions">
+                  ${j.feeStatus === 'pending_verification'
+                    ? `<button class="btn sm ok" data-adm-job="approve_settle" data-id="${safeEsc(j.id)}">Settle &amp; Approve</button>
+                       <button class="btn sm line" data-adm-job="approve_waive" data-id="${safeEsc(j.id)}">Waive &amp; Approve</button>`
+                    : `<button class="btn sm ok" data-adm-job="approve" data-id="${safeEsc(j.id)}">Approve</button>`}
+                  <button class="btn sm line" data-adm-job="reject" data-id="${safeEsc(j.id)}">Decline</button>
+                </div>
+              </div>`).join('')}
+            ${pendingAdRows.map(a => `
+              <div class="jb-row-card">
+                <div class="jb-row-main">
+                  <div class="jb-tags" style="margin-bottom:4px">
+                    <span class="jb-badge">Ad</span> ${badgeHtml(a.feeStatus)}
+                    ${a.feeRef ? `<span class="jb-badge">${safeEsc(a.feeRef)}</span>` : ''}
+                  </div>
+                  <strong>${safeEsc(a.title)}</strong>
+                  <div class="jb-hint">${safeEsc(a.businessName)} (${safeEsc(a.ownerEmail)}) · ${safeEsc(a.categoryName)} · ${safeEsc(a.municipality)} · ${a.durationDays} days</div>
+                </div>
+                <div class="jb-row-actions">
+                  ${a.feeStatus === 'pending_verification'
+                    ? `<button class="btn sm ok" data-adm-ad="approve_settle" data-id="${safeEsc(a.id)}">Settle &amp; Approve</button>
+                       <button class="btn sm line" data-adm-ad="approve_waive" data-id="${safeEsc(a.id)}">Waive &amp; Approve</button>`
+                    : `<button class="btn sm ok" data-adm-ad="approve" data-id="${safeEsc(a.id)}">Approve</button>`}
+                  <button class="btn sm line" data-adm-ad="reject" data-id="${safeEsc(a.id)}">Decline</button>
+                </div>
+              </div>`).join('')}
+          </div>
+        </div>` : ''}
         <div class="jb-box">
           <h3>Listing Fee Policy Settings</h3>
           <p class="jb-hint" style="margin-top:0">Configure the per-post listing rate for new job listings and advertisements. No external payment gateway is connected — fees are tracked as manual reference records or post credits.</p>
@@ -115,7 +256,6 @@ window.MMJobsAdmin = (function () {
             </div>
             <div class="span-2">
               <button class="btn sm" type="submit">Save Pricing Policy</button>
-              <span class="jb-hint" style="margin-left:10px">Storage: ${safeEsc(data.storageMode || 'local')}</span>
             </div>
           </form>
         </div>`;
@@ -147,7 +287,7 @@ window.MMJobsAdmin = (function () {
                 ? `<button class="btn sm ok" data-adm-job="approve_settle" data-id="${safeEsc(j.id)}">Settle &amp; Approve</button>
                    <button class="btn sm line" data-adm-job="approve_waive" data-id="${safeEsc(j.id)}">Waive &amp; Approve</button>`
                 : `<button class="btn sm ok" data-adm-job="approve" data-id="${safeEsc(j.id)}">Approve</button>`) : ''}
-              ${['pending_review', 'published'].includes(j.status) ? `<button class="btn sm line" data-adm-job="reject" data-id="${safeEsc(j.id)}">Reject</button>` : ''}
+              ${['pending_review', 'published'].includes(j.status) ? `<button class="btn sm line" data-adm-job="reject" data-id="${safeEsc(j.id)}">Decline</button>` : ''}
               <button class="btn sm line" data-adm-job="toggle_featured" data-id="${safeEsc(j.id)}">${j.featured ? 'Unfeature' : 'Feature'}</button>
               <button class="btn sm line" data-adm-job="toggle_urgent" data-id="${safeEsc(j.id)}">${j.urgent ? 'Clear Urgent' : 'Mark Urgent'}</button>
               ${j.status === 'published' ? `<button class="btn sm line" data-adm-job="expire" data-id="${safeEsc(j.id)}">Expire</button>` : ''}
@@ -180,7 +320,7 @@ window.MMJobsAdmin = (function () {
                 ? `<button class="btn sm ok" data-adm-ad="approve_settle" data-id="${safeEsc(a.id)}">Settle &amp; Approve</button>
                    <button class="btn sm line" data-adm-ad="approve_waive" data-id="${safeEsc(a.id)}">Waive &amp; Approve</button>`
                 : `<button class="btn sm ok" data-adm-ad="approve" data-id="${safeEsc(a.id)}">Approve</button>`) : ''}
-              ${['pending_review', 'published'].includes(a.status) ? `<button class="btn sm line" data-adm-ad="reject" data-id="${safeEsc(a.id)}">Reject</button>` : ''}
+              ${['pending_review', 'published'].includes(a.status) ? `<button class="btn sm line" data-adm-ad="reject" data-id="${safeEsc(a.id)}">Decline</button>` : ''}
               <button class="btn sm line" data-adm-ad="toggle_featured" data-id="${safeEsc(a.id)}">${a.featured ? 'Unfeature' : 'Feature'}</button>
             </div>
           </div>`).join('')}</div>` : '<div class="jb-empty"><p>No advertisements in this view.</p></div>'}`;
@@ -307,7 +447,11 @@ window.MMJobsAdmin = (function () {
             <h2 style="margin:0">Post &amp; Jobs Portal Management</h2>
             <p class="jb-hint" style="margin:2px 0 0">Moderate job posts, advertisements, categories, employers, applications, reports, and ₱${safeEsc(data.settings.listingFeePhp)} listing-fee records.</p>
           </div>
-          <a class="btn sm line" href="#/jobs">Open Portal</a>
+          <div class="jb-row-actions">
+            <button type="button" class="btn sm" id="jbaQuickPostJob">+ Post Job Now</button>
+            <button type="button" class="btn sm sun" id="jbaQuickPostAd">+ Post Ad Now</button>
+            <a class="btn sm line" href="#/jobs">Open Portal</a>
+          </div>
         </div>
         <div class="jb-admin-tabs">
           ${tabs.map(([id, lbl]) => `<button type="button" data-jba-tab="${id}" class="${activeTab === id ? 'active' : ''}">${safeEsc(lbl)}</button>`).join('')}
@@ -336,12 +480,232 @@ window.MMJobsAdmin = (function () {
       } catch (err) { say(err.message); }
     });
 
-    // Reason modal helper (never uses window.prompt)
+    // Direct in-dashboard Quick-Post Job modal (publishes live immediately, fee waived)
+    const activeJobCats = (data.jobCategories || []).filter(cat => cat.active);
+    const activeAdCats = (data.adCategories || []).filter(cat => cat.active);
+    const adminContact = (typeof currentUser === 'function' && currentUser()?.email) || (typeof ADMIN_EMAIL === 'string' ? ADMIN_EMAIL : 'lemuebenjamin.malate@gmail.com');
+
+    host.querySelector('#jbaQuickPostJob')?.addEventListener('click', () => {
+      let uploadedImg;
+      const subKey = newSubKey('admjob');
+      openModal(`
+        <h2 style="margin-top:0">Post Job Directly (Live Immediately)</h2>
+        <p class="jb-hint" style="margin-top:0">Admin post — bypasses approval and waives the listing fee automatically.</p>
+        <form id="jbaQpJobForm" class="jb-form-grid" style="margin-top:12px">
+          <div class="jb-field">
+            <label for="qpjTitle">Job Title *</label>
+            <input id="qpjTitle" required minlength="3" maxlength="120" placeholder="e.g., Store Cashier or Delivery Rider">
+          </div>
+          <div class="jb-field">
+            <label for="qpjCat">Category</label>
+            <select id="qpjCat">${activeJobCats.map(cat => `<option value="${safeEsc(cat.id)}">${safeEsc(cat.ico || '💼')} ${safeEsc(cat.name)}</option>`).join('')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpjComp">Company / Office</label>
+            <input id="qpjComp" maxlength="120" value="MorionMarket Official">
+          </div>
+          <div class="jb-field">
+            <label for="qpjTown">Municipality</label>
+            <select id="qpjTown">${townOptions('Boac')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpjType">Employment Type</label>
+            <select id="qpjType">${EMP_TYPES.map(t => `<option value="${safeEsc(t.id)}">${safeEsc(t.label)}</option>`).join('')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpjDeadline">Application Deadline</label>
+            <input id="qpjDeadline" type="date" value="${safeEsc(defaultDeadline(30))}">
+          </div>
+          <div class="jb-field">
+            <label for="qpjSal">Salary Note (optional)</label>
+            <input id="qpjSal" maxlength="80" placeholder="e.g., ₱15,000/month or Negotiable">
+          </div>
+          <div class="jb-field">
+            <label for="qpjContact">Contact Info (optional)</label>
+            <input id="qpjContact" maxlength="220" value="${safeEsc(adminContact)}" placeholder="Phone number or email">
+          </div>
+          <div class="jb-field span-2">
+            <label for="qpjDesc">Job Details / Description *</label>
+            <textarea id="qpjDesc" required minlength="5" maxlength="4000" rows="4" placeholder="Role summary, key duties, requirements, and how to apply."></textarea>
+          </div>
+          <div class="jb-field span-2">
+            <label for="qpjImg">Banner / Flyer Image (optional)</label>
+            <input id="qpjImg" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+            <div id="qpjImgPv" style="margin-top:6px"></div>
+          </div>
+          <div class="jb-field span-2" style="display:flex;gap:18px;flex-wrap:wrap;flex-direction:row">
+            <label class="jb-check"><input type="checkbox" id="qpjUrgent"> Urgent Hiring</label>
+            <label class="jb-check"><input type="checkbox" id="qpjFeatured"> Feature on Homepage</label>
+          </div>
+          <div class="span-2 split-actions">
+            <button class="btn" type="submit" id="qpjSubmit">Publish Live Now (₱0)</button>
+            <a class="btn line" href="#/jobs/employer/new" id="qpjFull">Full Form</a>
+            <button class="btn line" type="button" id="qpjCancel">Cancel</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('qpjCancel')?.addEventListener('click', closeModal);
+      document.getElementById('qpjFull')?.addEventListener('click', closeModal);
+      document.getElementById('qpjImg')?.addEventListener('change', async e => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          uploadedImg = await uploadImageFile(f);
+          const pv = document.getElementById('qpjImgPv');
+          if (pv && safeUrl(uploadedImg)) pv.innerHTML = `<img src="${safeEsc(safeUrl(uploadedImg))}" alt="Preview" style="max-height:110px;border-radius:8px">`;
+        } catch (err) { say(err.message); }
+      });
+      document.getElementById('jbaQpJobForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = document.getElementById('qpjSubmit');
+        btn.disabled = true;
+        btn.textContent = 'Publishing...';
+        try {
+          const payload = {
+            mode: 'submit',
+            submissionKey: subKey,
+            title: document.getElementById('qpjTitle').value.trim(),
+            categoryId: document.getElementById('qpjCat').value,
+            companyName: document.getElementById('qpjComp').value.trim(),
+            municipality: document.getElementById('qpjTown').value,
+            employmentType: document.getElementById('qpjType').value,
+            deadline: document.getElementById('qpjDeadline').value,
+            salaryNote: document.getElementById('qpjSal').value.trim(),
+            contactInfo: document.getElementById('qpjContact').value.trim(),
+            description: document.getElementById('qpjDesc').value.trim(),
+            urgent: document.getElementById('qpjUrgent').checked,
+            featured: document.getElementById('qpjFeatured').checked
+          };
+          if (uploadedImg) payload.image = uploadedImg;
+          await api('/employer/listings', { method: 'POST', requireAuth: true, body: payload });
+          closeModal();
+          say('Job published live immediately!');
+          activeTab = 'jobs';
+          mount(seq);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Publish Live Now (₱0)';
+          say(err.message);
+        }
+      });
+    });
+
+    // Direct in-dashboard Quick-Post Advertisement modal (publishes live immediately, fee waived)
+    host.querySelector('#jbaQuickPostAd')?.addEventListener('click', () => {
+      const images = [];
+      const subKey = newSubKey('admad');
+      openModal(`
+        <h2 style="margin-top:0">Post Advertisement Directly (Live Immediately)</h2>
+        <p class="jb-hint" style="margin-top:0">Admin post — bypasses approval and waives the listing fee automatically.</p>
+        <form id="jbaQpAdForm" class="jb-form-grid" style="margin-top:12px">
+          <div class="jb-field">
+            <label for="qpaTitle">Title *</label>
+            <input id="qpaTitle" required minlength="3" maxlength="120" placeholder="e.g., Official Announcement or Grand Promo">
+          </div>
+          <div class="jb-field">
+            <label for="qpaCat">Category</label>
+            <select id="qpaCat">${activeAdCats.map(cat => `<option value="${safeEsc(cat.id)}">${safeEsc(cat.ico || '📢')} ${safeEsc(cat.name)}</option>`).join('')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpaBiz">Business / Organization</label>
+            <input id="qpaBiz" maxlength="120" value="MorionMarket Official">
+          </div>
+          <div class="jb-field">
+            <label for="qpaTown">Municipality</label>
+            <select id="qpaTown">${townOptions('Boac')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpaDur">Display Duration</label>
+            <select id="qpaDur">${AD_DURATIONS.map(d => `<option value="${d}"${d === Number(data.settings.defaultAdDays || 30) ? ' selected' : ''}>${d} days</option>`).join('')}</select>
+          </div>
+          <div class="jb-field">
+            <label for="qpaContact">Contact Info (optional)</label>
+            <input id="qpaContact" maxlength="220" value="${safeEsc(adminContact)}" placeholder="Phone number or email">
+          </div>
+          <div class="jb-field">
+            <label for="qpaLoc">Venue / Address (optional)</label>
+            <input id="qpaLoc" maxlength="220" placeholder="e.g., Boac Town Plaza">
+          </div>
+          <div class="jb-field">
+            <label for="qpaLink">External Link (optional)</label>
+            <input id="qpaLink" type="url" maxlength="400" placeholder="https://...">
+          </div>
+          <div class="jb-field span-2">
+            <label for="qpaDesc">Details / Announcement *</label>
+            <textarea id="qpaDesc" required minlength="5" maxlength="3500" rows="4" placeholder="Write your announcement, promo, or event details."></textarea>
+          </div>
+          <div class="jb-field span-2">
+            <label for="qpaImgs">Photos / Flyers (optional, up to 6)</label>
+            <input id="qpaImgs" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+            <div class="jb-hint" id="qpaImgCount"></div>
+          </div>
+          <div class="jb-field span-2">
+            <label class="jb-check"><input type="checkbox" id="qpaFeatured"> Feature on Homepage</label>
+          </div>
+          <div class="span-2 split-actions">
+            <button class="btn sun" type="submit" id="qpaSubmit">Publish Live Now (₱0)</button>
+            <a class="btn line" href="#/jobs/post-ad" id="qpaFull">Full Form</a>
+            <button class="btn line" type="button" id="qpaCancel">Cancel</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('qpaCancel')?.addEventListener('click', closeModal);
+      document.getElementById('qpaFull')?.addEventListener('click', closeModal);
+      document.getElementById('qpaImgs')?.addEventListener('change', async e => {
+        for (const f of Array.from(e.target.files || [])) {
+          if (images.length >= 6) break;
+          try {
+            const url = await uploadImageFile(f);
+            images.push(url);
+            const cnt = document.getElementById('qpaImgCount');
+            if (cnt) cnt.textContent = `${images.length} photo(s) attached.`;
+          } catch (err) { say(err.message); }
+        }
+        e.target.value = '';
+      });
+      document.getElementById('jbaQpAdForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = document.getElementById('qpaSubmit');
+        btn.disabled = true;
+        btn.textContent = 'Publishing...';
+        try {
+          await api('/my-ads', {
+            method: 'POST',
+            requireAuth: true,
+            body: {
+              mode: 'submit',
+              submissionKey: subKey,
+              title: document.getElementById('qpaTitle').value.trim(),
+              categoryId: document.getElementById('qpaCat').value,
+              businessName: document.getElementById('qpaBiz').value.trim(),
+              municipality: document.getElementById('qpaTown').value,
+              durationDays: Number(document.getElementById('qpaDur').value) || 30,
+              contactInfo: document.getElementById('qpaContact').value.trim(),
+              location: document.getElementById('qpaLoc').value.trim(),
+              externalUrl: document.getElementById('qpaLink').value.trim(),
+              description: document.getElementById('qpaDesc').value.trim(),
+              featured: document.getElementById('qpaFeatured').checked,
+              images
+            }
+          });
+          closeModal();
+          say('Advertisement published live immediately!');
+          activeTab = 'ads';
+          mount(seq);
+        } catch (err) {
+          btn.disabled = false;
+          btn.textContent = 'Publish Live Now (₱0)';
+          say(err.message);
+        }
+      });
+    });
+
+    // Reason modal helper (never uses window.prompt; optional note for fast admin decisions)
     const askReason = (title, placeholder, onConfirm) => {
       openModal(`
         <h2 style="margin-top:0">${safeEsc(title)}</h2>
         <form id="jbaReasonForm" class="jb-list">
-          <div class="jb-field"><textarea id="jbaReasonTxt" required minlength="4" maxlength="400" placeholder="${safeEsc(placeholder)}"></textarea></div>
+          <div class="jb-field"><textarea id="jbaReasonTxt" maxlength="400" placeholder="${safeEsc(placeholder)} (optional)"></textarea></div>
           <div class="split-actions">
             <button class="btn" type="submit">Confirm</button>
             <button class="btn line" type="button" id="jbaReasonNo">Cancel</button>

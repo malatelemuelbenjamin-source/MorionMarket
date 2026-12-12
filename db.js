@@ -21,13 +21,21 @@ window.MMDB = (function () {
     online = true;
     const { data } = await client.auth.getSession();
     if (data && data.session && data.session.user) {
-      state.session = { email: data.session.user.email, role: 'buyer' };
+      const em = data.session.user.email;
+      state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : 'buyer' };
     }
     await refresh();
     client.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
         state.session = null;
         saveLocal();
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && session.user && session.user.email) {
+        const em = session.user.email;
+        state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : (state.session?.role || 'buyer') };
+        saveLocal();
+        if (window.MMDigital && typeof window.MMDigital.syncSession === 'function') {
+          window.MMDigital.syncSession().catch(() => {});
+        }
       }
     });
     return true;
@@ -150,8 +158,9 @@ window.MMDB = (function () {
     }
     saveLocal();
     if (state.session && isAdminEmail(state.session.email)) {
-      const me = state.users.find(u => u.email === ADMIN_EMAIL);
-      if (!me) state.users.push({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+      const adminEm = String(state.session.email || '').trim().toLowerCase();
+      const me = state.users.find(u => u.email === adminEm);
+      if (!me) state.users.push({ email: adminEm, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
     }
     return true;
   }

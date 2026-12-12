@@ -2490,11 +2490,20 @@ const MMServices = (function () {
     const host = document.getElementById('svAdminRoot');
     if (!host) return;
     await ensureSessionReady();
-    if (!getAuthToken()) {
-      host.innerHTML = `<div class="panel"><h3>Admin Server Session Required</h3><p style="color:var(--muted)">Sign in or claim your admin session to review Verified Services providers, listings, and credits.</p><button class="btn sm" type="button" id="svAdmAuthBtn">Open Admin Sign-in</button></div>`;
-      const btn = document.getElementById('svAdmAuthBtn');
-      if (btn) btn.addEventListener('click', () => {
-        if (typeof MMDigital === 'object') MMDigital.openAdminClaimModal();
+    const hasServSess = !!(getAuthToken() || (typeof MMDigital === 'object' && typeof MMDigital.getUser === 'function' && MMDigital.getUser()));
+    if (!hasServSess) {
+      host.innerHTML = `<div class="panel" style="max-width:460px"><h3 style="margin-top:0">Confirm Admin Password</h3><p style="color:var(--muted)">Enter your admin password once to unlock Verified Services approvals in this browser.</p><form id="svAdmUnlock" style="display:grid;gap:10px;margin-top:10px"><input type="password" id="svAdmPass" required placeholder="Admin password" autocomplete="current-password" style="padding:10px 12px;border:1px solid var(--line);border-radius:10px"><button class="btn sm" type="submit">Unlock Approvals</button></form></div>`;
+      document.getElementById('svAdmUnlock')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const u = typeof currentUser === 'function' ? currentUser() : null;
+        const email = (u && u.email) || (typeof ADMIN_EMAIL === 'string' ? ADMIN_EMAIL : 'lemuebenjamin.malate@gmail.com');
+        const pass = document.getElementById('svAdmPass').value;
+        if (typeof MMDigital === 'object' && typeof MMDigital.onAuthSuccess === 'function') {
+          const out = await MMDigital.onAuthSuccess('in', email, pass, (u && u.name) || 'Admin');
+          if (out && out.needsAdminClaim) return MMDigital.openAdminClaimModal();
+          if (!out || !out.ok) return toast((out && out.error) || 'Incorrect admin password.', 'bad');
+          mountAdminServices();
+        }
       });
       return;
     }

@@ -2,7 +2,16 @@
 // Integrates seamlessly into MorionMarket's router, auth, account, and admin dashboard.
 
 const MMDigital = (function () {
-  let sessionToken = '';
+  const TOK_KEY = 'mm_dig_sess_tok';
+  const loadTok = () => { try { return sessionStorage.getItem(TOK_KEY) || ''; } catch (e) { return ''; } };
+  const saveTok = t => {
+    sessionToken = t || '';
+    try {
+      if (sessionToken) sessionStorage.setItem(TOK_KEY, sessionToken);
+      else sessionStorage.removeItem(TOK_KEY);
+    } catch (e) { /* ignore */ }
+  };
+  let sessionToken = loadTok();
   let sessionUser = null;
   let adminClaimed = true;
   let catalogCache = null;
@@ -140,20 +149,33 @@ const MMDigital = (function () {
     try {
       const sess = await api('/api/digital/auth/session');
       adminClaimed = sess.adminClaimed !== false;
-      if (sess.user) {
-        sessionUser = sess.user;
-        return sessionUser;
-      }
+      const serverUser = sess.user || null;
       if (window.MMDB && MMDB.online && MMDB.client) {
         const { data } = await MMDB.client.auth.getSession();
-        const at = data && data.session && data.session.access_token;
-        if (at) {
+        let activeSess = data && data.session;
+        let at = activeSess && activeSess.access_token;
+        if (!at) {
+          try {
+            const ref = await MMDB.client.auth.refreshSession();
+            activeSess = ref && ref.data && ref.data.session;
+            at = activeSess && activeSess.access_token;
+          } catch (e) { /* ignore */ }
+        }
+        const supaEmail = String(activeSess && activeSess.user && activeSess.user.email || '').trim().toLowerCase();
+        const serverEmail = String(serverUser && serverUser.email || '').trim().toLowerCase();
+        if (at && (!serverUser || (supaEmail && supaEmail !== serverEmail))) {
           const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
-          sessionToken = ex.token || '';
+          saveTok(ex.token || '');
           sessionUser = ex.user || null;
           return sessionUser;
         }
       }
+      if (sess.token) saveTok(sess.token);
+      if (serverUser) {
+        sessionUser = serverUser;
+        return sessionUser;
+      }
+      saveTok('');
       sessionUser = null;
       return null;
     } catch (e) {
@@ -168,7 +190,7 @@ const MMDigital = (function () {
         const at = data && data.session && data.session.access_token;
         if (at) {
           const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
-          sessionToken = ex.token || '';
+          saveTok(ex.token || '');
           sessionUser = ex.user || null;
           refreshNotificationCount();
           return { ok: true };
@@ -178,18 +200,24 @@ const MMDigital = (function () {
         const st = await api('/api/digital/auth/session');
         adminClaimed = st.adminClaimed !== false;
         if (!adminClaimed) {
-          // Wait until admin claims password via first-run modal or attempt login if env set
           try {
             const res = await api('/api/digital/auth/login', { method: 'POST', body: { email, password: pass } });
-            sessionToken = res.token || '';
+            saveTok(res.token || '');
             sessionUser = res.user || null;
             return { ok: true };
           } catch (err) {
+            if (err.data && err.data.needsAdminClaim && String(pass || '').length >= 6) {
+              const claimed = await api('/api/digital/auth/claim-admin', { method: 'POST', body: { email, password: pass } });
+              saveTok(claimed.token || '');
+              sessionUser = claimed.user || null;
+              adminClaimed = true;
+              return { ok: true };
+            }
             return { ok: false, needsAdminClaim: !!(err.data && err.data.needsAdminClaim), error: err.message };
           }
         }
         const res = await api('/api/digital/auth/login', { method: 'POST', body: { email, password: pass } });
-        sessionToken = res.token || '';
+        saveTok(res.token || '');
         sessionUser = res.user || null;
         return { ok: true };
       }
@@ -198,7 +226,7 @@ const MMDigital = (function () {
         ? { email, password: pass, name }
         : { email, password: pass, name, bootstrapFromDemo: true };
       const res = await api(endpoint, { method: 'POST', body: payload });
-      sessionToken = res.token || '';
+      saveTok(res.token || '');
       sessionUser = res.user || null;
       refreshNotificationCount();
       return { ok: true };
@@ -208,7 +236,7 @@ const MMDigital = (function () {
   }
 
   async function onSignOut() {
-    sessionToken = '';
+    saveTok('');
     sessionUser = null;
     unreadCount = 0;
     sellerDashCache = null;
@@ -282,7 +310,7 @@ const MMDigital = (function () {
       if (p1 !== p2) { toast('Passwords do not match.', 'bad'); return; }
       try {
         const res = await api('/api/digital/auth/claim-admin', { method: 'POST', body: { password: p1 } });
-        sessionToken = res.token || '';
+        saveTok(res.token || '');
         sessionUser = res.user || null;
         adminClaimed = true;
         closeModal();
@@ -2988,3 +3016,4 @@ const MMDigital = (function () {
     renderAdminSection
   };
 })();
+window.MMDigital = MMDigital;

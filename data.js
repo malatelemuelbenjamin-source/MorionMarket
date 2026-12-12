@@ -1,7 +1,8 @@
 // MorionMarket — demo store data, kept in this browser (localStorage).
 const MM_KEY = 'morionmarket_v4';
 // The owner account. Admin access is tied to this email only, never to a stored role.
-const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
+const ADMIN_EMAIL = 'lemuebenjamin.malate@gmail.com';
+const ADMIN_EMAILS = ['lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com'];
 
 // Photos are loaded from Wikimedia Commons, so the repo stays text only.
 const IMGS = {
@@ -179,7 +180,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const peso = n => '₱' + Number(n).toLocaleString('en-PH');
 const catOf = key => CATS.find(c => c.key === key) || CATS[CATS.length - 1];
 const uid = p => p + Math.random().toString(36).slice(2, 8);
-const isAdminEmail = email => String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
+const isAdminEmail = email => ADMIN_EMAILS.includes(String(email || '').trim().toLowerCase());
 const vehOf = key => VEHICLES.find(v => v.key === key) || VEHICLES[0];
 
 function currentUser() {
