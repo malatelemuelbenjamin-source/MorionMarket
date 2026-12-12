@@ -4,6 +4,7 @@
 
 const { handleDigitalApi } = require('../digital-backend');
 const { handleServicesApi } = require('../services-backend');
+const { handleJobsApi } = require('../jobs-backend');
 
 function sendForbidden(res) {
   res.writeHead(403, {
@@ -37,7 +38,7 @@ function resolveRequestUrl(req, forcedPrefix) {
 
   const prefix = forcedPrefix || urlObj.searchParams.get('__mm_prefix');
   let urlPath;
-  if (prefix === 'digital' || prefix === 'services') {
+  if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs') {
     const fromRewrite = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
     const fromQuery = req.query && req.query.path
       ? (Array.isArray(req.query.path) ? req.query.path : [req.query.path]).filter(Boolean)
@@ -81,6 +82,9 @@ async function handler(req, res, forcedPrefix) {
   }
   if (urlPath.startsWith('/api/services/')) {
     return handleServicesApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath.startsWith('/api/jobs/')) {
+    return handleJobsApi(req, res, urlPath, urlObj);
   }
 
   res.writeHead(404, {

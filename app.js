@@ -73,6 +73,7 @@ function render() {
   else if (head === 'deliver') view.innerHTML = viewDeliver(params);
   else if (head === 'digital') view.innerHTML = typeof MMDigital === 'object' ? MMDigital.renderRoute(path, params) : notFound();
   else if (head === 'services' || head === 'service') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
+  else if (head === 'jobs' || head === 'job') view.innerHTML = typeof MMJobs === 'object' ? MMJobs.renderRoute(path, params) : notFound();
   else if (head === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
   else if (head === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
   else view.innerHTML = notFound();

@@ -84,7 +84,9 @@ let digitalLastHydratedAt = 0;
 let digitalHydratePromise = null;
 
 function hasRemoteStore() {
-  return !!(SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY);
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return false;
+  if (SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_publishable_')) return false;
+  return true;
 }
 
 function getStorageMode() {
@@ -94,12 +96,15 @@ function getStorageMode() {
 }
 
 function remoteHeaders(extra) {
-  return {
+  const headers = {
     apikey: SUPABASE_SERVICE_ROLE_KEY,
-    Authorization: 'Bearer ' + SUPABASE_SERVICE_ROLE_KEY,
     'Content-Type': 'application/json',
     ...(extra || {})
   };
+  if (!SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_secret_')) {
+    headers.Authorization = 'Bearer ' + SUPABASE_SERVICE_ROLE_KEY;
+  }
+  return headers;
 }
 
 async function remoteReadStore(storeKey) {
@@ -114,9 +119,11 @@ async function remoteReadStore(storeKey) {
       signal: ctrl.signal
     });
     if (!res.ok) {
-      if (res.status === 404) remoteTableReady = false;
       const msg = await res.text().catch(() => '');
-      if (msg.includes('portal_kv_store')) remoteTableReady = false;
+      if (res.status === 401 || res.status === 403 || res.status === 404 || msg.includes('portal_kv_store')) {
+        remoteTableReady = false;
+      }
+      console.warn('[MorionMarket] Remote read failed:', res.status);
       return null;
     }
     remoteTableReady = true;
@@ -159,7 +166,9 @@ function queueRemoteSave(storeKey, snapshotObj) {
       });
       if (!res.ok) {
         const msg = await res.text().catch(() => '');
-        if (res.status === 404 || msg.includes('portal_kv_store')) remoteTableReady = false;
+        if (res.status === 401 || res.status === 403 || res.status === 404 || msg.includes('portal_kv_store')) {
+          remoteTableReady = false;
+        }
         console.warn('[MorionMarket] Remote write failed:', res.status);
       } else {
         remoteTableReady = true;

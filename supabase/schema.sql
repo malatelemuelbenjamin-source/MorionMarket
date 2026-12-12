@@ -1026,5 +1026,324 @@ create table if not exists public.portal_kv_store (
 
 alter table public.portal_kv_store enable row level security;
 
+-- ============================================================
+-- POST & JOBS PORTAL (Additive, backward-compatible)
+-- Default listing policy: ₱10 per new job or advertisement post.
+-- Preserves all existing stores, digital, and verified services tables.
+-- ============================================================
+create table if not exists public.job_settings (
+  id int primary key default 1 check (id = 1),
+  listing_fee_php numeric(10,2) not null default 10.00,
+  default_ad_days integer not null default 30,
+  updated_by text default '',
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_categories (
+  id text primary key,
+  group_type text not null check (group_type in ('job', 'ad')),
+  slug text not null,
+  name text not null,
+  ico text default '💼',
+  description text default '',
+  active boolean not null default true,
+  sort_order integer not null default 99,
+  created_at timestamptz not null default now(),
+  unique (group_type, slug)
+);
+
+create table if not exists public.job_employers (
+  id text primary key,
+  email text unique not null,
+  company_name text not null,
+  account_type text not null default 'business',
+  industry text default '',
+  logo_url text default '',
+  description text default '',
+  address text default '',
+  province text not null default 'Marinduque',
+  municipality text not null default '',
+  barangay text default '',
+  contact_number text default '',
+  contact_email text default '',
+  website_url text default '',
+  verified_badge boolean not null default false,
+  suspended boolean not null default false,
+  suspend_reason text default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_seekers (
+  id text primary key,
+  email text unique not null,
+  full_name text not null,
+  photo_url text default '',
+  contact_number text default '',
+  address text default '',
+  province text not null default 'Marinduque',
+  municipality text default '',
+  barangay text default '',
+  summary text default '',
+  education text default '',
+  experience text default '',
+  skills text[] not null default '{}',
+  certifications text[] not null default '{}',
+  cv_doc_id text default '',
+  cv_file_name text default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_listings (
+  id text primary key,
+  employer_id text not null references public.job_employers(id),
+  owner_email text not null,
+  submission_key text default '',
+  title text not null,
+  company_name text not null,
+  category_id text not null references public.job_categories(id),
+  description text not null,
+  responsibilities text not null,
+  qualifications text not null,
+  skills text[] not null default '{}',
+  education text not null,
+  experience text not null,
+  employment_type text not null default 'full-time',
+  work_setup text not null default 'onsite',
+  salary_min numeric(12,2),
+  salary_max numeric(12,2),
+  salary_note text default '',
+  vacancies integer not null default 1,
+  work_location text not null,
+  province text not null default 'Marinduque',
+  municipality text not null,
+  barangay text default '',
+  deadline date not null,
+  contact_info text not null,
+  instructions text not null,
+  image_url text default '',
+  urgent boolean not null default false,
+  featured boolean not null default false,
+  status text not null default 'draft',
+  review_reason text default '',
+  fee_record_id text default '',
+  fee_status text not null default 'unbilled',
+  views integer not null default 0,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_saved (
+  user_email text not null,
+  job_id text not null references public.job_listings(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_email, job_id)
+);
+
+create table if not exists public.job_applications (
+  id text primary key,
+  job_id text not null references public.job_listings(id) on delete cascade,
+  employer_id text not null references public.job_employers(id),
+  seeker_email text not null,
+  seeker_name text not null,
+  contact_number text default '',
+  municipality text default '',
+  cover_message text default '',
+  cv_doc_id text default '',
+  cv_file_name text default '',
+  status text not null default 'submitted',
+  employer_response text default '',
+  private_notes text default '',
+  interview_at timestamptz,
+  interview_location text default '',
+  interview_notes text default '',
+  responded_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_application_history (
+  id text primary key,
+  application_id text not null references public.job_applications(id) on delete cascade,
+  from_status text default '',
+  to_status text not null,
+  actor_email text not null,
+  note text default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.job_advertisements (
+  id text primary key,
+  owner_email text not null,
+  employer_id text default '',
+  submission_key text default '',
+  title text not null,
+  category_id text not null references public.job_categories(id),
+  description text not null,
+  images text[] not null default '{}',
+  business_name text not null,
+  contact_info text not null,
+  location text not null,
+  province text not null default 'Marinduque',
+  municipality text not null,
+  barangay text default '',
+  duration_days integer not null default 30,
+  external_url text default '',
+  featured boolean not null default false,
+  status text not null default 'draft',
+  review_reason text default '',
+  fee_record_id text default '',
+  fee_status text not null default 'unbilled',
+  views integer not null default 0,
+  published_at timestamptz,
+  expires_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_listing_fees (
+  id text primary key,
+  reference_id text unique not null,
+  owner_email text not null,
+  target_type text not null check (target_type in ('job', 'ad')),
+  target_id text not null,
+  target_title text default '',
+  amount_php numeric(10,2) not null default 10.00,
+  status text not null default 'pending_verification',
+  method_note text default '',
+  recorded_by text default '',
+  settled_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_credit_accounts (
+  email text primary key,
+  available integer not null default 0,
+  reserved integer not null default 0,
+  used integer not null default 0,
+  total_granted integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.job_credit_transactions (
+  id text primary key,
+  email text not null,
+  tx_type text not null,
+  credits integer not null,
+  amount_php numeric(10,2) not null default 0,
+  ref_id text default '',
+  reason text default '',
+  actor_email text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.job_reports (
+  id text primary key,
+  target_type text not null check (target_type in ('job', 'ad', 'employer')),
+  target_id text not null,
+  target_title text default '',
+  reporter_email text not null,
+  reason text not null,
+  details text not null,
+  status text not null default 'open',
+  admin_note text default '',
+  resolved_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.job_audit_logs (
+  id text primary key,
+  actor_email text not null,
+  action text not null,
+  target_type text not null,
+  target_id text not null,
+  reason text default '',
+  meta jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_job_listings_status_muni on public.job_listings (status, municipality);
+create index if not exists idx_job_listings_cat on public.job_listings (category_id);
+create index if not exists idx_job_listings_owner on public.job_listings (owner_email);
+create index if not exists idx_job_ads_status_muni on public.job_advertisements (status, municipality);
+create index if not exists idx_job_apps_job on public.job_applications (job_id);
+create index if not exists idx_job_apps_seeker on public.job_applications (seeker_email);
+create index if not exists idx_job_fees_owner_target on public.job_listing_fees (owner_email, target_type, target_id);
+
+alter table public.job_settings enable row level security;
+alter table public.job_categories enable row level security;
+alter table public.job_employers enable row level security;
+alter table public.job_seekers enable row level security;
+alter table public.job_listings enable row level security;
+alter table public.job_saved enable row level security;
+alter table public.job_applications enable row level security;
+alter table public.job_application_history enable row level security;
+alter table public.job_advertisements enable row level security;
+alter table public.job_listing_fees enable row level security;
+alter table public.job_credit_accounts enable row level security;
+alter table public.job_credit_transactions enable row level security;
+alter table public.job_reports enable row level security;
+alter table public.job_audit_logs enable row level security;
+
+drop policy if exists "job settings read" on public.job_settings;
+create policy "job settings read" on public.job_settings for select using (true);
+drop policy if exists "job settings admin" on public.job_settings;
+create policy "job settings admin" on public.job_settings for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "job categories read" on public.job_categories;
+create policy "job categories read" on public.job_categories for select using (active = true or public.is_admin());
+drop policy if exists "job categories admin" on public.job_categories;
+create policy "job categories admin" on public.job_categories for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "job employers public read" on public.job_employers;
+create policy "job employers public read" on public.job_employers for select using (suspended = false or email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job employers own write" on public.job_employers;
+create policy "job employers own write" on public.job_employers for all using (email = auth.jwt() ->> 'email' or public.is_admin()) with check (email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "job seekers private" on public.job_seekers;
+create policy "job seekers private" on public.job_seekers for all using (email = auth.jwt() ->> 'email' or public.is_admin()) with check (email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "job listings read" on public.job_listings;
+create policy "job listings read" on public.job_listings for select using (status = 'published' or owner_email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job listings write" on public.job_listings;
+create policy "job listings write" on public.job_listings for all using (owner_email = auth.jwt() ->> 'email' or public.is_admin()) with check (owner_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "job saved own" on public.job_saved;
+create policy "job saved own" on public.job_saved for all using (user_email = auth.jwt() ->> 'email') with check (user_email = auth.jwt() ->> 'email');
+
+drop policy if exists "job apps access" on public.job_applications;
+create policy "job apps access" on public.job_applications for all using (
+  seeker_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.job_employers e where e.id = employer_id and e.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+) with check (
+  seeker_email = auth.jwt() ->> 'email'
+  or exists (select 1 from public.job_employers e where e.id = employer_id and e.email = auth.jwt() ->> 'email')
+  or public.is_admin()
+);
+
+drop policy if exists "job ads read" on public.job_advertisements;
+create policy "job ads read" on public.job_advertisements for select using (status = 'published' or owner_email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job ads write" on public.job_advertisements;
+create policy "job ads write" on public.job_advertisements for all using (owner_email = auth.jwt() ->> 'email' or public.is_admin()) with check (owner_email = auth.jwt() ->> 'email' or public.is_admin());
+
+drop policy if exists "job fees access" on public.job_listing_fees;
+create policy "job fees access" on public.job_listing_fees for select using (owner_email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job fees admin" on public.job_listing_fees;
+create policy "job fees admin" on public.job_listing_fees for all using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists "job credits read" on public.job_credit_accounts;
+create policy "job credits read" on public.job_credit_accounts for select using (email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job credits tx read" on public.job_credit_transactions;
+create policy "job credits tx read" on public.job_credit_transactions for select using (email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job reports access" on public.job_reports;
+create policy "job reports access" on public.job_reports for all using (reporter_email = auth.jwt() ->> 'email' or public.is_admin()) with check (reporter_email = auth.jwt() ->> 'email' or public.is_admin());
+drop policy if exists "job audit admin" on public.job_audit_logs;
+create policy "job audit admin" on public.job_audit_logs for select using (public.is_admin());
+
+
 
 

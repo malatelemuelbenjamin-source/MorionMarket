@@ -25,6 +25,7 @@ function viewAdmin() {
       <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
       <button class="tab" data-tab="service_categories">Service Categories <span id="srvCatCount"></span></button>
+      <button class="tab" data-tab="jobs">Post &amp; Jobs <span id="jbCount"></span></button>
       <button class="tab" data-tab="design">Site design</button>
       <button class="tab" data-tab="people">People &amp; reviews</button>
     </div>
@@ -52,6 +53,7 @@ function paintAdmin() {
     : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
     : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')
     : adminTab === 'service_categories' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('categories', { standalone: true }) : '<div class="panel">Service Categories module unavailable.</div>')
+    : adminTab === 'jobs' ? (typeof MMJobs === 'object' ? MMJobs.renderAdminSection() : '<div class="panel">Post &amp; Jobs module unavailable.</div>')
     : adminTab === 'design' ? admDesign()
     : admPeople();
   if (adminTab === 'design') attachDesignForm();
@@ -98,6 +100,8 @@ function admOverview() {
           <button class="btn sm" data-adm="newstore">Add a store</button>
           <button class="btn sm sun" data-tab-go="digital">Digital Products Portal</button>
           <button class="btn sm sun" data-tab-go="services">Verified Services Portal</button>
+          <button class="btn sm line" data-tab-go="service_categories">Manage Service Categories</button>
+          <button class="btn sm sun" data-tab-go="jobs">Post &amp; Jobs Portal</button>
           <button class="btn sm line" data-tab-go="design">Change site photos</button>
           <button class="btn sm line" data-tab-go="stores">Edit stores</button>
         </div>

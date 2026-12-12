@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { handleDigitalApi } = require('./digital-backend');
 const { handleServicesApi } = require('./services-backend');
+const { handleJobsApi } = require('./jobs-backend');
 
 const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
@@ -17,6 +18,7 @@ const PRIVATE_PATHS = new Set([
   '/server.js',
   '/digital-backend.js',
   '/services-backend.js',
+  '/jobs-backend.js',
   '/package.json',
   '/package-lock.json',
   '/vercel.json'
@@ -63,6 +65,9 @@ const server = http.createServer((req, res) => {
   }
   if (urlPath.startsWith('/api/services/')) {
     return handleServicesApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath.startsWith('/api/jobs/')) {
+    return handleJobsApi(req, res, urlPath, urlObj);
   }
 
   // Block hidden files, vault/data directories, serverless handlers, and backend scripts.
