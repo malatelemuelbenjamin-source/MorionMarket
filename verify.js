@@ -190,14 +190,15 @@ function verifyCard(kind, rec, opts) {
     <div class="doclist">
       ${set.map(d => {
         const doc = v.docs[d.key];
+        const docSrc = doc ? safeImgSrc(doc.data) : '';
         return `<div class="docrow">
-          <span class="dthumb">${doc ? `<img src="${doc.data}" alt="${esc(d.name)}">` : '📄'}</span>
+          <span class="dthumb">${docSrc ? `<img src="${esc(docSrc)}" alt="${esc(d.name)}">` : '📄'}</span>
           <div class="dinfo">
             <b>${esc(d.name)}${d.req ? ' <span class="req">required</span>' : ' <span class="opt">optional</span>'}</b>
             <small>${doc ? 'Sent ' + esc(doc.at || '') : esc(d.hint)}</small>
           </div>
           <div class="dacts">
-            ${doc ? `<button type="button" class="btn sm line" data-viewdoc="${esc(doc.data)}" data-docname="${esc(d.name)}">View</button>` : ''}
+            ${docSrc ? `<button type="button" class="btn sm line" data-viewdoc="${esc(docSrc)}" data-docname="${esc(d.name)}">View</button>` : ''}
             <button type="button" class="btn sm${doc ? ' line' : ''}" data-doc-upload="${d.key}" data-kind="${kind}" data-key="${esc(verifyKeyOf(kind, rec))}" data-capture="${d.capture || ''}">${doc ? 'Replace' : 'Upload'}</button>
             ${doc ? `<button type="button" class="btn sm bad" data-doc-remove="${d.key}" data-kind="${kind}" data-key="${esc(verifyKeyOf(kind, rec))}">Remove</button>` : ''}
           </div>
@@ -241,8 +242,11 @@ function adminVerifyList(kind, rec, label) {
       <p>${v.status === 'none' ? 'No file sent yet.' : `${set.filter(d => v.docs[d.key]).length} of ${set.length} files sent${v.sent ? ' · ' + esc(v.sent) : ''}`}${missing.length ? ' · missing ' + missing.length + ' required' : ''}</p>
       ${v.note ? `<p>Reason: ${esc(v.note)}</p>` : ''}
       <div class="docmini">
-        ${set.filter(d => v.docs[d.key]).map(d => `<button type="button" class="dmini" data-viewdoc="${esc(v.docs[d.key].data)}" data-docname="${esc(d.name)}">
-          <img src="${v.docs[d.key].data}" alt="${esc(d.name)}"><span>${esc(d.name)}</span></button>`).join('') || '<span class="formnote">No image yet.</span>'}
+        ${set.filter(d => v.docs[d.key] && safeImgSrc(v.docs[d.key].data)).map(d => {
+          const docSrc = safeImgSrc(v.docs[d.key].data);
+          return `<button type="button" class="dmini" data-viewdoc="${esc(docSrc)}" data-docname="${esc(d.name)}">
+          <img src="${esc(docSrc)}" alt="${esc(d.name)}"><span>${esc(d.name)}</span></button>`;
+        }).join('') || '<span class="formnote">No image yet.</span>'}
       </div>
     </div>
     <div class="acts">
@@ -262,9 +266,11 @@ document.addEventListener('click', async e => {
   const view = t.closest('[data-viewdoc]');
   if (view) {
     e.preventDefault();
+    const imgSrc = safeImgSrc(view.dataset.viewdoc);
+    if (!imgSrc) { toast('Invalid image URL.', 'bad'); return; }
     openModal(`<div class="modal-body">
       <h3>${esc(view.dataset.docname || 'Document')}</h3>
-      <img class="docbig" src="${view.dataset.viewdoc}" alt="${esc(view.dataset.docname || 'Document')}">
+      <img class="docbig" src="${esc(imgSrc)}" alt="${esc(view.dataset.docname || 'Document')}">
       <div class="modal-actions"><button class="btn" type="button" id="contactOk">Close</button></div>
     </div>`, true);
     const ok = $('#contactOk');
@@ -359,16 +365,33 @@ document.addEventListener('click', async e => {
     const kind = no.dataset.kind;
     const rec = verifyTarget(kind, no.dataset.key);
     if (!rec) return;
-    const reason = prompt('Why send it back? Write a short reason for the owner.', 'The photo is blurry. Please send a clear one.');
-    if (reason === null) return;
-    rec.verify = verifyOf(rec);
-    rec.verify.status = 'rejected';
-    rec.verify.note = reason;
-    rec.verify.reviewed = today();
-    rec.verified = false;
-    save();
-    if (typeof paintAdmin === 'function') paintAdmin();
-    toast('Sent back to the owner.', 'ok');
+    openModal(`<div class="modal-body">
+      <h3>Send files back for revision</h3>
+      <p class="sub">Write a short reason shown to ${esc(rec.name || 'the owner')}.</p>
+      <form id="verRejectForm">
+        <label class="field"><span>Reason</span>
+          <textarea name="reason" rows="3" maxlength="300" required>The photo is blurry. Please send a clear one.</textarea>
+        </label>
+        <div class="modal-actions">
+          <button class="btn line" type="button" id="verRejectCancel">Cancel</button>
+          <button class="btn bad" type="submit">Send back</button>
+        </div>
+      </form>
+    </div>`);
+    $('#verRejectCancel')?.addEventListener('click', closeModal);
+    $('#verRejectForm')?.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const reason = String(new FormData(ev.target).get('reason') || '').trim() || 'The photo is blurry. Please send a clear one.';
+      rec.verify = verifyOf(rec);
+      rec.verify.status = 'rejected';
+      rec.verify.note = reason;
+      rec.verify.reviewed = today();
+      rec.verified = false;
+      save();
+      closeModal();
+      if (typeof paintAdmin === 'function') paintAdmin();
+      toast('Sent back to the owner.', 'ok');
+    });
     return;
   }
 

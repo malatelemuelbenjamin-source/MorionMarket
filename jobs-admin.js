@@ -37,93 +37,18 @@ window.MMJobsAdmin = (function () {
         return;
       }
       if (err.status === 401) {
-        let adminClaimed = true;
-        let ownerEmail = (typeof currentUser === 'function' && currentUser()?.email) || (typeof ADMIN_EMAIL === 'string' ? ADMIN_EMAIL : 'lemuebenjamin.malate@gmail.com');
-        try {
-          const sRes = await fetch('/api/digital/auth/session', { credentials: 'same-origin' });
-          if (sRes.ok) {
-            const sJson = await sRes.json();
-            adminClaimed = sJson.adminClaimed !== false;
-            if (sJson.adminEmail) ownerEmail = sJson.adminEmail;
-          }
-        } catch (e) { /* keep defaults */ }
-        if (seq !== mountSeq) return;
-
-        if (!adminClaimed) {
-          host.innerHTML = `<div class="panel" style="max-width:480px">
-            <h3 style="margin-top:0">Set Your Admin Password</h3>
-            <p class="jb-hint" style="margin-top:0">One-time setup for <strong>${safeEsc(ownerEmail)}</strong> so your approvals stay verified on the server across Digital, Services, and Post &amp; Jobs.</p>
-            <form id="jbaInlineClaim" class="jb-list" style="margin-top:12px">
-              <div class="jb-field"><label for="jbacP1">Create Password (min 6 characters)</label><input id="jbacP1" type="password" minlength="6" required></div>
-              <div class="jb-field"><label for="jbacP2">Confirm Password</label><input id="jbacP2" type="password" minlength="6" required></div>
-              <button class="btn" type="submit" id="jbacBtn">Save &amp; Open Approvals</button>
-            </form>
-          </div>`;
-          host.querySelector('#jbaInlineClaim')?.addEventListener('submit', async e => {
-            e.preventDefault();
-            const p1 = host.querySelector('#jbacP1').value;
-            const p2 = host.querySelector('#jbacP2').value;
-            if (p1 !== p2) return say('Passwords do not match.');
-            const btn = host.querySelector('#jbacBtn');
-            btn.disabled = true;
-            btn.textContent = 'Opening...';
-            try {
-              const r = await fetch('/api/digital/auth/claim-admin', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'MorionMarket' },
-                body: JSON.stringify({ email: ownerEmail, password: p1 })
-              });
-              const j = await r.json().catch(() => ({}));
-              if (!r.ok) throw new Error(j.error || 'Could not save admin password.');
-              if (j.token) { try { sessionStorage.setItem('mm_dig_sess_tok', j.token); } catch (e3) { /* ignore */ } }
-              if ((typeof MMDigital === 'object' ? MMDigital : null) && typeof MMDigital.syncSession === 'function') await MMDigital.syncSession();
-              mount(seq);
-            } catch (e2) {
-              btn.disabled = false;
-              btn.textContent = 'Save & Open Approvals';
-              say(e2.message);
-            }
-          });
-          return;
-        }
-
-        host.innerHTML = `<div class="panel" style="max-width:460px">
-          <h3 style="margin-top:0">Confirm Admin Password</h3>
-          <p class="jb-hint" style="margin-top:0">You are already recognized as <strong>${safeEsc(ownerEmail)}</strong>. Enter your admin password once to keep Post &amp; Jobs approvals unlocked in this browser.</p>
-          <form id="jbaInlineUnlock" class="jb-list" style="margin-top:12px">
-            <div class="jb-field"><label for="jbauPass">Admin Password</label><input id="jbauPass" type="password" required autocomplete="current-password" placeholder="Enter your admin password"></div>
-            <button class="btn" type="submit" id="jbauBtn">Unlock Approvals</button>
-          </form>
+        host.innerHTML = `<div class="panel" style="max-width:480px">
+          <h3 style="margin-top:0">Sign In Required</h3>
+          <p class="jb-hint" style="margin-top:0">Sign in once using your MorionMarket owner account to unlock Post &amp; Jobs approvals, direct publishing, and portal management.</p>
+          <div class="split-actions" style="margin-top:12px">
+            <button class="btn" type="button" id="jbaOpenSignIn">Sign In</button>
+            <button class="btn line" type="button" id="jbaRetry">Retry</button>
+          </div>
         </div>`;
-        host.querySelector('#jbaInlineUnlock')?.addEventListener('submit', async e => {
-          e.preventDefault();
-          const pass = host.querySelector('#jbauPass').value;
-          const btn = host.querySelector('#jbauBtn');
-          btn.disabled = true;
-          btn.textContent = 'Unlocking...';
-          try {
-            if ((typeof MMDigital === 'object' ? MMDigital : null) && typeof MMDigital.onAuthSuccess === 'function') {
-              const out = await MMDigital.onAuthSuccess('in', ownerEmail, pass, 'Admin');
-              if (!out || !out.ok) throw new Error((out && out.error) || 'Incorrect admin password.');
-            } else {
-              const r = await fetch('/api/digital/auth/login', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'MorionMarket' },
-                body: JSON.stringify({ email: ownerEmail, password: pass })
-              });
-              const j = await r.json().catch(() => ({}));
-              if (!r.ok) throw new Error(j.error || 'Incorrect admin password.');
-              if (j.token) { try { sessionStorage.setItem('mm_dig_sess_tok', j.token); } catch (e3) { /* ignore */ } }
-            }
-            mount(seq);
-          } catch (e2) {
-            btn.disabled = false;
-            btn.textContent = 'Unlock Approvals';
-            say(e2.message);
-          }
+        host.querySelector('#jbaOpenSignIn')?.addEventListener('click', () => {
+          if (typeof openAuth === 'function') openAuth('in', () => mount(seq));
         });
+        host.querySelector('#jbaRetry')?.addEventListener('click', () => mount(seq));
         return;
       }
       host.innerHTML = `<div class="panel">

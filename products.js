@@ -12,7 +12,8 @@ function canEditStore(store) {
 }
 
 function productThumb(store, p) {
-  if (p[2]) return `<img src="${esc(p[2])}" alt="${esc(p[0])}">`;
+  const src = p[2] ? safeImgSrc(p[2]) : '';
+  if (src) return `<img src="${esc(src)}" alt="${esc(p[0])}">`;
   return catOf(store.cat).ico;
 }
 
@@ -43,26 +44,29 @@ function productsPanel(store) {
 /* The cards that buyers see on the store page. */
 function productCards(store) {
   const ico = catOf(store.cat).ico;
-  return (store.products || []).map((p, i) => `<article class="pcard" style="--i:${i}">
-    <div class="pimg">${p[2]
-      ? `<img src="${esc(p[2])}" alt="${esc(p[0])}" loading="lazy">`
-      : `<span class="pemoji">${ico}</span>`}</div>
-    <div class="pbody">
-      <h3>${esc(p[0])}</h3>
-      <div class="pfoot">
-        <span class="pprice">${peso(p[1])}</span>
-        <a class="porder" href="#/deliver?store=${store.id}">Order →</a>
+  return (store.products || []).map((p, i) => {
+    const src = p[2] ? safeImgSrc(p[2]) : '';
+    return `<article class="pcard" style="--i:${i}">
+      <div class="pimg">${src
+        ? `<img src="${esc(src)}" alt="${esc(p[0])}" loading="lazy">`
+        : `<span class="pemoji">${ico}</span>`}</div>
+      <div class="pbody">
+        <h3>${esc(p[0])}</h3>
+        <div class="pfoot">
+          <span class="pprice">${peso(p[1])}</span>
+          <a class="porder" href="#/deliver?store=${store.id}">Order →</a>
+        </div>
       </div>
-    </div>
-    <i class="pshine"></i>
-  </article>`).join('');
+      <i class="pshine"></i>
+    </article>`;
+  }).join('');
 }
 
 /* A slow moving strip of the product photos. It stops when the pointer is on it. */
 function productShowcase(store) {
-  const shown = (store.products || []).filter(p => p[2]);
+  const shown = (store.products || []).filter(p => p[2] && safeImgSrc(p[2]));
   if (!shown.length) return '';
-  const tile = p => `<div class="pslide"><img src="${esc(p[2])}" alt="${esc(p[0])}" loading="lazy"><span>${esc(p[0])}</span></div>`;
+  const tile = p => `<div class="pslide"><img src="${esc(safeImgSrc(p[2]))}" alt="${esc(p[0])}" loading="lazy"><span>${esc(p[0])}</span></div>`;
   // Repeat the photos so one half of the strip is wider than the panel.
   const reps = Math.max(1, Math.ceil(6 / shown.length));
   const half = Array.from({ length: reps }, () => shown.map(tile).join('')).join('');
@@ -115,12 +119,13 @@ document.addEventListener('click', async e => {
     const i = prod.dataset.i != null ? Number(prod.dataset.i) : -1;
     const act = prod.dataset.prod;
     if (act === 'del') {
-      if (confirm('Delete this product?')) {
+      const pname = (s.products[i] && s.products[i][0]) || 'this product';
+      openConfirmModal('Delete product?', `Remove "${pname}" from ${s.name}?`, () => {
         const gone = s.products.splice(i, 1)[0];
         save(); render(); refreshProductModal();
         if (gone && gone[2]) dropImage(gone[2]);
         toast('Product deleted.');
-      }
+      }, 'Delete');
       return;
     }
     const p = i >= 0 ? s.products[i] : ['', '', ''];

@@ -1191,12 +1191,12 @@ window.MMJobs = (function () {
         </div>
         <div class="jb-fee-banner">
           <div>
-            <strong>Post Credits Balance: ${data.credits.available} available</strong> · ${data.credits.reserved} reserved · ${data.credits.used} used
-            <div class="jb-hint">Official listing rate: ₱${safeEsc(fee)} per new job or advertisement post. Editing an existing listing is free.</div>
+            <strong>${ownerAdmin ? 'Admin Unlimited Mode (∞ · ₱0 fee · Live Immediately)' : `Post Credits Balance: ${data.credits.available} available`}</strong>${ownerAdmin ? '' : ` · ${data.credits.reserved} reserved · ${data.credits.used} used`}
+            <div class="jb-hint">${ownerAdmin ? 'Signed in as administrator. Publish unlimited jobs &amp; ads with ₱0 fee and instant live status.' : `Official listing rate: ₱${safeEsc(fee)} per new job or advertisement post. Editing an existing listing is free.`}</div>
           </div>
           <div class="jb-row-actions">
-            <a class="btn sm" href="#/jobs/employer/new">Create Job Post</a>
-            <a class="btn sm line" href="#/jobs/employer/credits">Fees &amp; Credits</a>
+            <a class="btn sm" href="#/jobs/employer/new">${ownerAdmin ? '+ Publish Job Now (₱0)' : 'Create Job Post'}</a>
+            ${ownerAdmin ? '<a class="btn sm sun" href="#/jobs/post-ad">+ Publish Ad Now (₱0)</a>' : '<a class="btn sm line" href="#/jobs/employer/credits">Fees &amp; Credits</a>'}
           </div>
         </div>
         <div class="jb-section-head"><h3>Recent Applicants</h3><a class="btn sm line" href="#/jobs/employer/applicants">Open all (${data.applications.length})</a></div>
@@ -1320,8 +1320,8 @@ window.MMJobs = (function () {
               <input id="jjTitle" required maxlength="120" value="${safeEsc(g.title || '')}" placeholder="e.g., Store Cashier, Civil Engineer, Cook">
             </div>
             <div class="jb-field">
-              <label for="jjCompany">Company / Employer Name *</label>
-              <input id="jjCompany" required maxlength="120" value="${safeEsc(g.companyName || '')}">
+              <label for="jjCompany">Company / Employer Name ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jjCompany" ${ownerAdmin ? '' : 'required '}maxlength="120" value="${safeEsc(g.companyName || '')}">
             </div>
             <div class="jb-field">
               <label for="jjCat">Job Category *</label>
@@ -1342,7 +1342,7 @@ window.MMJobs = (function () {
               </select>
             </div>
             <div class="jb-field">
-              <label for="jjVac">Number of Vacancies *</label>
+              <label for="jjVac">Number of Vacancies ${ownerAdmin ? '' : '*'}</label>
               <input type="number" id="jjVac" min="1" max="999" value="${Number(g.vacancies) || 1}">
             </div>
             <div class="jb-field">
@@ -1358,8 +1358,8 @@ window.MMJobs = (function () {
               <input id="jjSalNote" maxlength="80" value="${safeEsc(g.salaryNote || '')}" placeholder="e.g., / month, / day, negotiable">
             </div>
             <div class="jb-field">
-              <label for="jjDeadline">Application Deadline *</label>
-              <input type="date" id="jjDeadline" required value="${safeEsc(g.deadline || defaultDeadline(30))}">
+              <label for="jjDeadline">Application Deadline ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input type="date" id="jjDeadline" ${ownerAdmin ? '' : 'required '}value="${safeEsc(g.deadline || defaultDeadline(30))}">
             </div>
             <div class="jb-field">
               <label for="jjTown">Municipality *</label>
@@ -1374,53 +1374,54 @@ window.MMJobs = (function () {
               <input id="jjProv" maxlength="80" value="${safeEsc(g.province || 'Marinduque')}">
             </div>
             <div class="jb-field">
-              <label for="jjLoc">Exact Work Location *</label>
-              <input id="jjLoc" required maxlength="220" value="${safeEsc(g.workLocation || '')}" placeholder="Street, landmark, or office name">
+              <label for="jjLoc">Exact Work Location ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jjLoc" ${ownerAdmin ? '' : 'required '}maxlength="220" value="${safeEsc(g.workLocation || '')}" placeholder="Street, landmark, or office name">
             </div>
             <div class="jb-field span-2">
-              <label for="jjDesc">Job Description * (min 25 chars)</label>
-              <textarea id="jjDesc" required maxlength="4000">${safeEsc(g.description || '')}</textarea>
+              <label for="jjDesc">Job Description * (${ownerAdmin ? 'min 5 chars' : 'min 25 chars'})</label>
+              <textarea id="jjDesc" required minlength="${ownerAdmin ? 5 : 25}" maxlength="4000">${safeEsc(g.description || '')}</textarea>
             </div>
             <div class="jb-field span-2">
-              <label for="jjResp">Key Responsibilities *</label>
-              <textarea id="jjResp" required maxlength="3000">${safeEsc(g.responsibilities || '')}</textarea>
+              <label for="jjResp">Key Responsibilities ${ownerAdmin ? '(optional)' : '*'}</label>
+              <textarea id="jjResp" ${ownerAdmin ? '' : 'required '}maxlength="3000">${safeEsc(g.responsibilities || '')}</textarea>
             </div>
             <div class="jb-field span-2">
-              <label for="jjQual">Qualifications *</label>
-              <textarea id="jjQual" required maxlength="3000">${safeEsc(g.qualifications || '')}</textarea>
+              <label for="jjQual">Qualifications ${ownerAdmin ? '(optional)' : '*'}</label>
+              <textarea id="jjQual" ${ownerAdmin ? '' : 'required '}maxlength="3000">${safeEsc(g.qualifications || '')}</textarea>
             </div>
             <div class="jb-field span-2">
-              <label for="jjSkills">Required Skills * (comma-separated)</label>
-              <input id="jjSkills" required value="${safeEsc(Array.isArray(g.skills) ? g.skills.join(', ') : '')}" placeholder="e.g., Customer service, Basic Excel, Cashiering">
+              <label for="jjSkills">Required Skills ${ownerAdmin ? '(optional, comma-separated)' : '* (comma-separated)'}</label>
+              <input id="jjSkills" ${ownerAdmin ? '' : 'required '}value="${safeEsc(Array.isArray(g.skills) ? g.skills.join(', ') : '')}" placeholder="e.g., Customer service, Basic Excel, Cashiering">
             </div>
             <div class="jb-field">
-              <label for="jjEdu">Educational Requirement *</label>
-              <input id="jjEdu" required maxlength="200" value="${safeEsc(g.education || '')}" placeholder="e.g., High School Graduate / College Level">
+              <label for="jjEdu">Educational Requirement ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jjEdu" ${ownerAdmin ? '' : 'required '}maxlength="200" value="${safeEsc(g.education || '')}" placeholder="e.g., High School Graduate / College Level">
             </div>
             <div class="jb-field">
-              <label for="jjExp">Work Experience *</label>
-              <input id="jjExp" required maxlength="200" value="${safeEsc(g.experience || '')}" placeholder="e.g., At least 1 year / Fresh graduates welcome">
+              <label for="jjExp">Work Experience ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jjExp" ${ownerAdmin ? '' : 'required '}maxlength="200" value="${safeEsc(g.experience || '')}" placeholder="e.g., At least 1 year / Fresh graduates welcome">
             </div>
             <div class="jb-field span-2">
-              <label for="jjContact">Contact Information *</label>
-              <input id="jjContact" required maxlength="220" value="${safeEsc(g.contactInfo || '')}" placeholder="Phone number, email, or office drop-off">
+              <label for="jjContact">Contact Information ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jjContact" ${ownerAdmin ? '' : 'required '}maxlength="220" value="${safeEsc(g.contactInfo || '')}" placeholder="Phone number, email, or office drop-off">
             </div>
             <div class="jb-field span-2">
-              <label for="jjInstr">Application Instructions *</label>
-              <textarea id="jjInstr" required maxlength="1200" placeholder="Explain how applicants should apply or what documents to prepare.">${safeEsc(g.instructions || 'Click Apply Now on MorionMarket and attach your updated resume/CV.')}</textarea>
+              <label for="jjInstr">Application Instructions ${ownerAdmin ? '(optional)' : '*'}</label>
+              <textarea id="jjInstr" ${ownerAdmin ? '' : 'required '}maxlength="1200" placeholder="Explain how applicants should apply or what documents to prepare.">${safeEsc(g.instructions || 'Click Apply Now on MorionMarket and attach your updated resume/CV.')}</textarea>
             </div>
             <div class="jb-field span-2">
               <label for="jjImgFile">Optional Job Banner / Flyer Image</label>
               <input type="file" id="jjImgFile" accept="image/jpeg,image/png,image/webp,image/gif">
               <div id="jjImgPreview" style="margin-top:8px">${safeUrl(g.imageUrl) ? `<img src="${safeEsc(safeUrl(g.imageUrl))}" alt="Job banner" style="max-height:140px;border-radius:10px">` : ''}</div>
             </div>
-            <div class="jb-field span-2">
+            <div class="jb-field span-2" style="display:flex;gap:18px;flex-wrap:wrap;flex-direction:row">
               <label class="jb-check"><input type="checkbox" id="jjUrgent"${g.urgent ? ' checked' : ''}> Mark as Urgent Hiring</label>
+              ${ownerAdmin ? `<label class="jb-check"><input type="checkbox" id="jjFeatured"${g.featured ? ' checked' : ''}> Feature on Homepage</label>` : ''}
             </div>
             <div class="span-2 split-actions">
               <button class="btn" type="submit" data-mode="submit">${editing && editing.status === 'published'
                 ? 'Save Changes (Free)'
-                : (ownerAdmin ? 'Publish Immediately (Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
+                : (ownerAdmin ? 'Publish Immediately (₱0 · Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
               <button class="btn line" type="button" id="jjDraftBtn">Save as Draft</button>
               <button class="btn line" type="button" id="jjPreviewBtn">Preview</button>
             </div>
@@ -1495,10 +1496,10 @@ window.MMJobs = (function () {
     } else if (section === 'credits') {
       bodyHtml = `
         <div class="jb-kpis">
-          <div class="jb-kpi"><strong>${data.credits.available}</strong><span>Available Credits</span></div>
+          <div class="jb-kpi"><strong>${ownerAdmin ? '∞' : data.credits.available}</strong><span>${ownerAdmin ? 'Unlimited Admin Credits' : 'Available Credits'}</span></div>
           <div class="jb-kpi"><strong>${data.credits.reserved}</strong><span>Reserved (Pending)</span></div>
           <div class="jb-kpi"><strong>${data.credits.used}</strong><span>Used Credits</span></div>
-          <div class="jb-kpi"><strong>₱${safeEsc(fee)}</strong><span>Current Fee / Post</span></div>
+          <div class="jb-kpi"><strong>${ownerAdmin ? '₱0' : `₱${safeEsc(fee)}`}</strong><span>${ownerAdmin ? 'Admin Rate (Waived)' : 'Current Fee / Post'}</span></div>
         </div>
         <div class="jb-box" style="margin-bottom:16px">
           <h3>Request Post Credits (Manual Admin Verification)</h3>
@@ -1645,6 +1646,8 @@ window.MMJobs = (function () {
           instructions: root.querySelector('#jjInstr').value.trim(),
           urgent: root.querySelector('#jjUrgent').checked
         };
+        const featEl = root.querySelector('#jjFeatured');
+        if (featEl) body.featured = featEl.checked;
         if (uploadedJobImg !== undefined) body.image = uploadedJobImg;
         return body;
       };
@@ -2250,8 +2253,8 @@ window.MMJobs = (function () {
               </select>
             </div>
             <div class="jb-field">
-              <label for="jaBiz">Business / Organization Name *</label>
-              <input id="jaBiz" required maxlength="120" value="${safeEsc(g.businessName || '')}">
+              <label for="jaBiz">Business / Organization Name ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jaBiz" ${ownerAdmin ? '' : 'required '}maxlength="120" value="${safeEsc(g.businessName || '')}">
             </div>
             <div class="jb-field">
               <label for="jaDur">Display Duration</label>
@@ -2272,30 +2275,31 @@ window.MMJobs = (function () {
               <input id="jaProv" maxlength="80" value="${safeEsc(g.province || 'Marinduque')}">
             </div>
             <div class="jb-field">
-              <label for="jaLoc">Venue / Address *</label>
-              <input id="jaLoc" required maxlength="220" value="${safeEsc(g.location || '')}">
+              <label for="jaLoc">Venue / Address ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jaLoc" ${ownerAdmin ? '' : 'required '}maxlength="220" value="${safeEsc(g.location || '')}">
             </div>
             <div class="jb-field">
-              <label for="jaContact">Contact Information *</label>
-              <input id="jaContact" required maxlength="220" value="${safeEsc(g.contactInfo || '')}">
+              <label for="jaContact">Contact Information ${ownerAdmin ? '(optional)' : '*'}</label>
+              <input id="jaContact" ${ownerAdmin ? '' : 'required '}maxlength="220" value="${safeEsc(g.contactInfo || '')}">
             </div>
             <div class="jb-field">
               <label for="jaLink">External Link (optional, https://...)</label>
               <input type="url" id="jaLink" maxlength="400" value="${safeEsc(g.externalUrl || '')}" placeholder="https://...">
             </div>
             <div class="jb-field span-2">
-              <label for="jaDesc">Full Description * (min 20 chars)</label>
-              <textarea id="jaDesc" required maxlength="3500">${safeEsc(g.description || '')}</textarea>
+              <label for="jaDesc">Full Description * (${ownerAdmin ? 'min 5 chars' : 'min 20 chars'})</label>
+              <textarea id="jaDesc" required minlength="${ownerAdmin ? 5 : 20}" maxlength="3500">${safeEsc(g.description || '')}</textarea>
             </div>
             <div class="jb-field span-2">
               <label for="jaImgs">Photos / Flyers (up to 6 images)</label>
               <input type="file" id="jaImgs" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
               <div class="jb-gallery" id="jaImgGrid"></div>
             </div>
+            ${ownerAdmin ? `<div class="jb-field span-2"><label class="jb-check"><input type="checkbox" id="jaFeatured"${g.featured ? ' checked' : ''}> Feature on Homepage</label></div>` : ''}
             <div class="span-2 split-actions">
               <button class="btn sun" type="submit">${editing && editing.status === 'published'
                 ? 'Save Changes (Free)'
-                : (ownerAdmin ? 'Publish Immediately (Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
+                : (ownerAdmin ? 'Publish Immediately (₱0 · Admin)' : `Submit for Review${editing && editing.feeRecordId ? '' : ` (₱${fee})`}`)}</button>
               <button class="btn line" type="button" id="jaDraftBtn">Save as Draft</button>
               <button class="btn line" type="button" id="jaPreviewBtn">Preview</button>
             </div>
@@ -2331,23 +2335,28 @@ window.MMJobs = (function () {
     });
 
     const form = root.querySelector('#jbAdForm');
-    const collectAd = mode => ({
-      id: form.dataset.editId || undefined,
-      mode,
-      submissionKey: form.dataset.subKey,
-      title: root.querySelector('#jaTitle').value.trim(),
-      categoryId: root.querySelector('#jaCat').value,
-      businessName: root.querySelector('#jaBiz').value.trim(),
-      durationDays: Number(root.querySelector('#jaDur').value) || 30,
-      municipality: root.querySelector('#jaTown').value,
-      barangay: root.querySelector('#jaBrgy').value.trim(),
-      province: root.querySelector('#jaProv').value.trim() || 'Marinduque',
-      location: root.querySelector('#jaLoc').value.trim(),
-      contactInfo: root.querySelector('#jaContact').value.trim(),
-      externalUrl: root.querySelector('#jaLink').value.trim(),
-      description: root.querySelector('#jaDesc').value.trim(),
-      images
-    });
+    const collectAd = mode => {
+      const body = {
+        id: form.dataset.editId || undefined,
+        mode,
+        submissionKey: form.dataset.subKey,
+        title: root.querySelector('#jaTitle').value.trim(),
+        categoryId: root.querySelector('#jaCat').value,
+        businessName: root.querySelector('#jaBiz').value.trim(),
+        durationDays: Number(root.querySelector('#jaDur').value) || 30,
+        municipality: root.querySelector('#jaTown').value,
+        barangay: root.querySelector('#jaBrgy').value.trim(),
+        province: root.querySelector('#jaProv').value.trim() || 'Marinduque',
+        location: root.querySelector('#jaLoc').value.trim(),
+        contactInfo: root.querySelector('#jaContact').value.trim(),
+        externalUrl: root.querySelector('#jaLink').value.trim(),
+        description: root.querySelector('#jaDesc').value.trim(),
+        images
+      };
+      const featEl = root.querySelector('#jaFeatured');
+      if (featEl) body.featured = featEl.checked;
+      return body;
+    };
     const submitAd = async mode => {
       try {
         const out = await api('/my-ads', { method: 'POST', requireAuth: true, body: collectAd(mode) });
@@ -2455,11 +2464,12 @@ window.MMJobs = (function () {
     }
     if (seq !== routeRenderSeq) return;
 
+    const ownerAdminAds = !!(data.user && data.user.isAdmin) || (typeof isAdmin === 'function' && isAdmin());
     root.innerHTML = `
       <div class="wrap jb-shell">
         ${subnavHtml('my-ads')}
         <div class="jb-section-head" style="margin-top:16px">
-          <div><h2>My Advertisements (${data.ads.length})</h2><p>Post credits available: <strong>${data.credits.available}</strong> · Listing rate: ₱${safeEsc(data.listingFeePhp)} / post</p></div>
+          <div><h2>My Advertisements (${data.ads.length})</h2><p>${ownerAdminAds ? '<strong>Admin Unlimited Mode (∞)</strong> · ₱0 / post · Published immediately' : `Post credits available: <strong>${data.credits.available}</strong> · Listing rate: ₱${safeEsc(data.listingFeePhp)} / post`}</p></div>
           <a class="btn sm sun" href="#/jobs/post-ad">+ Post an Advertisement</a>
         </div>
         ${data.ads.length ? `<div class="jb-list">${data.ads.map(a => `

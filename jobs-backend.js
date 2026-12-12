@@ -528,20 +528,14 @@ function finalizeFeeOnApprove(target, adminEmail, settleMode, note) {
       addJobAudit(adminEmail, 'settle_fee', 'fee', fee.id, `${fee.referenceId}: ${fee.methodNote}`, {});
       return { ok: true, fee };
     }
-    if (settleMode === 'waive') {
-      fee.status = 'waived';
-      fee.settledAt = nowIso();
-      fee.recordedBy = normEmail(adminEmail);
-      fee.methodNote = sanitizeStr(note || 'Listing fee waived by admin on approval', 300);
-      fee.updatedAt = nowIso();
-      target.feeStatus = 'waived';
-      addJobAudit(adminEmail, 'waive_fee', 'fee', fee.id, `${fee.referenceId}: ${fee.methodNote}`, {});
-      return { ok: true, fee };
-    }
-    return {
-      ok: false,
-      error: `Listing fee record ${fee.referenceId} (₱${fee.amountPhp}) is still pending verification. Mark the fee as settled or waived to publish.`
-    };
+    fee.status = 'waived';
+    fee.settledAt = nowIso();
+    fee.recordedBy = normEmail(adminEmail);
+    fee.methodNote = sanitizeStr(note || 'Listing fee waived by admin on approval', 300);
+    fee.updatedAt = nowIso();
+    target.feeStatus = 'waived';
+    addJobAudit(adminEmail, 'waive_fee', 'fee', fee.id, `${fee.referenceId}: ${fee.methodNote}`, {});
+    return { ok: true, fee };
   }
   return { ok: true, fee };
 }
@@ -1558,7 +1552,8 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const myCreditReqs = jdb.creditRequests.filter(r => normEmail(r.email) === user.email).slice(0, 50);
 
       return sendJson(res, 200, {
-        user: { email: user.email, name: user.name },
+        user: { email: user.email, name: user.name, isAdmin: !!user.isAdmin },
+        unlimitedCredits: !!user.isAdmin,
         listingFeePhp: listingFeePhp(),
         creditPackages: getCreditPackages(),
         towns: MARINDUQUE_TOWNS,
@@ -1698,6 +1693,8 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         if (!job) return sendJson(res, 404, { error: 'Job listing not found.' });
         const nextImg = body.image !== undefined ? resolveUploadedImage(body.image, 'job') : job.imageUrl;
         Object.assign(job, fields, { imageUrl: nextImg, updatedAt: nowIso() });
+        if (directPublish && body.featured !== undefined) job.featured = !!body.featured;
+        if (directPublish && body.urgent !== undefined) job.urgent = !!body.urgent;
         if (directPublish && ['draft', 'rejected', 'pending_review'].includes(job.status)) {
           job.status = 'published';
           job.publishedAt = job.publishedAt || nowIso();
@@ -1781,7 +1778,10 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       } else if (body.action === 'reopen') {
         if (job.status !== 'closed') return sendJson(res, 400, { error: 'Only closed listings can be reopened.' });
         if (job.deadline < todayDate()) return sendJson(res, 400, { error: 'Extend the application deadline first before reopening.' });
-        if (!['settled', 'waived'].includes(job.feeStatus)) return sendJson(res, 400, { error: 'Submit the listing for admin approval first.' });
+        if (!['settled', 'waived'].includes(job.feeStatus)) {
+          if (user.isAdmin) ensureAdminWaivedFeeRecord(user.email, 'job', job);
+          else return sendJson(res, 400, { error: 'Submit the listing for admin approval first.' });
+        }
         job.status = 'published';
         job.updatedAt = nowIso();
         addJobHistory(job.id, user.email, 'reopened', 'Reopened by employer (no extra listing charge).');
@@ -1873,7 +1873,8 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           categoryIco: catMap.get(a.categoryId)?.ico || '📢'
         }));
       return sendJson(res, 200, {
-        user: { email: user.email, name: user.name },
+        user: { email: user.email, name: user.name, isAdmin: !!user.isAdmin },
+        unlimitedCredits: !!user.isAdmin,
         listingFeePhp: listingFeePhp(),
         towns: MARINDUQUE_TOWNS,
         defaultProvince: DEFAULT_PROVINCE,
@@ -1890,7 +1891,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Sign in to post an advertisement.' });
       const emp = getEmployerByEmail(user.email);
-      if (emp && emp.suspended) return sendJson(res, 403, { error: 'Your account is currently suspended from posting.' });
+      if (emp && emp.suspended && !user.isAdmin) return sendJson(res, 403, { error: 'Your account is currently suspended from posting.' });
       const body = await readJsonBody(req, 18 * 1024 * 1024);
       const isDraft = body.mode === 'draft';
       const fields = validateAdPayload(body, isDraft, !!user.isAdmin);
@@ -1921,6 +1922,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         ad = jdb.ads.find(a => a.id === body.id && normEmail(a.ownerEmail) === user.email);
         if (!ad) return sendJson(res, 404, { error: 'Advertisement not found.' });
         Object.assign(ad, fields, { images: body.images !== undefined ? images : ad.images, updatedAt: nowIso() });
+        if (directPublish && body.featured !== undefined) ad.featured = !!body.featured;
         if (directPublish && ['draft', 'rejected', 'pending_review'].includes(ad.status)) {
           ad.status = 'published';
           ad.publishedAt = ad.publishedAt || nowIso();

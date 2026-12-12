@@ -384,12 +384,15 @@ function admPeople() {
       <table class="table">
         <thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead>
         <tbody>
-          ${state.users.map(u => `<tr>
-            <td>${esc(u.name)}</td><td>${esc(u.email)}</td>
-            <td><span class="badge ${u.role === 'admin' ? 'approved' : 'pending'}">${esc(u.role)}</span></td>
-            <td>${isAdminEmail(u.email) ? '<span style="color:var(--muted);font-size:12px">owner</span>'
-              : `<button class="btn sm line" data-adm="deluser" data-id="${esc(u.email)}">Remove</button>`}</td>
-          </tr>`).join('')}
+          ${state.users.map(u => {
+            const liveRole = roleOf(u);
+            return `<tr>
+              <td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+              <td><span class="badge ${liveRole === 'admin' ? 'approved' : 'pending'}">${esc(liveRole)}</span></td>
+              <td>${isAdminEmail(u.email) ? '<span style="color:var(--muted);font-size:12px">owner</span>'
+                : `<button class="btn sm line" data-adm="deluser" data-id="${esc(u.email)}">Remove</button>`}</td>
+            </tr>`;
+          }).join('')}
         </tbody>
       </table>
       <p class="formnote">The owner account always has admin access.</p>
@@ -558,15 +561,36 @@ function approveRequest(id) {
   toast(`${r.store} is now live.`, 'ok');
 }
 
+function openDeclineNoteModal(title, placeholder, onConfirm) {
+  openModal(`<div class="modal-body">
+    <h3>${esc(title)}</h3>
+    <p class="sub">Optional note shown to the applicant.</p>
+    <form id="admDeclineForm">
+      <label class="field"><span>Reason (optional)</span><textarea name="reason" rows="3" maxlength="300" placeholder="${esc(placeholder || 'Optional note')}"></textarea></label>
+      <div class="modal-actions">
+        <button class="btn line" type="button" id="admDecCancel">Cancel</button>
+        <button class="btn bad" type="submit">Decline</button>
+      </div>
+    </form>
+  </div>`);
+  $('#admDecCancel')?.addEventListener('click', closeModal);
+  $('#admDeclineForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const reason = String(new FormData(e.target).get('reason') || '').trim();
+    closeModal();
+    onConfirm(reason);
+  });
+}
+
 function declineRequest(id) {
   const r = state.requests.find(x => x.id === id);
   if (!r) return;
-  const reason = prompt('Why decline this request? (optional)', 'Please complete the store details.');
-  if (reason === null) return;
-  r.status = 'declined';
-  r.reason = reason;
-  save(); paintAdmin();
-  toast('Request declined.');
+  openDeclineNoteModal('Decline Storefront Request', 'Please complete the store details.', reason => {
+    r.status = 'declined';
+    r.reason = reason || 'Declined by administrator.';
+    save(); paintAdmin();
+    toast('Request declined.');
+  });
 }
 
 /* ---------- admin events ---------- */
@@ -591,7 +615,11 @@ document.addEventListener('click', e => {
   else if (act === 'decline') declineRequest(id);
   else if (act === 'editreq') openRequestEdit(id);
   else if (act === 'delreq') {
-    if (confirm('Delete this request?')) { state.requests = state.requests.filter(r => r.id !== id); save(); paintAdmin(); }
+    openConfirmModal('Delete request?', 'Remove this storefront request permanently?', () => {
+      state.requests = state.requests.filter(r => r.id !== id);
+      save(); paintAdmin();
+      toast('Request deleted.');
+    }, 'Delete');
   } else if (act === 'newstore') openStoreForm();
   else if (act === 'editstore') openStoreForm(id);
   else if (act === 'togglefeature') {
@@ -601,35 +629,38 @@ document.addEventListener('click', e => {
     const s = state.stores.find(x => x.id === id);
     if (s) { s.hidden = !s.hidden; save(); paintAdmin(); }
   } else if (act === 'delstore') {
-    if (confirm('Delete this store and its reviews?')) {
+    openConfirmModal('Delete store?', 'Delete this store and all of its reviews?', () => {
       const gone = state.stores.find(s => s.id === id);
       state.stores = state.stores.filter(s => s.id !== id);
-      save(); paintAdmin();
+      save(); paintAdmin(); renderHeader();
       // The store is gone, so its photos must leave Storage too.
       if (gone) {
         const files = [gone.photo].concat(gone.photos || [], (gone.products || []).map(p => p[2]));
         files.forEach(url => { if (url) dropImage(url); });
       }
       MMDB.deleteDocs('store', id);
-    }
+      toast('Store deleted.');
+    }, 'Delete');
   } else if (act === 'delapp') {
     const kind = btn.dataset.kind === 'driver' ? 'driver' : 'rider';
     const email = btn.dataset.email;
-    if (confirm('Delete this application and its verification files?')) {
+    openConfirmModal('Delete application?', 'Delete this application and its verification files?', () => {
       if (kind === 'rider') state.riders = state.riders.filter(r => r.email !== email);
       else state.drivers = state.drivers.filter(r => r.email !== email);
       save(); paintAdmin();
       MMDB.deleteDocs(kind, email);
       toast('Application deleted.');
-    }
+    }, 'Delete');
   } else if (act === 'deluser') {
-    if (confirm('Remove this account?')) {
-      state.users = state.users.filter(u => u.email !== id); save(); paintAdmin();
-    }
+    openConfirmModal('Remove account?', `Remove ${id} from the accounts list?`, () => {
+      state.users = state.users.filter(u => u.email !== id);
+      save(); paintAdmin();
+      toast('Account removed.');
+    }, 'Remove');
   } else if (act === 'delreview') {
     const s = state.stores.find(x => x.id === btn.dataset.store);
     if (s) { s.reviews.splice(Number(btn.dataset.i), 1); save(); paintAdmin(); }
-  }   else if (act === 'approveapp') {
+  } else if (act === 'approveapp') {
     const list = btn.dataset.kind === 'rider' ? state.riders : state.drivers;
     const rec = list.find(r => r.email === btn.dataset.email);
     if (rec) { rec.status = 'approved'; rec.reason = ''; save(); paintAdmin(); toast(rec.name + ' is approved.', 'ok'); }
@@ -637,16 +668,19 @@ document.addEventListener('click', e => {
     const list = btn.dataset.kind === 'rider' ? state.riders : state.drivers;
     const rec = list.find(r => r.email === btn.dataset.email);
     if (rec) {
-      const reason = prompt('Why decline this application?', 'Please send a clearer photo of the plate number.');
-      if (reason === null) return;
-      rec.status = 'declined'; rec.reason = reason; save(); paintAdmin();
+      openDeclineNoteModal('Decline Application', 'Please send a clearer photo of the plate number.', reason => {
+        rec.status = 'declined';
+        rec.reason = reason || 'Declined by administrator.';
+        save(); paintAdmin();
+        toast('Application declined.');
+      });
     }
   } else if (act === 'resetall') {
-    if (confirm('Reset all demo data, stores and sign-ins?')) {
+    openConfirmModal('Reset demo data?', 'Reset all local demo stores, requests, and sign-ins?', () => {
       localStorage.removeItem(MM_KEY);
       localStorage.removeItem(MM_KEY + '_session');
       location.hash = '#/';
       location.reload();
-    }
+    }, 'Reset');
   }
 });

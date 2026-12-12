@@ -133,14 +133,63 @@ const MMServices = (function () {
   }
 
   function getAuthToken() {
-    return typeof MMDigital === 'object' && typeof MMDigital.getToken === 'function'
-      ? MMDigital.getToken() : '';
+    if (typeof MMDigital === 'object' && typeof MMDigital.getToken === 'function') {
+      const t = MMDigital.getToken();
+      if (t) return t;
+    }
+    try { return sessionStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
   }
 
-  function authHeaders(extra) {
+  function hasActiveClientAuth() {
+    if (getAuthToken()) return true;
+    if (typeof MMDigital === 'object' && typeof MMDigital.getUser === 'function' && MMDigital.getUser()) return true;
+    if (readStoredSupabaseJwt()) return true;
+    if (typeof currentUser === 'function' && currentUser()) return true;
+    return false;
+  }
+
+  function readStoredSupabaseJwt() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (/^sb-[a-z0-9]+-auth-token$/i.test(k)) {
+          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+          const tok = (parsed && typeof parsed.access_token === 'string' && parsed.access_token)
+            || (parsed && parsed.currentSession && typeof parsed.currentSession.access_token === 'string' && parsed.currentSession.access_token)
+            || '';
+          if (tok && tok.split('.').length === 3) return tok;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  async function getSupabaseJwt(tryRefresh) {
+    const db = typeof MMDB === 'object' ? MMDB : (window.MMDB || null);
+    if (db && db.client && db.client.auth) {
+      try {
+        if (tryRefresh) {
+          const ref = await db.client.auth.refreshSession();
+          const rt = ref && ref.data && ref.data.session && ref.data.session.access_token;
+          if (rt) return rt;
+        }
+        const { data } = await db.client.auth.getSession();
+        const at = data && data.session && data.session.access_token;
+        if (at) return at;
+      } catch (e) { /* ignore */ }
+    }
+    return readStoredSupabaseJwt();
+  }
+
+  async function authHeaders(extra, tryRefresh) {
     const h = Object.assign({ 'X-Requested-With': 'MorionMarket' }, extra || {});
     const tok = getAuthToken();
     if (tok) h.Authorization = 'Bearer ' + tok;
+    const supaJwt = await getSupabaseJwt(!!tryRefresh);
+    if (supaJwt) {
+      h['X-Supabase-Auth'] = supaJwt;
+      if (!tok) h.Authorization = 'Bearer ' + supaJwt;
+    }
     return h;
   }
 
@@ -150,6 +199,13 @@ const MMServices = (function () {
 
   function isActiveRoute(seq) {
     return seq === undefined || seq === routeRenderSeq;
+  }
+
+  function isServiceAdmin(dash) {
+    return !!(
+      (dash && (dash.unlimitedCredits || (dash.user && dash.user.isAdmin)))
+      || (typeof isAdmin === 'function' && isAdmin())
+    );
   }
 
   function matchesTown(primaryTown, coverageAreas, selectedTown, extraTown) {
@@ -173,20 +229,30 @@ const MMServices = (function () {
   }
 
   async function ensureSessionReady() {
-    if (typeof MMDigital === 'object' && typeof MMDigital.syncSession === 'function' && !getAuthToken()) {
-      try { await MMDigital.syncSession(); } catch (e) { /* allow graceful unauthenticated fallback */ }
+    if (typeof MMDigital === 'object' && typeof MMDigital.syncSession === 'function') {
+      try { await MMDigital.syncSession(); } catch (e) { /* allow graceful fallback */ }
     }
   }
 
   async function api(url, opts) {
     const o = opts || {};
-    const headers = authHeaders(o.body !== undefined ? { 'Content-Type': 'application/json' } : {});
-    const res = await fetch(url, {
-      method: o.method || 'GET',
-      headers,
-      credentials: 'same-origin',
-      body: o.body !== undefined ? JSON.stringify(o.body) : undefined
-    });
+    const execFetch = async tryRefresh => {
+      if (tryRefresh && typeof MMDigital === 'object' && typeof MMDigital.syncSession === 'function') {
+        try { await MMDigital.syncSession(); } catch (e) { /* ignore */ }
+      }
+      const headers = await authHeaders(o.body !== undefined ? { 'Content-Type': 'application/json' } : {}, tryRefresh);
+      return fetch(url, {
+        method: o.method || 'GET',
+        headers,
+        credentials: 'same-origin',
+        body: o.body !== undefined ? JSON.stringify(o.body) : undefined
+      });
+    };
+
+    let res = await execFetch(false);
+    if (res.status === 401 && !o._retried) {
+      res = await execFetch(true);
+    }
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text || 'Unexpected server response.' }; }
@@ -1264,7 +1330,7 @@ const MMServices = (function () {
       if (revForm) {
         revForm.addEventListener('submit', async e => {
           e.preventDefault();
-          if (!getAuthToken()) { openAuth('in', 'Sign in to leave a review.'); return; }
+          if (!hasActiveClientAuth()) { openAuth('in', 'Sign in to leave a review.'); return; }
           try {
             await api('/api/services/reviews', {
               method: 'POST',
@@ -1276,7 +1342,10 @@ const MMServices = (function () {
             });
             toast('Review published!', 'ok');
             mountServiceDetail(id);
-          } catch (err) { toast(err.message, 'bad'); }
+          } catch (err) {
+            if (err.status === 401 && typeof openAuth === 'function') { openAuth('in', 'Sign in to leave a review.'); return; }
+            toast(err.message, 'bad');
+          }
         });
       }
     } catch (err) {
@@ -1285,7 +1354,7 @@ const MMServices = (function () {
   }
 
   function openInquiryModal(provider, service) {
-    if (!getAuthToken()) { openAuth('in', 'Sign in to contact this verified provider.'); return; }
+    if (!hasActiveClientAuth()) { openAuth('in', 'Sign in to contact this verified provider.'); return; }
     openModal(`
       <form id="svInqForm">
         <h3 style="margin:0 0 4px">Contact ${esc(provider.displayName)}</h3>
@@ -1319,12 +1388,15 @@ const MMServices = (function () {
         });
         closeModal();
         toast('Inquiry sent! Track replies in My Inquiries & Quotes.', 'ok');
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (err.status === 401 && typeof openAuth === 'function') { closeModal(); openAuth('in', 'Sign in to contact this verified provider.'); return; }
+        toast(err.message, 'bad');
+      }
     });
   }
 
   function openQuoteModal(provider, service) {
-    if (!getAuthToken()) { openAuth('in', 'Sign in to request a quotation.'); return; }
+    if (!hasActiveClientAuth()) { openAuth('in', 'Sign in to request a quotation.'); return; }
     const towns = (typeof TOWNS !== 'undefined' && Array.isArray(TOWNS) ? TOWNS : ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz']);
     openModal(`
       <form id="svQuoteForm">
@@ -1366,12 +1438,15 @@ const MMServices = (function () {
         });
         closeModal();
         toast('Quotation request submitted! Check My Inquiries & Quotes for updates.', 'ok');
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (err.status === 401 && typeof openAuth === 'function') { closeModal(); openAuth('in', 'Sign in to request a quotation.'); return; }
+        toast(err.message, 'bad');
+      }
     });
   }
 
   function openReportModal(targetType, targetId, targetTitle) {
-    if (!getAuthToken()) { openAuth('in', 'Sign in to submit a report.'); return; }
+    if (!hasActiveClientAuth()) { openAuth('in', 'Sign in to submit a report.'); return; }
     openModal(`
       <form id="svRptForm">
         <h3 style="margin:0 0 4px">Report Listing or Provider</h3>
@@ -1411,7 +1486,10 @@ const MMServices = (function () {
         });
         closeModal();
         toast('Report submitted to the admin moderation team.', 'ok');
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (err.status === 401 && typeof openAuth === 'function') { closeModal(); openAuth('in', 'Sign in to submit a report.'); return; }
+        toast(err.message, 'bad');
+      }
     });
   }
 
@@ -1515,11 +1593,6 @@ const MMServices = (function () {
     if (!host) return;
     await ensureSessionReady();
     if (!isActiveRoute(routeSeq)) return;
-    if (!getAuthToken()) {
-      host.innerHTML = signInBridgeCard('My Service Inquiries & Quotes', 'Sign in to view inquiries and quotation requests you sent to verified local service providers.');
-      wireBridgeButton();
-      return;
-    }
     try {
       const data = await api('/api/services/my');
       if (!isActiveRoute(routeSeq)) return;
@@ -1567,6 +1640,12 @@ const MMServices = (function () {
         </div>
       </section>`;
     } catch (err) {
+      if (!isActiveRoute(routeSeq)) return;
+      if (err.status === 401) {
+        host.innerHTML = signInBridgeCard('My Service Inquiries & Quotes', 'Sign in to view inquiries and quotation requests you sent to verified local service providers.');
+        wireBridgeButton();
+        return;
+      }
       host.innerHTML = `<section class="wrap sv-wrap"><div class="panel"><p style="color:#991b1b">${esc(err.message)}</p></div></section>`;
     }
   }
@@ -1578,11 +1657,6 @@ const MMServices = (function () {
     if (sub && PROVIDER_SUBVIEWS.has(sub)) providerTab = sub;
     await ensureSessionReady();
     if (!isActiveRoute(routeSeq)) return;
-    if (!getAuthToken()) {
-      host.innerHTML = signInBridgeCard('Service Provider Registration & Dashboard', 'Sign in to register for FREE as a local service provider or manage your verified service listings.');
-      wireBridgeButton();
-      return;
-    }
     try {
       providerDash = await api('/api/services/provider/dashboard');
       if (!isActiveRoute(routeSeq)) return;
@@ -1590,7 +1664,7 @@ const MMServices = (function () {
     } catch (err) {
       if (!isActiveRoute(routeSeq)) return;
       if (err.status === 401) {
-        host.innerHTML = signInBridgeCard('Verify your session', err.message);
+        host.innerHTML = signInBridgeCard('Service Provider Registration & Dashboard', 'Sign in once to manage your verified service listings.');
         wireBridgeButton();
         return;
       }
@@ -1795,6 +1869,7 @@ const MMServices = (function () {
     }
 
     const c = providerDash.credits;
+    const ownerAdmin = isServiceAdmin(providerDash);
     const newInq = providerDash.inquiries.filter(i => i.status === 'new').length;
     const pendQuotes = providerDash.quotes.filter(q => q.status === 'pending').length;
 
@@ -1803,7 +1878,7 @@ const MMServices = (function () {
       ['services', `My Services (${providerDash.services.length})`],
       ['add', editingServiceId ? 'Edit Service' : '+ Add New Service'],
       ['approvals', 'Approval Status'],
-      ['credits', `Listing Credits (${c.available})`],
+      ['credits', ownerAdmin ? 'Listing Credits (∞)' : `Listing Credits (${c.available})`],
       ['portfolio', `Portfolio (${providerDash.portfolio.length})`],
       ['inquiries', `Inquiries${newInq ? ` (${newInq})` : ''}`],
       ['quotes', `Quotes${pendQuotes ? ` (${pendQuotes})` : ''}`],
@@ -1820,7 +1895,7 @@ const MMServices = (function () {
             <h1 style="margin:0">${esc(p.businessName || p.fullName)}</h1>
             ${verifiedSeal(false)}
           </div>
-          <p style="margin:2px 0 0;color:var(--muted);font-size:13px">Service Provider Dashboard · 📍 ${esc(p.municipality)}, ${esc(p.province)}</p>
+          <p style="margin:2px 0 0;color:var(--muted);font-size:13px">${ownerAdmin ? 'Admin Unlimited Publishing · ₱0 / listing' : 'Service Provider Dashboard'} · 📍 ${esc(p.municipality)}, ${esc(p.province)}</p>
         </div>
         <div class="split-actions">
           <a class="btn sm line" href="#/services/provider/${encodeURIComponent(p.id)}">View Public Profile</a>
@@ -1869,10 +1944,11 @@ const MMServices = (function () {
   function paintProviderOverview(body, host) {
     const c = providerDash.credits;
     const st = providerDash.stats;
+    const ownerAdmin = isServiceAdmin(providerDash);
     const pendingSrv = providerDash.services.filter(s => ['pending_review', 'submitted', 'revision_required'].includes(s.status)).length;
     body.innerHTML = `
       <div class="sv-kpis">
-        <div class="sv-kpi accent"><b>${c.available}</b><small>Available credits (₱${c.available * 10} value)</small></div>
+        <div class="sv-kpi accent"><b>${ownerAdmin ? '∞' : c.available}</b><small>${ownerAdmin ? 'Unlimited Admin Credits (₱0)' : `Available credits (₱${c.available * 10} value)`}</small></div>
         <div class="sv-kpi"><b>${c.reserved}</b><small>Reserved (pending review)</small></div>
         <div class="sv-kpi"><b>${c.used}</b><small>Used credits</small></div>
         <div class="sv-kpi"><b>${st.publishedCount}</b><small>Published services</small></div>
@@ -1884,9 +1960,11 @@ const MMServices = (function () {
       <div class="admin-grid">
         <div class="panel">
           <h2 style="margin:0 0 8px">Quick Actions</h2>
-          <p style="margin:0 0 12px;color:var(--muted);font-size:13.5px">Each new service listing reserves <b>1 credit (₱10)</b> on submission. Edits to existing listings are always free, and there is no monthly subscription.</p>
+          <p style="margin:0 0 12px;color:var(--muted);font-size:13.5px">${ownerAdmin
+            ? 'Signed in as administrator. You can publish unlimited service listings immediately at ₱0 fee with zero approval wait.'
+            : 'Each new service listing reserves <b>1 credit (₱10)</b> on submission. Edits to existing listings are always free, and there is no monthly subscription.'}</p>
           <div class="split-actions">
-            <button class="btn sm" type="button" data-go-ptab="add">Create Service Listing</button>
+            <button class="btn sm" type="button" data-go-ptab="add">${ownerAdmin ? 'Publish Service Now' : 'Create Service Listing'}</button>
             <button class="btn sm sun" type="button" data-go-ptab="credits">Request Listing Credits</button>
             <button class="btn sm line" type="button" data-go-ptab="portfolio">Upload Portfolio Work</button>
             <button class="btn sm line" type="button" data-go-ptab="profile">Edit Business Profile</button>
@@ -1914,6 +1992,7 @@ const MMServices = (function () {
 
   function paintProviderServices(body, host) {
     const list = providerDash.services;
+    const ownerAdmin = isServiceAdmin(providerDash);
     body.innerHTML = `<div class="panel">
       <div class="block-head row" style="margin-bottom:12px">
         <div><h2 style="margin:0">My Services (${list.length})</h2><p style="margin:2px 0 0;color:var(--muted)">Editing any existing listing is free and does not consume another credit.</p></div>
@@ -1933,7 +2012,7 @@ const MMServices = (function () {
         <div class="sv-row-acts">
           ${s.status === 'published' ? `<a class="btn sm line" href="#/services/item/${encodeURIComponent(s.id)}">View Live</a>` : ''}
           ${s.status !== 'archived' ? `<button class="btn sm line" type="button" data-sv-edit="${esc(s.id)}">Edit (Free)</button>` : ''}
-          ${['draft', 'rejected', 'revision_required'].includes(s.status) ? `<button class="btn sm sun" type="button" data-sv-submit="${esc(s.id)}">${s.creditState === 'reserved' ? 'Resubmit (Held Credit)' : 'Submit (1 Credit)'}</button>` : ''}
+          ${['draft', 'rejected', 'revision_required'].includes(s.status) ? `<button class="btn sm sun" type="button" data-sv-submit="${esc(s.id)}">${ownerAdmin ? 'Publish Live (₱0)' : (s.creditState === 'reserved' ? 'Resubmit (Held Credit)' : 'Submit (1 Credit)')}</button>` : ''}
           ${s.status !== 'archived' ? `<button class="btn sm line" type="button" data-sv-arch="${esc(s.id)}">Archive</button>` : ''}
         </div>
       </div>`).join('')}</div>` : '<p style="color:var(--muted)">You haven’t created a service listing yet.</p>'}
@@ -1951,10 +2030,10 @@ const MMServices = (function () {
     }));
     body.querySelectorAll('[data-sv-submit]').forEach(b => b.addEventListener('click', async () => {
       try {
-        await api('/api/services/provider/services/' + encodeURIComponent(b.dataset.svSubmit), {
+        const res = await api('/api/services/provider/services/' + encodeURIComponent(b.dataset.svSubmit), {
           method: 'PATCH', body: { action: 'submit' }
         });
-        toast('Submitted for admin approval!', 'ok');
+        toast(res.service && res.service.status === 'published' ? 'Service published live immediately!' : 'Submitted for admin approval!', 'ok');
         mountProviderDashboard('approvals');
       } catch (err) { toast(err.message, 'bad'); }
     }));
@@ -1974,24 +2053,27 @@ const MMServices = (function () {
   function paintProviderServiceForm(body, host) {
     const existing = editingServiceId ? providerDash.services.find(s => s.id === editingServiceId) : null;
     const p = providerDash.provider;
+    const ownerAdmin = isServiceAdmin(providerDash);
     const towns = providerDash.towns || ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'];
-    const covSet = new Set(existing?.coverageAreas?.length ? existing.coverageAreas : (p.coverageAreas || []));
+    const covSet = new Set(existing?.coverageAreas?.length ? existing.coverageAreas : (p.coverageAreas || [p.municipality || 'Boac']));
     pendingSrvImages = (existing?.images || []).map(u => ({ url: u, fileName: 'Existing photo' }));
     const pType = existing?.priceType || 'fixed';
 
     body.innerHTML = `<div class="panel">
-      <h2 style="margin:0 0 4px">${existing ? 'Edit Service Listing (Free — No Extra Credit)' : 'Add New Service Listing'}</h2>
-      <p style="margin:0 0 14px;color:var(--muted);font-size:13.5px">Available credits: <b>${providerDash.credits.available}</b> (₱10 = 1 listing). Saving as draft is free; submitting reserves 1 credit until published. Rejected listings return the credit.</p>
+      <h2 style="margin:0 0 4px">${existing ? 'Edit Service Listing (Free — No Extra Credit)' : (ownerAdmin ? 'Publish New Service Listing (Admin Unlimited)' : 'Add New Service Listing')}</h2>
+      <p style="margin:0 0 14px;color:var(--muted);font-size:13.5px">${ownerAdmin
+        ? 'Signed in as administrator: <b>Unlimited credits (₱0)</b> · Publishes live immediately with no approval wait.'
+        : `Available credits: <b>${providerDash.credits.available}</b> (₱10 = 1 listing). Saving as draft is free; submitting reserves 1 credit until published. Rejected listings return the credit.`}</p>
       <form id="svListingForm">
         <div class="sv-form-grid">
-          <div class="sv-field"><label>Service Title *</label><input id="svFTitle" required minlength="4" value="${esc(existing?.title || '')}" placeholder="e.g. Split-Type Aircon Deep Cleaning"></div>
+          <div class="sv-field"><label>Service Title *</label><input id="svFTitle" required minlength="3" value="${esc(existing?.title || '')}" placeholder="e.g. Split-Type Aircon Deep Cleaning"></div>
           <div class="sv-field">
             <label>Service Category *</label>
             <select id="svFCat" required>
               ${providerDash.categories.map(c => `<option value="${esc(c.id)}" ${existing?.categoryId === c.id ? 'selected' : ''}>${esc(c.ico)} ${esc(c.name)}</option>`).join('')}
             </select>
           </div>
-          <div class="sv-field full"><label>Detailed Description *</label><textarea id="svFDesc" required minlength="20" placeholder="Include scope of work, inclusions, tools/materials, and turnaround time…">${esc(existing?.description || '')}</textarea></div>
+          <div class="sv-field full"><label>Detailed Description *</label><textarea id="svFDesc" required minlength="${ownerAdmin ? 5 : 20}" placeholder="Include scope of work, inclusions, tools/materials, and turnaround time…">${esc(existing?.description || '')}</textarea></div>
           <div class="sv-field">
             <label>Pricing Format</label>
             <select id="svFPType">
@@ -2020,6 +2102,7 @@ const MMServices = (function () {
               ${towns.map(t => `<label class="sv-check"><input type="checkbox" name="svFCov" value="${esc(t)}" ${covSet.has(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}
             </div>
             <label class="sv-check" style="margin-top:8px"><input type="checkbox" id="svFMob" ${(existing ? existing.mobileService : p.mobileService) ? 'checked' : ''}> Available for mobile / home / on-site visits</label>
+            ${ownerAdmin ? `<label class="sv-check" style="margin-top:8px"><input type="checkbox" id="svFFeatured" ${(existing ? existing.featured : true) ? 'checked' : ''}> Feature this service on Verified Services Portal</label>` : ''}
           </div>
           <div class="sv-field full">
             <label>Service Photos (up to 8 images — JPG, PNG, WEBP, max 5 MB each)</label>
@@ -2031,7 +2114,7 @@ const MMServices = (function () {
           <button type="button" class="btn line" id="svFCancel">Cancel</button>
           <button type="button" class="btn line" id="svFSaveDraft">${existing ? 'Save Changes (Free)' : 'Save as Draft (Free)'}</button>
           ${!existing || ['draft', 'rejected', 'revision_required'].includes(existing.status)
-            ? `<button type="submit" class="btn sun" id="svFSubmitBtn">${existing && existing.creditState === 'reserved' ? 'Save & Resubmit (Uses Held Credit)' : 'Save & Submit for Approval (1 Credit)'}</button>`
+            ? `<button type="submit" class="btn sun" id="svFSubmitBtn">${ownerAdmin ? 'Publish Live Immediately (₱0)' : (existing && existing.creditState === 'reserved' ? 'Save & Resubmit (Uses Held Credit)' : 'Save & Submit for Approval (1 Credit)')}</button>`
             : ''}
         </div>
       </form>
@@ -2072,7 +2155,8 @@ const MMServices = (function () {
     });
 
     const saveListing = async submitForReview => {
-      const cov = Array.from(body.querySelectorAll('input[name="svFCov"]:checked')).map(c => c.value);
+      let cov = Array.from(body.querySelectorAll('input[name="svFCov"]:checked')).map(c => c.value);
+      if (!cov.length && ownerAdmin) cov = [p.municipality || 'Boac'];
       const payload = {
         title: document.getElementById('svFTitle').value.trim(),
         categoryId: document.getElementById('svFCat').value,
@@ -2089,17 +2173,21 @@ const MMServices = (function () {
         mobileService: document.getElementById('svFMob').checked,
         images: pendingSrvImages
       };
+      const featEl = document.getElementById('svFFeatured');
+      if (featEl) payload.featured = !!featEl.checked;
       try {
+        let res;
         if (existing) {
           payload.action = submitForReview ? 'submit' : 'save';
-          await api('/api/services/provider/services/' + encodeURIComponent(existing.id), { method: 'PATCH', body: payload });
+          res = await api('/api/services/provider/services/' + encodeURIComponent(existing.id), { method: 'PATCH', body: payload });
         } else {
           payload.submitForReview = submitForReview;
-          await api('/api/services/provider/services', { method: 'POST', body: payload });
+          res = await api('/api/services/provider/services', { method: 'POST', body: payload });
         }
         editingServiceId = null;
-        toast(submitForReview ? 'Service submitted for admin approval!' : 'Service saved!', 'ok');
-        mountProviderDashboard(submitForReview ? 'approvals' : 'services');
+        const publishedLive = !!(res && res.service && res.service.status === 'published');
+        toast(submitForReview ? (publishedLive ? 'Service published live immediately!' : 'Service submitted for admin approval!') : 'Service saved!', 'ok');
+        mountProviderDashboard(submitForReview && !publishedLive ? 'approvals' : 'services');
       } catch (err) { toast(err.message, 'bad'); }
     };
 
@@ -2143,16 +2231,20 @@ const MMServices = (function () {
 
   function paintProviderCredits(body) {
     const c = providerDash.credits;
+    const ownerAdmin = isServiceAdmin(providerDash);
     const pkgs = providerDash.creditPackages || [];
     body.innerHTML = `
       <div class="sv-kpis">
-        <div class="sv-kpi accent"><b>${c.available}</b><small>Available credits</small></div>
+        <div class="sv-kpi accent"><b>${ownerAdmin ? '∞' : c.available}</b><small>${ownerAdmin ? 'Unlimited Admin Credits (₱0)' : 'Available credits'}</small></div>
         <div class="sv-kpi"><b>${c.reserved}</b><small>Reserved (pending)</small></div>
         <div class="sv-kpi"><b>${c.used}</b><small>Consumed (published)</small></div>
-        <div class="sv-kpi"><b>${c.totalGranted}</b><small>Total credits granted</small></div>
+        <div class="sv-kpi"><b>${ownerAdmin ? '∞' : c.totalGranted}</b><small>Total credits granted</small></div>
       </div>
 
-      <div class="panel" style="margin-bottom:16px">
+      ${ownerAdmin ? `<div class="panel" style="margin-bottom:16px">
+        <h2 style="margin:0 0 4px">Unlimited Admin Publishing (₱0)</h2>
+        <p style="margin:0;color:var(--muted);font-size:13.5px">Signed in as administrator. You have unlimited listing credits and every service listing you publish goes live immediately with zero fee or approval wait.</p>
+      </div>` : `<div class="panel" style="margin-bottom:16px">
         <h2 style="margin:0 0 4px">Request Service Listing Credits (₱10 = 1 Listing)</h2>
         <p style="margin:0 0 10px;color:var(--muted);font-size:13.5px">No monthly subscription and no online payment gateway. Select a credit package below to send a manual allocation request to the MorionMarket admin.</p>
         <div class="sv-pkg-grid">
@@ -2167,7 +2259,7 @@ const MMServices = (function () {
           <div class="sv-field"><label>Note to admin (optional)</label><input id="svCrNote" placeholder="e.g. Adding 5 aircon services"></div>
           <div class="full"><button class="btn sm sun" type="submit" id="svCrBtn">Request ${selectedCreditPkg} Credit${selectedCreditPkg === 1 ? '' : 's'} (₱${selectedCreditPkg * 10})</button></div>
         </form>
-      </div>
+      </div>`}
 
       ${providerDash.creditRequests.length ? `<div class="panel" style="margin-bottom:16px">
         <h3 style="margin:0 0 10px">My Credit Requests</h3>
@@ -2199,7 +2291,8 @@ const MMServices = (function () {
       selectedCreditPkg = Number(b.dataset.spkg) || 5;
       paintProviderCredits(body);
     }));
-    document.getElementById('svCredReqForm').addEventListener('submit', async e => {
+    const credForm = document.getElementById('svCredReqForm');
+    if (credForm) credForm.addEventListener('submit', async e => {
       e.preventDefault();
       try {
         await api('/api/services/provider/credit-request', {
@@ -2490,23 +2583,6 @@ const MMServices = (function () {
     const host = document.getElementById('svAdminRoot');
     if (!host) return;
     await ensureSessionReady();
-    const hasServSess = !!(getAuthToken() || (typeof MMDigital === 'object' && typeof MMDigital.getUser === 'function' && MMDigital.getUser()));
-    if (!hasServSess) {
-      host.innerHTML = `<div class="panel" style="max-width:460px"><h3 style="margin-top:0">Confirm Admin Password</h3><p style="color:var(--muted)">Enter your admin password once to unlock Verified Services approvals in this browser.</p><form id="svAdmUnlock" style="display:grid;gap:10px;margin-top:10px"><input type="password" id="svAdmPass" required placeholder="Admin password" autocomplete="current-password" style="padding:10px 12px;border:1px solid var(--line);border-radius:10px"><button class="btn sm" type="submit">Unlock Approvals</button></form></div>`;
-      document.getElementById('svAdmUnlock')?.addEventListener('submit', async e => {
-        e.preventDefault();
-        const u = typeof currentUser === 'function' ? currentUser() : null;
-        const email = (u && u.email) || (typeof ADMIN_EMAIL === 'string' ? ADMIN_EMAIL : 'lemuebenjamin.malate@gmail.com');
-        const pass = document.getElementById('svAdmPass').value;
-        if (typeof MMDigital === 'object' && typeof MMDigital.onAuthSuccess === 'function') {
-          const out = await MMDigital.onAuthSuccess('in', email, pass, (u && u.name) || 'Admin');
-          if (out && out.needsAdminClaim) return MMDigital.openAdminClaimModal();
-          if (!out || !out.ok) return toast((out && out.error) || 'Incorrect admin password.', 'bad');
-          mountAdminServices();
-        }
-      });
-      return;
-    }
     try {
       adminData = await api('/api/services/admin/overview');
       if (adminData.storageMode === 'ephemeral' && !ephemeralCatsRestored) {
@@ -2532,6 +2608,15 @@ const MMServices = (function () {
       if (catBadgeEl) catBadgeEl.textContent = adminData.categories.length;
       paintAdminServices(host);
     } catch (err) {
+      if (err.status === 401) {
+        host.innerHTML = signInBridgeCard('Verified Services Administration', 'Sign in once as admin to manage Verified Services listings, providers, and categories.');
+        wireBridgeButton();
+        return;
+      }
+      if (err.status === 403) {
+        host.innerHTML = `<div class="panel"><h3 style="margin-top:0">Owner Access Only</h3><p style="color:var(--muted)">Only the MorionMarket owner account can manage Verified Services.</p></div>`;
+        return;
+      }
       host.innerHTML = `<div class="panel">
         <h3 style="margin:0 0 6px">Unable to load Verified Services admin</h3>
         <p style="color:#991b1b;margin:0 0 12px">${esc(err.message)}</p>
@@ -2670,8 +2755,8 @@ const MMServices = (function () {
     const needReason = ['request_info', 'reject', 'suspend'].includes(action);
     let reason = '';
     if (needReason) {
-      const res = await promptReasonModal(`Provider action: ${action.replace('_', ' ')}`, 'This note will be recorded in the verification audit log and sent to the applicant.', 'Enter clear reason…', 'Confirm', true);
-      if (!res) return;
+      const res = await promptReasonModal(`Provider action: ${action.replace('_', ' ')}`, 'Optional note sent to the applicant and saved in the audit log.', 'Optional note…', 'Confirm', false);
+      if (res === null) return;
       reason = res;
     }
     try {
@@ -2737,8 +2822,11 @@ const MMServices = (function () {
       return s.status === adminSrvFilter;
     });
     body.innerHTML = `<div class="panel">
-      <div class="split-actions" style="margin-bottom:14px">
-        ${filters.map(([k, l]) => `<button type="button" class="btn sm ${adminSrvFilter === k ? '' : 'line'}" data-sf="${k}">${esc(l)}</button>`).join('')}
+      <div class="block-head row" style="margin-bottom:14px">
+        <div class="split-actions">
+          ${filters.map(([k, l]) => `<button type="button" class="btn sm ${adminSrvFilter === k ? '' : 'line'}" data-sf="${k}">${esc(l)}</button>`).join('')}
+        </div>
+        <button class="btn sm sun" type="button" id="svAdmQuickPost">+ Post Service Live (₱0)</button>
       </div>
       ${list.length ? `<div class="sv-row-list">${list.map(s => `<div class="sv-row">
         <div class="sv-row-thumb">${s.images && s.images[0] ? `<img src="${esc(safeUrl(s.images[0]))}" alt="">` : esc(s.categoryIco || '🔧')}</div>
@@ -2752,10 +2840,65 @@ const MMServices = (function () {
         </div>
         <div class="sv-row-acts">
           <button class="btn sm line" type="button" data-rev-srv="${esc(s.id)}">Review</button>
-          ${['pending_review', 'submitted', 'approved'].includes(s.status) ? `<button class="btn sm ok" type="button" data-sact="publish" data-sid="${esc(s.id)}">Approve &amp; Publish</button>` : ''}
+          ${['pending_review', 'submitted', 'revision_required', 'approved'].includes(s.status) ? `<button class="btn sm ok" type="button" data-sact="publish" data-sid="${esc(s.id)}">Approve &amp; Publish</button>` : ''}
+          ${['pending_review', 'submitted', 'revision_required'].includes(s.status) ? `<button class="btn sm bad" type="button" data-sact="reject" data-sid="${esc(s.id)}">Reject</button>` : ''}
         </div>
       </div>`).join('')}</div>` : '<p style="color:var(--muted);margin:0">No service listings in this filter.</p>'}
     </div>`;
+
+    document.getElementById('svAdmQuickPost')?.addEventListener('click', () => {
+      const cats = (adminData.categories || []).filter(c => c.active !== false);
+      const towns = MARINDUQUE_TOWNS;
+      openModal(`<div class="modal-body">
+        <h3>Post Verified Service Live (Admin — ₱0)</h3>
+        <p class="sub">Publishes directly into the Verified Services Portal with ₱0 listing fee and zero approval wait.</p>
+        <form id="svAdmQuickForm" class="sv-form-grid">
+          <div class="sv-field"><label>Service Title *</label><input id="svAqTitle" required minlength="3" placeholder="e.g. Official Aircon Cleaning"></div>
+          <div class="sv-field"><label>Category</label><select id="svAqCat">${cats.map(c => `<option value="${esc(c.id)}">${esc(c.ico)} ${esc(c.name)}</option>`).join('')}</select></div>
+          <div class="sv-field"><label>Price (₱)</label><input id="svAqPrice" type="number" min="0" value="500"></div>
+          <div class="sv-field"><label>Primary Coverage Town</label><select id="svAqTown">${towns.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select></div>
+          <div class="sv-field full"><label>Description *</label><textarea id="svAqDesc" required minlength="5" placeholder="Describe scope and inclusions…"></textarea></div>
+          <div class="sv-field"><label>Contact Info</label><input id="svAqContact" placeholder="Phone or email"></div>
+          <div class="sv-field"><label>Schedule</label><input id="svAqSched" placeholder="e.g. Mon–Sat 8am–5pm"></div>
+          <div class="full"><label class="sv-check"><input type="checkbox" id="svAqFeatured" checked> Feature this service listing</label></div>
+          <div class="full" style="display:flex;gap:8px;justify-content:flex-end">
+            <button type="button" class="btn line" id="svAqCancel">Cancel</button>
+            <button type="submit" class="btn sun" id="svAqSubmit">Publish Live Now (₱0)</button>
+          </div>
+        </form>
+      </div>`);
+      document.getElementById('svAqCancel')?.addEventListener('click', closeModal);
+      document.getElementById('svAdmQuickForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = document.getElementById('svAqSubmit');
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+        try {
+          await api('/api/services/provider/services', {
+            method: 'POST',
+            body: {
+              title: document.getElementById('svAqTitle').value.trim(),
+              categoryId: document.getElementById('svAqCat').value,
+              priceType: 'starting',
+              priceMin: Number(document.getElementById('svAqPrice').value) || 0,
+              coverageAreas: [document.getElementById('svAqTown').value || 'Boac'],
+              description: document.getElementById('svAqDesc').value.trim(),
+              contactInfo: document.getElementById('svAqContact').value.trim(),
+              schedule: document.getElementById('svAqSched').value.trim(),
+              featured: !!document.getElementById('svAqFeatured').checked,
+              mobileService: true,
+              submitForReview: true
+            }
+          });
+          closeModal();
+          toast('Service published live immediately!', 'ok');
+          adminSrvFilter = 'published';
+          mountAdminServices();
+        } catch (err) {
+          if (btn) { btn.disabled = false; btn.textContent = 'Publish Live Now (₱0)'; }
+          toast(err.message, 'bad');
+        }
+      });
+    });
 
     body.querySelectorAll('[data-sf]').forEach(b => b.addEventListener('click', () => { adminSrvFilter = b.dataset.sf; paintAdmServices(body); }));
     body.querySelectorAll('[data-rev-srv]').forEach(b => b.addEventListener('click', () => {
@@ -2772,8 +2915,8 @@ const MMServices = (function () {
       const note = action === 'reject'
         ? 'Rejecting automatically releases any reserved listing credit back to the provider.'
         : (action === 'request_revision' ? 'Reserved credit stays held so resubmission does not deduct a second credit.' : 'The listing will be hidden from public view.');
-      const res = await promptReasonModal(`Service action: ${action.replace('_', ' ')}`, note, 'Enter clear feedback…', 'Confirm', true);
-      if (!res) return;
+      const res = await promptReasonModal(`Service action: ${action.replace('_', ' ')}`, note, 'Optional feedback…', 'Confirm', false);
+      if (res === null) return;
       reason = res;
     }
     try {
@@ -2889,8 +3032,8 @@ const MMServices = (function () {
       } catch (err) { toast(err.message, 'bad'); }
     }));
     body.querySelectorAll('[data-decline-cr]').forEach(b => b.addEventListener('click', async () => {
-      const reason = await promptReasonModal('Decline credit request', '', 'Reason for declining…', 'Decline Request', true);
-      if (!reason) return;
+      const reason = await promptReasonModal('Decline credit request', '', 'Optional reason for declining…', 'Decline Request', false);
+      if (reason === null) return;
       try {
         await api('/api/services/admin/credit-requests/' + encodeURIComponent(b.dataset.declineCr), {
           method: 'POST', body: { reason }

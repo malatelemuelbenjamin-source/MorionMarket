@@ -259,6 +259,31 @@ function closeModal() {
   if (dlg && dlg.open) dlg.close();
 }
 
+function safeImgSrc(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,[a-z0-9+/=]+$/i.test(s)) return s;
+  if (s.startsWith('/api/') && !s.includes('..')) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  return '';
+}
+
+function openConfirmModal(title, message, onConfirm, confirmLabel) {
+  openModal(`<div class="modal-body">
+    <h3>${esc(title || 'Confirm action')}</h3>
+    <p class="sub">${esc(message || '')}</p>
+    <div class="modal-actions">
+      <button class="btn line" type="button" id="mmConfCancel">Cancel</button>
+      <button class="btn bad" type="button" id="mmConfOk">${esc(confirmLabel || 'Confirm')}</button>
+    </div>
+  </div>`);
+  $('#mmConfCancel')?.addEventListener('click', closeModal);
+  $('#mmConfOk')?.addEventListener('click', () => {
+    closeModal();
+    if (typeof onConfirm === 'function') onConfirm();
+  });
+}
+
 function applyAccent() {
   const a = state.site.accent || '#b0202f';
   document.documentElement.style.setProperty('--brand', a);

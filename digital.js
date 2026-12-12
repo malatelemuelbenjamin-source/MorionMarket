@@ -110,20 +110,65 @@ const MMDigital = (function () {
     });
   }
 
+  function readStoredSupabaseJwt() {
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (/^sb-[a-z0-9]+-auth-token$/i.test(k)) {
+          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+          const tok = (parsed && typeof parsed.access_token === 'string' && parsed.access_token)
+            || (parsed && parsed.currentSession && typeof parsed.currentSession.access_token === 'string' && parsed.currentSession.access_token)
+            || '';
+          if (tok && tok.split('.').length === 3) return tok;
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return '';
+  }
+
+  async function getSupabaseJwt(tryRefresh) {
+    const db = typeof MMDB === 'object' ? MMDB : (window.MMDB || null);
+    if (db && db.client && db.client.auth) {
+      try {
+        if (tryRefresh) {
+          const ref = await db.client.auth.refreshSession();
+          const rt = ref && ref.data && ref.data.session && ref.data.session.access_token;
+          if (rt) return rt;
+        }
+        const { data } = await db.client.auth.getSession();
+        const at = data && data.session && data.session.access_token;
+        if (at) return at;
+      } catch (e) { /* ignore */ }
+    }
+    return readStoredSupabaseJwt();
+  }
+
   async function api(url, opts) {
     const o = opts || {};
-    const headers = {
-      'X-Requested-With': 'MorionMarket',
-      ...(o.headers || {})
+    const execFetch = async tryRefresh => {
+      const headers = {
+        'X-Requested-With': 'MorionMarket',
+        ...(o.headers || {})
+      };
+      if (o.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+      if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
+      const supaJwt = await getSupabaseJwt(!!tryRefresh);
+      if (supaJwt) {
+        headers['X-Supabase-Auth'] = supaJwt;
+        if (!sessionToken) headers.Authorization = 'Bearer ' + supaJwt;
+      }
+      return fetch(url, {
+        method: o.method || 'GET',
+        headers,
+        credentials: 'same-origin',
+        body: o.body ? (typeof o.body === 'string' ? o.body : JSON.stringify(o.body)) : undefined
+      });
     };
-    if (o.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
-    if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
-    const res = await fetch(url, {
-      method: o.method || 'GET',
-      headers,
-      credentials: 'same-origin',
-      body: o.body ? (typeof o.body === 'string' ? o.body : JSON.stringify(o.body)) : undefined
-    });
+
+    let res = await execFetch(false);
+    if (res.status === 401 && !o._retried && !String(url).includes('/auth/')) {
+      res = await execFetch(true);
+    }
     const text = await res.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { error: text || 'Unexpected server response.' }; }
@@ -150,24 +195,23 @@ const MMDigital = (function () {
       const sess = await api('/api/digital/auth/session');
       adminClaimed = sess.adminClaimed !== false;
       const serverUser = sess.user || null;
-      if (window.MMDB && MMDB.online && MMDB.client) {
-        const { data } = await MMDB.client.auth.getSession();
-        let activeSess = data && data.session;
-        let at = activeSess && activeSess.access_token;
-        if (!at) {
+      const at = await getSupabaseJwt(false);
+      if (at) {
+        let supaEmail = '';
+        if (window.MMDB && MMDB.client && MMDB.client.auth) {
           try {
-            const ref = await MMDB.client.auth.refreshSession();
-            activeSess = ref && ref.data && ref.data.session;
-            at = activeSess && activeSess.access_token;
+            const { data } = await MMDB.client.auth.getSession();
+            supaEmail = String(data && data.session && data.session.user && data.session.user.email || '').trim().toLowerCase();
           } catch (e) { /* ignore */ }
         }
-        const supaEmail = String(activeSess && activeSess.user && activeSess.user.email || '').trim().toLowerCase();
         const serverEmail = String(serverUser && serverUser.email || '').trim().toLowerCase();
-        if (at && (!serverUser || (supaEmail && supaEmail !== serverEmail))) {
-          const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
-          saveTok(ex.token || '');
-          sessionUser = ex.user || null;
-          return sessionUser;
+        if (!serverUser || (supaEmail && supaEmail !== serverEmail)) {
+          try {
+            const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
+            saveTok(ex.token || '');
+            sessionUser = ex.user || null;
+            return sessionUser;
+          } catch (e) { /* fall through to server session */ }
         }
       }
       if (sess.token) saveTok(sess.token);
@@ -185,40 +229,25 @@ const MMDigital = (function () {
 
   async function onAuthSuccess(mode, email, pass, name) {
     try {
-      if (window.MMDB && MMDB.online && MMDB.client) {
-        const { data } = await MMDB.client.auth.getSession();
-        const at = data && data.session && data.session.access_token;
-        if (at) {
+      const at = await getSupabaseJwt(false);
+      if (at) {
+        try {
           const ex = await api('/api/digital/auth/supabase-exchange', { method: 'POST', body: { accessToken: at } });
           saveTok(ex.token || '');
           sessionUser = ex.user || null;
           refreshNotificationCount();
           return { ok: true };
-        }
+        } catch (e) { /* fall back to credentials login if provided */ }
       }
       if (isAdminEmail(email)) {
-        const st = await api('/api/digital/auth/session');
-        adminClaimed = st.adminClaimed !== false;
-        if (!adminClaimed) {
-          try {
-            const res = await api('/api/digital/auth/login', { method: 'POST', body: { email, password: pass } });
-            saveTok(res.token || '');
-            sessionUser = res.user || null;
-            return { ok: true };
-          } catch (err) {
-            if (err.data && err.data.needsAdminClaim && String(pass || '').length >= 6) {
-              const claimed = await api('/api/digital/auth/claim-admin', { method: 'POST', body: { email, password: pass } });
-              saveTok(claimed.token || '');
-              sessionUser = claimed.user || null;
-              adminClaimed = true;
-              return { ok: true };
-            }
-            return { ok: false, needsAdminClaim: !!(err.data && err.data.needsAdminClaim), error: err.message };
-          }
-        }
-        const res = await api('/api/digital/auth/login', { method: 'POST', body: { email, password: pass } });
+        const res = await api('/api/digital/auth/login', {
+          method: 'POST',
+          body: { email, password: pass, autoClaim: true }
+        });
         saveTok(res.token || '');
         sessionUser = res.user || null;
+        adminClaimed = true;
+        refreshNotificationCount();
         return { ok: true };
       }
       const endpoint = mode === 'up' ? '/api/digital/auth/register' : '/api/digital/auth/login';
@@ -231,7 +260,12 @@ const MMDigital = (function () {
       refreshNotificationCount();
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: err.message };
+      return {
+        ok: false,
+        status: err.status || 0,
+        needsAdminClaim: !!(err.data && err.data.needsAdminClaim),
+        error: err.message
+      };
     }
   }
 
@@ -325,23 +359,7 @@ const MMDigital = (function () {
   function sessionBridgePrompt(title, message) {
     const u = currentUser();
     if (!u) return portalGate(title, message, 'Sign in to access the Digital Products Portal.');
-    if (isAdmin() && !adminClaimed) {
-      return `<section class="block wrap"><div class="panel" style="max-width:540px;margin:0 auto;text-align:center">
-        <p style="font-size:44px;margin:0">🔐</p>
-        <h2>First-run Admin Setup</h2>
-        <p style="color:var(--muted)">Set your server-verified admin password to unlock Digital Products Portal management.</p>
-        <button class="btn" id="dpClaimBtn">Set Admin Password</button>
-      </div></section>`;
-    }
-    return `<section class="block wrap"><div class="panel" style="max-width:520px;margin:0 auto;text-align:center">
-      <p style="font-size:44px;margin:0">🔑</p>
-      <h2>Verify your session</h2>
-      <p style="color:var(--muted)">Confirm your password for <b>${esc(u.email)}</b> to start a secure Digital Products session.</p>
-      <form id="dpBridgeLogin" style="text-align:left;margin-top:12px">
-        <label class="field"><span>Password</span><input name="password" type="password" required placeholder="Enter your password"></label>
-        <button class="btn" type="submit" style="width:100%">Continue securely</button>
-      </form>
-    </div></section>`;
+    return portalGate(title, 'Signed in as ' + u.email + '. Sign in once at the main Sign-In dialog to sync your session across all portals.', 'Sign in / Sync session');
   }
 
   /* ================= SHARED BADGES, RATINGS & CARDS ================= */
@@ -1267,17 +1285,26 @@ const MMDigital = (function () {
     });
   }
 
+  function isDigitalAdmin(data) {
+    return !!(
+      (data && (data.unlimitedCredits || (data.user && data.user.isAdmin)))
+      || (sessionUser && sessionUser.isAdmin)
+      || (typeof isAdmin === 'function' && isAdmin())
+    );
+  }
+
   function renderStudioKpiStrip(data) {
     const acct = data.creditAccount || { available: 0, reserved: 0, used: 0, totalGranted: 0 };
     const products = data.products || [];
     const inReview = products.filter(p => ['submitted', 'pending_review'].includes(p.status)).length;
     const revNeeded = products.filter(p => p.status === 'revision_required').length;
     const published = products.filter(p => p.status === 'published').length;
+    const isUnlimited = isDigitalAdmin(data);
     return `<div class="dp-kpi-strip">
       <div class="dp-kpi">
         <div class="dp-kpi-lbl">Available Credits</div>
-        <div class="dp-kpi-val ok">${acct.available}</div>
-        <div class="dp-kpi-sub tnum">₱10/listing · ready to submit</div>
+        <div class="dp-kpi-val ok">${isUnlimited ? '∞' : acct.available}</div>
+        <div class="dp-kpi-sub tnum">${isUnlimited ? 'Admin Unlimited · ₱0/listing' : '₱10/listing · ready to submit'}</div>
       </div>
       <div class="dp-kpi">
         <div class="dp-kpi-lbl">Reserved in Review</div>
@@ -1287,7 +1314,7 @@ const MMDigital = (function () {
       <div class="dp-kpi">
         <div class="dp-kpi-lbl">Published Live</div>
         <div class="dp-kpi-val brand">${published}</div>
-        <div class="dp-kpi-sub tnum">${acct.used} credits consumed</div>
+        <div class="dp-kpi-sub tnum">${isUnlimited ? 'Instant admin publishing' : `${acct.used} credits consumed`}</div>
       </div>
       <div class="dp-kpi">
         <div class="dp-kpi-lbl">Action Needed</div>
@@ -1407,18 +1434,19 @@ const MMDigital = (function () {
 
   function renderSubmitProductFormSection(data) {
     const acct = data.creditAccount || { available: 0, reserved: 0, used: 0 };
+    const isUnlimited = isDigitalAdmin(data);
     const checklist = data.checklistItems || [];
     const firstCat = (data.categories && data.categories[0]) ? data.categories[0].name : 'Digital Product';
     return `<div class="dp-workspace-split">
       <div class="dp-surface">
         <div class="dp-surface-head">
           <div>
-            <h2>Submit New Digital Product</h2>
-            <p>Submitting reserves <b>1 listing credit</b> (₱10). Saving a draft uses 0 credits.</p>
+            <h2>${isUnlimited ? 'Publish New Digital Product (Admin Unlimited)' : 'Submit New Digital Product'}</h2>
+            <p>${isUnlimited ? 'Admin publishing goes live immediately with <b>₱0 fee</b> and unlimited posts.' : 'Submitting reserves <b>1 listing credit</b> (₱10). Saving a draft uses 0 credits.'}</p>
           </div>
-          <span class="badge ${acct.available > 0 ? 'approved' : 'pending'} tnum" id="dpFormCreditPill">${acct.available} credit${acct.available === 1 ? '' : 's'} available</span>
+          <span class="badge ${isUnlimited || acct.available > 0 ? 'approved' : 'pending'} tnum" id="dpFormCreditPill">${isUnlimited ? '∞ Unlimited Credits (₱0)' : `${acct.available} credit${acct.available === 1 ? '' : 's'} available`}</span>
         </div>
-        ${acct.available < 1 ? `<div class="vnote pend">You currently have <b>0 available credits</b>. Save your listing as a <b>Draft</b> below or request a credit package (₱50 for 5 credits) in the Listing Credits panel.</div>` : ''}
+        ${(!isUnlimited && acct.available < 1) ? `<div class="vnote pend">You currently have <b>0 available credits</b>. Save your listing as a <b>Draft</b> below or request a credit package (₱50 for 5 credits) in the Listing Credits panel.</div>` : ''}
         <form id="dpAddProdForm">
           <div class="grid2">
             <label class="field"><span>Product Name</span><input name="name" id="dpInName" required maxlength="140" placeholder="e.g. Barangay Business Tracker (Excel)"></label>
@@ -1431,7 +1459,7 @@ const MMDigital = (function () {
             </select></label>
           </div>
           <label class="field"><span>Product Description</span><textarea name="description" required maxlength="3000" placeholder="Explain what buyers get, features, and compatibility…"></textarea></label>
-          <label class="field"><span>Product Instructions (post-download guide)</span><textarea name="instructions" required maxlength="2000" placeholder="Step-by-step instructions on opening/using the file…"></textarea></label>
+          <label class="field"><span>Product Instructions ${isUnlimited ? '(optional)' : '(post-download guide)'}</span><textarea name="instructions" ${isUnlimited ? '' : 'required'} maxlength="2000" placeholder="Step-by-step instructions on opening/using the file…"></textarea></label>
           <div class="grid2">
             <label class="field"><span>Main Cover / Thumbnail (JPG/PNG/WEBP, max 5MB)</span><input type="file" id="dpProdThumb" accept="image/jpeg,image/png,image/webp" required></label>
             <label class="field"><span>Add Mock-ups &amp; Product Photos (up to 8 photos)</span><input type="file" id="dpProdPreviews" accept="image/jpeg,image/png,image/webp" multiple></label>
@@ -1445,8 +1473,9 @@ const MMDigital = (function () {
           </div>
           <label class="field"><span>Downloadable Digital File (PDF, ZIP, XLSX, DOCX, PPTX, PNG, MP3, MP4, EPUB — max 25MB)</span>
             <input type="file" id="dpProdFile" required></label>
+          ${isUnlimited ? `<label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13.5px"><input type="checkbox" name="featured" id="dpInFeatured" checked> Feature this product in Digital Portal</label>` : ''}
           <div class="modal-actions" style="justify-content:flex-start">
-            <button class="btn" type="submit" id="dpBtnSubmitReview" data-submit-mode="submit" ${acct.available < 1 ? 'disabled' : ''}>Submit for Admin Review (Reserves 1 Credit)</button>
+            <button class="btn" type="submit" id="dpBtnSubmitReview" data-submit-mode="submit" ${(isUnlimited || acct.available >= 1) ? '' : 'disabled'}>${isUnlimited ? 'Publish Live Immediately (₱0)' : 'Submit for Admin Review (Reserves 1 Credit)'}</button>
             <button class="btn line" type="submit" data-submit-mode="draft">Save as Draft (0 Credits)</button>
           </div>
         </form>
@@ -1455,7 +1484,7 @@ const MMDigital = (function () {
       <div style="display:flex;flex-direction:column;gap:16px">
         <div class="dp-surface">
           <div class="dp-surface-head">
-            <div><h2>Live Listing &amp; Credit Impact</h2><p>Preview before submitting to the admin queue.</p></div>
+            <div><h2>Live Listing &amp; Credit Impact</h2><p>${isUnlimited ? 'Admin posts bypass review and publish right away.' : 'Preview before submitting to the admin queue.'}</p></div>
           </div>
           <div class="dp-submit-preview">
             <div class="dp-preview-img" id="dpLiveThumbBox">Thumbnail preview appears here</div>
@@ -1463,8 +1492,8 @@ const MMDigital = (function () {
             <small id="dpPrevMeta" style="color:var(--muted)">${esc(firstCat)} · ₱99 · Personal Use</small>
             <ul class="dp-info-list tnum">
               <li><span>Selected file</span><b id="dpPrevFile">No file chosen</b></li>
-              <li><span>Credit impact on submit</span><b id="dpPrevCreditImpact">${acct.available > 0 ? 'Reserves 1 credit (' + acct.available + ' → ' + (acct.available - 1) + ' avail)' : 'Need 1 credit (can save Draft)'}</b></li>
-              <li><span>If admin rejects</span><b>Credit released back (+1 avail)</b></li>
+              <li><span>Credit impact on submit</span><b id="dpPrevCreditImpact">${isUnlimited ? '₱0 fee · Unlimited Admin Publishing' : (acct.available > 0 ? 'Reserves 1 credit (' + acct.available + ' → ' + (acct.available - 1) + ' avail)' : 'Need 1 credit (can save Draft)')}</b></li>
+              <li><span>${isUnlimited ? 'Publication timing' : 'If admin rejects'}</span><b>${isUnlimited ? 'Published immediately' : 'Credit released back (+1 avail)'}</b></li>
             </ul>
           </div>
         </div>
@@ -1483,6 +1512,7 @@ const MMDigital = (function () {
 
   function renderCreditsManagerSection(data) {
     const acct = data.creditAccount || { available: 0, reserved: 0, used: 0, totalGranted: 0 };
+    const isUnlimited = isDigitalAdmin(data);
     const txs = (data.creditTransactions || []).filter(t => sellerLedgerFilter === 'all' || t.type === sellerLedgerFilter);
     const reqs = data.creditRequests || [];
     const pkgs = data.creditPackages || [];
@@ -1493,14 +1523,22 @@ const MMDigital = (function () {
         <div class="dp-surface-head">
           <div>
             <h2>Listing Credit Balance &amp; Lifecycle</h2>
-            <p>1 listing credit = ₱10 per digital product submission. No monthly fees, and unused credits never expire.</p>
+            <p>${isUnlimited ? 'Signed in as administrator — unlimited digital product credits at ₱0 with instant publishing.' : '1 listing credit = ₱10 per digital product submission. No monthly fees, and unused credits never expire.'}</p>
           </div>
-          <span class="badge approved tnum">${acct.available} available</span>
+          <span class="badge approved tnum">${isUnlimited ? '∞ Unlimited (₱0)' : `${acct.available} available`}</span>
         </div>
         ${renderCreditAllocationBar(acct)}
       </div>
 
-      <div class="dp-workspace-split">
+      ${isUnlimited ? `<div class="dp-surface">
+        <div class="dp-surface-head">
+          <div>
+            <h2>Admin Unlimited Publishing</h2>
+            <p>Your owner admin account never needs to buy or request listing credits. All digital products you publish go live immediately.</p>
+          </div>
+          <button type="button" class="btn sm sun" data-jump-dstab="submit">＋ Publish Digital Product Now</button>
+        </div>
+      </div>` : `<div class="dp-workspace-split">
         <div class="dp-surface">
           <div class="dp-surface-head">
             <div>
@@ -1546,7 +1584,7 @@ const MMDigital = (function () {
             </tr>`).join('')}</tbody>
           </table>` : '<p style="color:var(--muted);margin:0">No credit package requests sent yet.</p>'}
         </div>
-      </div>
+      </div>`}
 
       <div class="dp-surface">
         <div class="dp-surface-head">
@@ -1579,11 +1617,6 @@ const MMDigital = (function () {
     else sellerTab = normalizeStudioTab(sellerTab);
 
     await syncSession();
-    if (!sessionUser) {
-      host.innerHTML = sessionBridgePrompt('Digital Seller Studio', 'Sign in to register as a verified digital creator or manage your digital products and listing credits.');
-      attachBridgeHandlers();
-      return;
-    }
     try {
       const data = await api('/api/digital/seller/dashboard');
       sellerDashCache = data;
@@ -1596,6 +1629,7 @@ const MMDigital = (function () {
       }
 
       const acct = data.creditAccount || { available: 0, reserved: 0, used: 0, totalGranted: 0 };
+      const isUnlimited = isDigitalAdmin(data);
       const products = data.products || [];
       const orders = data.orders || [];
       const notifications = data.notifications || [];
@@ -1629,7 +1663,7 @@ const MMDigital = (function () {
               <button type="button" class="link" id="dpLiveToggle" style="font-size:12px;font-weight:600">${sellerLiveSync ? 'Pause' : 'Resume'}</button>
               <button type="button" class="link" id="dpLiveRefreshNow" style="font-size:12px;font-weight:600">Refresh</button>
             </div>
-            <span class="badge approved tnum" id="dpLiveHeaderCredit">${acct.available} avail · ${acct.reserved} res</span>
+            <span class="badge approved tnum" id="dpLiveHeaderCredit">${isUnlimited ? '∞ Unlimited (₱0)' : `${acct.available} avail · ${acct.reserved} res`}</span>
             <a class="btn sm line" href="#/digital/seller/${esc(seller.id)}">Public Storefront</a>
           </div>
         </div>
@@ -1638,13 +1672,13 @@ const MMDigital = (function () {
           <aside class="dp-studio-nav" aria-label="Digital Seller Studio navigation">
             <div class="dp-nav-group">Seller Studio</div>
             <button type="button" class="dp-nav-item ${sellerTab === 'studio' ? 'on' : ''}" data-dstab="studio">
-              <span>Studio Workspace</span><span class="dp-nav-cnt" id="dpNavCntAvail">${acct.available} cr</span>
+              <span>Studio Workspace</span><span class="dp-nav-cnt" id="dpNavCntAvail">${isUnlimited ? '∞' : `${acct.available} cr`}</span>
             </button>
             <button type="button" class="dp-nav-item ${sellerTab === 'credits' ? 'on' : ''}" data-dstab="credits">
-              <span>Listing Credits</span><span class="dp-nav-cnt">${acct.available} / ${acct.totalGranted}</span>
+              <span>Listing Credits</span><span class="dp-nav-cnt">${isUnlimited ? '∞ Unlimited' : `${acct.available} / ${acct.totalGranted}`}</span>
             </button>
             <button type="button" class="dp-nav-item ${sellerTab === 'submit' ? 'on' : ''}" data-dstab="submit">
-              <span>Submit Product</span><span class="dp-nav-cnt">+ New</span>
+              <span>${isUnlimited ? 'Publish Product' : 'Submit Product'}</span><span class="dp-nav-cnt">+ New</span>
             </button>
             <button type="button" class="dp-nav-item ${sellerTab === 'status' ? 'on' : ''}" data-dstab="status">
               <span>Approval Status</span><span class="dp-nav-cnt" id="dpNavCntPend">${pendingApprovals}</span>
@@ -1698,6 +1732,11 @@ const MMDigital = (function () {
       attachSellerTabEvents(data);
       startSellerLiveSync(data);
     } catch (err) {
+      if (err.status === 401) {
+        host.innerHTML = sessionBridgePrompt('Digital Seller Studio', 'Sign in to register as a verified digital creator or manage your digital products and listing credits.');
+        attachBridgeHandlers();
+        return;
+      }
       host.innerHTML = `<section class="block wrap"><div class="panel"><h2>Could not load Seller Studio</h2><p style="color:var(--muted)">${esc(err.message)}</p></div></section>`;
     }
   }
@@ -1749,16 +1788,17 @@ const MMDigital = (function () {
 
           // Surgical DOM updates so open forms never lose user input!
           const acct = st.creditAccount || { available: 0, reserved: 0, used: 0, totalGranted: 0 };
+          const isUnl = isDigitalAdmin(merged);
           const hdrCred = $('#dpLiveHeaderCredit');
-          if (hdrCred) hdrCred.textContent = `${acct.available} avail · ${acct.reserved} res`;
+          if (hdrCred) hdrCred.textContent = isUnl ? '∞ Unlimited (₱0)' : `${acct.available} avail · ${acct.reserved} res`;
           const navAvail = $('#dpNavCntAvail');
-          if (navAvail) navAvail.textContent = `${acct.available} cr`;
+          if (navAvail) navAvail.textContent = isUnl ? '∞' : `${acct.available} cr`;
           const navPend = $('#dpNavCntPend');
           if (navPend) navPend.textContent = String((st.products || []).filter(p => ['submitted', 'pending_review', 'revision_required'].includes(p.status)).length);
           const navNotif = $('#dpNavCntNotif');
           if (navNotif) navNotif.textContent = String(st.unreadNotifications || 0);
           const formPill = $('#dpFormCreditPill');
-          if (formPill) formPill.textContent = `${acct.available} credit${acct.available === 1 ? '' : 's'} available`;
+          if (formPill) formPill.textContent = isUnl ? '∞ Unlimited Credits (₱0)' : `${acct.available} credit${acct.available === 1 ? '' : 's'} available`;
 
           const kpiBox = $('#dpLiveKpis');
           if (kpiBox) kpiBox.innerHTML = renderStudioKpiStrip(merged);
@@ -1969,6 +2009,7 @@ const MMDigital = (function () {
     }
 
     if (sellerTab === 'products') {
+      const isUnlimited = isDigitalAdmin(data);
       return `<div class="dp-surface">
         <div class="dp-surface-head">
           <div><h2>My Digital Products</h2><p>Edit existing listings anytime without spending additional credits.</p></div>
@@ -1985,7 +2026,7 @@ const MMDigital = (function () {
             </div>
             <div class="acts">
               ${p.status !== 'suspended' ? `<button type="button" class="btn sm line" data-ds-edit="${esc(p.id)}">Edit</button>` : ''}
-              ${['draft', 'revision_required', 'rejected'].includes(p.status) ? `<button type="button" class="btn sm ok" data-ds-submit="${esc(p.id)}">${p.status === 'revision_required' ? 'Resubmit Revision' : 'Submit for Review (1 Credit)'}</button>` : ''}
+              ${['draft', 'revision_required', 'rejected'].includes(p.status) ? `<button type="button" class="btn sm ok" data-ds-submit="${esc(p.id)}">${isUnlimited ? 'Publish Live (₱0)' : (p.status === 'revision_required' ? 'Resubmit Revision' : 'Submit for Review (1 Credit)')}</button>` : ''}
               ${p.status === 'published' ? `<a class="btn sm line" href="#/digital/product/${esc(p.id)}">View Live</a>` : ''}
               ${p.status !== 'archived' && p.status !== 'suspended' ? `<button type="button" class="btn sm bad" data-ds-archive="${esc(p.id)}">Archive</button>` : ''}
             </div>
@@ -2106,8 +2147,8 @@ const MMDigital = (function () {
     }));
     $$('[data-ds-submit]', scope).forEach(b => b.addEventListener('click', async () => {
       try {
-        await api('/api/digital/seller/products/' + encodeURIComponent(b.dataset.dsSubmit), { method: 'PATCH', body: { action: 'submit' } });
-        toast('Product submitted for admin review.', 'ok');
+        const res = await api('/api/digital/seller/products/' + encodeURIComponent(b.dataset.dsSubmit), { method: 'PATCH', body: { action: 'submit' } });
+        toast(res.product && res.product.status === 'published' ? 'Product published live immediately!' : 'Product submitted for admin review.', 'ok');
         mountSellerDashboard(sellerTab);
       } catch (err) { toast(err.message, 'bad'); }
     }));
@@ -2271,7 +2312,7 @@ const MMDigital = (function () {
         if (!thumbFile || !mainFile) { toast('Thumbnail and downloadable file are required.', 'bad'); return; }
         try {
           const previewImages = await getMockupPayload();
-          await api('/api/digital/seller/products', {
+          const res = await api('/api/digital/seller/products', {
             method: 'POST',
             body: {
               name: String(fd.get('name')),
@@ -2279,7 +2320,8 @@ const MMDigital = (function () {
               price: Number(fd.get('price')) || 0,
               license: String(fd.get('license')),
               description: String(fd.get('description')),
-              instructions: String(fd.get('instructions')),
+              instructions: String(fd.get('instructions') || ''),
+              featured: !!fd.get('featured'),
               thumbnailName: thumbFile.name,
               thumbnailData: await readFileAsDataUrl(thumbFile),
               previewImages,
@@ -2288,7 +2330,13 @@ const MMDigital = (function () {
               submitForReview: submitMode === 'submit'
             }
           });
-          toast(submitMode === 'submit' ? 'Submitted for admin review! 1 credit reserved.' : 'Saved as draft.', 'ok');
+          if (submitMode === 'submit') {
+            toast(res.product && res.product.status === 'published'
+              ? 'Digital product published live immediately!'
+              : 'Submitted for admin review! 1 credit reserved.', 'ok');
+          } else {
+            toast('Saved as draft.', 'ok');
+          }
           sellerTab = 'status';
           go('#/digital/seller/status');
         } catch (err) { toast(err.message, 'bad'); }
@@ -2354,7 +2402,7 @@ const MMDigital = (function () {
           <label class="field"><span>Usage License</span><input name="license" value="${esc(p.license)}"></label>
         </div>
         <label class="field"><span>Description</span><textarea name="description" required>${esc(p.description)}</textarea></label>
-        <label class="field"><span>Instructions</span><textarea name="instructions" required>${esc(p.instructions)}</textarea></label>
+        <label class="field"><span>Instructions${isDigitalAdmin(sellerDashCache) ? ' (optional)' : ''}</span><textarea name="instructions" ${isDigitalAdmin(sellerDashCache) ? '' : 'required'}>${esc(p.instructions)}</textarea></label>
         <div class="grid2">
           <label class="field"><span>Replace Cover Thumbnail (optional)</span><input type="file" id="dpEditThumb" accept="image/jpeg,image/png,image/webp"></label>
           <label class="field"><span>Replace Digital File (optional)</span><input type="file" id="dpEditFile"></label>
@@ -2447,11 +2495,6 @@ const MMDigital = (function () {
     const root = $('#dpAdminRoot');
     if (!root) return;
     await syncSession();
-    if (!sessionUser || !sessionUser.isAdmin) {
-      root.innerHTML = sessionBridgePrompt('Digital Portal Admin', 'Verify your admin session to manage Digital Products, Seller Applications, Credits, and Audit Logs.');
-      attachBridgeHandlers();
-      return;
-    }
     try {
       const data = await api('/api/digital/admin/overview');
       adminCache = data;
@@ -2478,6 +2521,15 @@ const MMDigital = (function () {
       }));
       attachAdminEvents(data);
     } catch (err) {
+      if (err.status === 401) {
+        root.innerHTML = sessionBridgePrompt('Digital Portal Admin', 'Sign in once as admin to manage Digital Products, Seller Applications, Credits, and Audit Logs.');
+        attachBridgeHandlers();
+        return;
+      }
+      if (err.status === 403) {
+        root.innerHTML = `<div class="panel"><h2>Owner Access Only</h2><p style="color:var(--muted)">Only the MorionMarket owner account can manage the Digital Products Portal.</p></div>`;
+        return;
+      }
       root.innerHTML = `<div class="panel"><h2>Could not load Digital Admin</h2><p style="color:var(--muted)">${esc(err.message)}</p></div>`;
     }
   }
@@ -2572,12 +2624,15 @@ const MMDigital = (function () {
       });
       return `<div class="panel">
         <div class="block-head row">
-          <div><h2 style="margin:0">Digital Product Review &amp; Moderation</h2><p>Inspect files, complete the review checklist, approve to consume 1 credit, or reject to release the reserved credit.</p></div>
-          <div class="dp-subtabs" style="margin:0">
-            <button class="dp-subtab ${adminProdFilter === 'pending' ? 'on' : ''}" data-dpfilt="pending">Pending Review</button>
-            <button class="dp-subtab ${adminProdFilter === 'published' ? 'on' : ''}" data-dpfilt="published">Published / Approved</button>
-            <button class="dp-subtab ${adminProdFilter === 'rejected' ? 'on' : ''}" data-dpfilt="rejected">Rejected / Suspended</button>
-            <button class="dp-subtab ${adminProdFilter === 'all' ? 'on' : ''}" data-dpfilt="all">All</button>
+          <div><h2 style="margin:0">Digital Product Review &amp; Moderation</h2><p>Publish unlimited official digital products directly (₱0, live immediately), or inspect, approve, and reject creator listings.</p></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn sm sun" id="dpAdmQuickPost">+ Post Digital Product Live (₱0)</button>
+            <div class="dp-subtabs" style="margin:0">
+              <button class="dp-subtab ${adminProdFilter === 'pending' ? 'on' : ''}" data-dpfilt="pending">Pending Review</button>
+              <button class="dp-subtab ${adminProdFilter === 'published' ? 'on' : ''}" data-dpfilt="published">Published / Approved</button>
+              <button class="dp-subtab ${adminProdFilter === 'rejected' ? 'on' : ''}" data-dpfilt="rejected">Rejected / Suspended</button>
+              <button class="dp-subtab ${adminProdFilter === 'all' ? 'on' : ''}" data-dpfilt="all">All</button>
+            </div>
           </div>
         </div>
         <div class="admin-list">
@@ -2590,7 +2645,9 @@ const MMDigital = (function () {
               ${p.reviewNote ? `<p><b>Note:</b> ${esc(p.reviewNote)}</p>` : ''}
             </div>
             <div class="acts">
-              <button class="btn sm" data-adm-review="${esc(p.id)}">Review &amp; Checklist</button>
+              ${['submitted', 'pending_review', 'revision_required', 'approved'].includes(p.status) ? `<button class="btn sm ok" data-adm-prod="publish" data-id="${esc(p.id)}">Approve &amp; Publish</button>` : ''}
+              ${['submitted', 'pending_review', 'revision_required'].includes(p.status) ? `<button class="btn sm bad" data-adm-quickrej="${esc(p.id)}">Reject</button>` : ''}
+              <button class="btn sm line" data-adm-review="${esc(p.id)}">Review &amp; Checklist</button>
               <button class="btn sm line" data-adm-inspect="${esc(p.id)}">Inspect File</button>
               ${p.status === 'published' ? `<button class="btn sm line" data-adm-prod="toggle_feature" data-id="${esc(p.id)}">${p.featured ? 'Unfeature' : 'Feature'}</button>` : ''}
             </div>
@@ -2779,8 +2836,8 @@ const MMDigital = (function () {
           request_info: 'Request Additional Seller Info',
           suspend: 'Suspend Digital Seller'
         };
-        const entered = await mmPromptDialog(titles[action], 'Enter a clear reason or note for the seller:', 'Type reason for the seller…', true);
-        if (!entered) return;
+        const entered = await mmPromptDialog(titles[action], 'Optional note for the seller:', 'Optional note for the seller…', false);
+        if (entered === null) return;
         reason = entered;
       }
       try {
@@ -2789,6 +2846,69 @@ const MMDigital = (function () {
         mountAdminDigital();
       } catch (err) { toast(err.message, 'bad'); }
     }));
+
+    $('#dpAdmQuickPost')?.addEventListener('click', () => {
+      const cats = (data.categories || []).filter(c => c.active !== false);
+      openModal(`<div class="modal-body">
+        <h3>Post Digital Product Live (Admin — ₱0)</h3>
+        <p class="sub">Publishes live immediately to the Digital Products Portal with zero approval wait or listing fees.</p>
+        <form id="dpAdmQuickProdForm">
+          <div class="grid2">
+            <label class="field"><span>Product Name *</span><input name="name" required maxlength="140" placeholder="e.g. Official Barangay Template"></label>
+            <label class="field"><span>Category</span><select name="categoryId">${cats.map(c => `<option value="${esc(c.id)}">${esc(c.ico)} ${esc(c.name)}</option>`).join('')}</select></label>
+            <label class="field"><span>Price (₱ — 0 for Free)</span><input name="price" type="number" min="0" value="0" required></label>
+            <label class="field"><span>Usage License</span><select name="license"><option>Personal Use</option><option>Commercial Use</option><option>Single Seat Business License</option></select></label>
+          </div>
+          <label class="field"><span>Description *</span><textarea name="description" required maxlength="3000" placeholder="Describe what buyers get…"></textarea></label>
+          <label class="field"><span>Instructions (optional)</span><textarea name="instructions" maxlength="2000" placeholder="Optional usage notes…"></textarea></label>
+          <div class="grid2">
+            <label class="field"><span>Cover Thumbnail (JPG/PNG/WEBP) *</span><input type="file" id="dpAqThumb" accept="image/jpeg,image/png,image/webp" required></label>
+            <label class="field"><span>Downloadable File *</span><input type="file" id="dpAqFile" required></label>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13.5px"><input type="checkbox" name="featured" checked> Feature this product</label>
+          <div class="modal-actions">
+            <button type="button" class="btn line" id="dpAqCancel">Cancel</button>
+            <button type="submit" class="btn sun" id="dpAqSubmit">Publish Live Now (₱0)</button>
+          </div>
+        </form>
+      </div>`, true);
+      $('#dpAqCancel')?.addEventListener('click', closeModal);
+      $('#dpAdmQuickProdForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const tf = $('#dpAqThumb')?.files?.[0];
+        const ff = $('#dpAqFile')?.files?.[0];
+        if (!tf || !ff) { toast('Thumbnail and downloadable file are required.', 'bad'); return; }
+        const btn = $('#dpAqSubmit');
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
+        const fd = new FormData(e.target);
+        try {
+          await api('/api/digital/seller/products', {
+            method: 'POST',
+            body: {
+              name: String(fd.get('name')),
+              categoryId: String(fd.get('categoryId')),
+              price: Number(fd.get('price')) || 0,
+              license: String(fd.get('license')),
+              description: String(fd.get('description')),
+              instructions: String(fd.get('instructions') || ''),
+              featured: !!fd.get('featured'),
+              thumbnailName: tf.name,
+              thumbnailData: await readFileAsDataUrl(tf),
+              fileName: ff.name,
+              fileData: await readFileAsDataUrl(ff),
+              submitForReview: true
+            }
+          });
+          closeModal();
+          toast('Digital product published live immediately!', 'ok');
+          adminProdFilter = 'published';
+          mountAdminDigital();
+        } catch (err) {
+          if (btn) { btn.disabled = false; btn.textContent = 'Publish Live Now (₱0)'; }
+          toast(err.message, 'bad');
+        }
+      });
+    });
 
     $$('[data-adm-inspect]', root).forEach(b => b.addEventListener('click', () => triggerSecureDownload(b.dataset.admInspect)));
     $$('[data-adm-review]', root).forEach(b => b.addEventListener('click', () => {
@@ -2799,6 +2919,15 @@ const MMDigital = (function () {
       try {
         await api('/api/digital/admin/products/' + encodeURIComponent(b.dataset.id), { method: 'POST', body: { action: b.dataset.admProd } });
         toast('Product updated.', 'ok');
+        mountAdminDigital();
+      } catch (err) { toast(err.message, 'bad'); }
+    }));
+    $$('[data-adm-quickrej]', root).forEach(b => b.addEventListener('click', async () => {
+      const reason = await mmPromptDialog('Reject Digital Product', 'Optional reason shown to seller (credit is released automatically):', 'Optional reason…', false);
+      if (reason === null) return;
+      try {
+        await api('/api/digital/admin/products/' + encodeURIComponent(b.dataset.admQuickrej), { method: 'POST', body: { action: 'reject', reason } });
+        toast('Product rejected and credit released.', 'ok');
         mountAdminDigital();
       } catch (err) { toast(err.message, 'bad'); }
     }));
@@ -2816,8 +2945,8 @@ const MMDigital = (function () {
       $('#dpAdmCreditForm')?.scrollIntoView({ behavior: 'smooth' });
     }));
     $$('[data-adm-decline-creq]', root).forEach(b => b.addEventListener('click', async () => {
-      const reason = await mmPromptDialog('Decline Credit Request', 'Provide a brief reason for declining this credit request:', 'e.g. Reference could not be verified', true);
-      if (!reason) return;
+      const reason = await mmPromptDialog('Decline Credit Request', 'Optional reason for declining this credit request:', 'Optional reason…', false);
+      if (reason === null) return;
       try {
         await api('/api/digital/admin/credit-requests/' + encodeURIComponent(b.dataset.admDeclineCreq), { method: 'POST', body: { reason } });
         toast('Credit request declined.');
@@ -2937,21 +3066,6 @@ const MMDigital = (function () {
 
   function attachBridgeHandlers() {
     $('#portalSignin')?.addEventListener('click', () => openAuth('in'));
-    $('#dpClaimBtn')?.addEventListener('click', openAdminClaimModal);
-    $('#dpBridgeLogin')?.addEventListener('submit', async e => {
-      e.preventDefault();
-      const u = currentUser();
-      if (!u) return;
-      const pass = String(new FormData(e.target).get('password') || '');
-      const out = await onAuthSuccess('in', u.email, pass, u.name);
-      if (!out.ok) {
-        if (out.needsAdminClaim) { openAdminClaimModal(); return; }
-        toast(out.error || 'Verification failed.', 'bad');
-        return;
-      }
-      toast('Session verified.', 'ok');
-      render();
-    });
   }
 
   /* ================= NOTIFICATIONS MODAL ================= */

@@ -75,7 +75,19 @@ function render() {
   else if (head === 'services' || head === 'service') view.innerHTML = typeof MMServices === 'object' ? MMServices.renderRoute(path, params) : notFound();
   else if (head === 'jobs' || head === 'job') view.innerHTML = typeof MMJobs === 'object' ? MMJobs.renderRoute(path, params) : notFound();
   else if (head === 'map') view.innerHTML = typeof viewMap === 'function' ? viewMap() : notFound();
-  else if (head === 'admin' && isAdmin()) view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
+  else if (head === 'admin') {
+    if (!currentUser()) {
+      view.innerHTML = typeof portalGate === 'function'
+        ? portalGate('Admin dashboard', 'Sign in with your owner account to open the Admin dashboard.')
+        : notFound();
+    } else if (!isAdmin()) {
+      view.innerHTML = typeof portalDenied === 'function'
+        ? portalDenied('Owner access only', 'Only the MorionMarket owner account can open the Admin dashboard.')
+        : notFound();
+    } else {
+      view.innerHTML = typeof viewAdmin === 'function' ? viewAdmin() : notFound();
+    }
+  }
   else view.innerHTML = notFound();
 
   window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
@@ -456,7 +468,7 @@ function viewStore(id) {
       </div>
     </div>
 
-    ${(s.photos && s.photos.length) ? `<div class="gallery">${s.photos.map((p, i) => `<img src="${p}" alt="${esc(s.name)} photo ${i + 1}" data-viewdoc="${p}" data-docname="${esc(s.name)} photo ${i + 1}">`).join('')}</div>` : ''}
+    ${(s.photos && s.photos.length) ? `<div class="gallery">${s.photos.map(safeImgSrc).filter(Boolean).map((p, i) => `<img src="${esc(p)}" alt="${esc(s.name)} photo ${i + 1}" data-viewdoc="${esc(p)}" data-docname="${esc(s.name)} photo ${i + 1}">`).join('')}</div>` : ''}
 
     <div class="two" style="margin-top:16px">
       <div class="panel">
@@ -665,12 +677,14 @@ function requireSignIn(msg) {
   openAuth('in', msg);
 }
 
-function openAuth(tab, note) {
+function openAuth(tab, noteOrCb) {
   const t = tab === 'up' ? 'up' : 'in';
+  const onSuccess = typeof noteOrCb === 'function' ? noteOrCb : null;
+  const noteText = typeof noteOrCb === 'string' ? noteOrCb : '';
   openModal(`
     <div class="modal-body">
       <h3>Welcome to MorionMarket</h3>
-      <p class="sub">${esc(note || 'Buyers join free. Sellers pay ' + peso(state.site.price) + ' a month.')}</p>
+      <p class="sub">${esc(noteText || 'Buyers join free. Sellers pay ' + peso(state.site.price) + ' a month.')}</p>
       <div class="auth-tabs">
         <button type="button" data-authtab="in" class="${t === 'in' ? 'on' : ''}">Sign in</button>
         <button type="button" data-authtab="up" class="${t === 'up' ? 'on' : ''}">Create account</button>
@@ -715,11 +729,19 @@ function openAuth(tab, note) {
       const me = state.users.find(u => u.email === email) || { email, name: name || email, role: 'buyer' };
       state.session = { email, role: owner ? 'admin' : roleOf(me) };
       saveLocal();
-      if (typeof MMDigital === 'object') await MMDigital.onAuthSuccess(mode, email, pass, name);
+      let digAuth = { ok: true };
+      if (typeof MMDigital === 'object') {
+        digAuth = await MMDigital.onAuthSuccess(mode, email, pass, name);
+        if (owner && (!digAuth || !digAuth.ok) && typeof MMDigital.syncSession === 'function') {
+          await MMDigital.syncSession();
+        }
+      }
       closeModal();
       renderHeader();
-      toast(owner ? 'Admin access is on.' : `Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
-      if (owner) go('#/admin'); else render();
+      toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
+      if (onSuccess) onSuccess();
+      else if (owner) go('#/admin');
+      else render();
       return;
     }
 
@@ -743,24 +765,26 @@ function openAuth(tab, note) {
         toast('Wrong password. Try again.', 'bad');
         return;
       }
-      if (owner) { user.role = 'admin'; user.pass = user.pass || pass; }
+      if (owner) { user.role = 'admin'; user.pass = pass; }
       if (!owner && !user.pass) user.pass = pass;
+    }
+
+    let digAuth = { ok: true };
+    if (typeof MMDigital === 'object') {
+      digAuth = await MMDigital.onAuthSuccess(mode, email, pass, user.name);
+      if (owner && digAuth && !digAuth.ok && (digAuth.status === 401 || digAuth.status === 403 || digAuth.needsAdminClaim)) {
+        toast(digAuth.error || 'Incorrect admin password.', 'bad');
+        return;
+      }
     }
 
     state.session = { email: user.email, role: user.role };
     save();
-    let digAuth = { ok: true };
-    if (typeof MMDigital === 'object') digAuth = await MMDigital.onAuthSuccess(mode, email, pass, user.name);
     closeModal();
     renderHeader();
-    if (digAuth && digAuth.needsAdminClaim && owner && typeof MMDigital === 'object') {
-      toast('Admin access is on. Set your Digital Portal admin password.', 'ok');
-      MMDigital.openAdminClaimModal();
-      go('#/admin');
-      return;
-    }
-    toast(owner ? 'Admin access is on.' : `Welcome, ${user.name.split(' ')[0]}!`, 'ok');
-    if (owner) go('#/admin');
+    toast(owner ? 'Admin access unlocked across all portals.' : `Welcome, ${user.name.split(' ')[0]}!`, 'ok');
+    if (onSuccess) onSuccess();
+    else if (owner) go('#/admin');
     else render();
   });
 }
@@ -768,34 +792,74 @@ function openAuth(tab, note) {
 /* ---------- sell request ---------- */
 function openSell() {
   const u = currentUser();
+  const owner = isAdmin();
   openModal(`
     <div class="modal-body">
-      <h3>Create your storefront</h3>
-      <p class="sub">Send this form. The admin reviews every request, then you pay ${peso(state.site.price)} a month for your storefront by GCash and your store goes live.</p>
+      <h3>${owner ? 'Publish Storefront (Admin — Live Immediately)' : 'Create your storefront'}</h3>
+      <p class="sub">${owner
+        ? 'Signed in as administrator. New storefronts go live immediately with ₱0 monthly fee and no approval wait.'
+        : `Send this form. The admin reviews every request, then you pay ${peso(state.site.price)} a month for your storefront by GCash and your store goes live.`}</p>
       <form id="sellForm">
         <div class="grid2">
           <label class="field"><span>Store name</span><input name="store" required placeholder="e.g. Aling Rosa Karnehan"></label>
-          <label class="field"><span>Your name</span><input name="owner" required value="${esc(u ? u.name : '')}" placeholder="Owner name"></label>
-          <label class="field"><span>Email</span><input name="email" type="email" required value="${esc(u ? u.email : '')}" placeholder="you@email.com"></label>
-          <label class="field"><span>Contact number</span><input name="phone" required placeholder="0917 000 0000"></label>
+          <label class="field"><span>Your name</span><input name="owner" ${owner ? '' : 'required'} value="${esc(u ? u.name : '')}" placeholder="Owner name"></label>
+          <label class="field"><span>Email</span><input name="email" type="email" ${owner ? '' : 'required'} value="${esc(u ? u.email : '')}" placeholder="you@email.com"></label>
+          <label class="field"><span>Contact number</span><input name="phone" ${owner ? '' : 'required'} placeholder="0917 000 0000"></label>
           <label class="field"><span>Category</span><select name="cat">${CATS.map(c => `<option value="${c.key}">${esc(c.name)}</option>`).join('')}</select></label>
           <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
-          <label class="field"><span>Barangay</span><input name="barangay" required placeholder="e.g. Poblacion"></label>
+          <label class="field"><span>Barangay</span><input name="barangay" ${owner ? '' : 'required'} placeholder="e.g. Poblacion"></label>
         </div>
-        <label class="field"><span>What do you sell?</span><textarea name="tagline" required maxlength="120" placeholder="Short line about your store"></textarea></label>
-        <p class="formnote">You can track the status in your account page.</p>
-        <div class="modal-actions"><button class="btn sun" type="submit">Send request</button></div>
+        <label class="field"><span>What do you sell?</span><textarea name="tagline" ${owner ? '' : 'required'} maxlength="120" placeholder="Short line about your store"></textarea></label>
+        ${owner ? `<label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13.5px"><input type="checkbox" name="featured" checked> Feature this storefront on homepage</label>` : ''}
+        <p class="formnote">${owner ? 'Publishes directly into the live marketplace directory.' : 'You can track the status in your account page.'}</p>
+        <div class="modal-actions"><button class="btn sun" type="submit">${owner ? 'Publish Storefront Live (₱0)' : 'Send request'}</button></div>
       </form>
     </div>`);
   $('#sellForm').addEventListener('submit', e => {
     e.preventDefault();
     const f = e.target;
     const fd = new FormData(f);
+    const storeName = String(fd.get('store') || '').trim();
+    const ownerName = String(fd.get('owner') || (u && u.name) || 'MorionMarket Official').trim();
+    const email = String(fd.get('email') || (u && u.email) || '').trim().toLowerCase();
+    const phone = String(fd.get('phone') || '').trim();
+    const cat = String(fd.get('cat') || 'grocery');
+    const town = String(fd.get('town') || 'Boac');
+    const barangay = String(fd.get('barangay') || 'Poblacion').trim() || 'Poblacion';
+    const tagline = String(fd.get('tagline') || 'Official MorionMarket storefront').trim() || 'Official MorionMarket storefront';
+    if (!storeName) { toast('Store name is required.', 'bad'); return; }
+
+    if (owner) {
+      const store = {
+        id: uid('s'),
+        name: storeName,
+        cat,
+        town,
+        barangay,
+        tagline,
+        phone,
+        photo: '',
+        featured: !!fd.get('featured'),
+        hidden: false,
+        paused: false,
+        rating: 5,
+        verified: true,
+        ownerEmail: email,
+        products: [],
+        reviews: []
+      };
+      state.stores.push(store);
+      save();
+      closeModal();
+      toast(`${storeName} published live immediately!`, 'ok');
+      render();
+      return;
+    }
+
     const req = {
-      id: uid('r'), store: String(fd.get('store')).trim(), owner: String(fd.get('owner')).trim(),
-      email: String(fd.get('email')).trim().toLowerCase(), phone: String(fd.get('phone')).trim(),
-      cat: String(fd.get('cat')), town: String(fd.get('town')), barangay: String(fd.get('barangay')).trim(),
-      tagline: String(fd.get('tagline')).trim(), status: 'pending', date: new Date().toISOString().slice(0, 10)
+      id: uid('r'), store: storeName, owner: ownerName,
+      email, phone, cat, town, barangay, tagline,
+      status: 'pending', date: new Date().toISOString().slice(0, 10)
     };
     state.requests.push(req);
     save();

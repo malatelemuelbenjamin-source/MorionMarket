@@ -1059,6 +1059,52 @@ function sellerByEmail(email) {
   return db.sellers.find(s => s.email === e) || null;
 }
 
+function ensureAdminSeller(user) {
+  if (!user || !user.isAdmin) return null;
+  let seller = sellerByEmail(user.email);
+  const now = nowIso();
+  if (!seller) {
+    seller = {
+      id: makeId('dsel'),
+      email: user.email,
+      fullName: sanitizeStr(user.name || 'Lemuel Benjamin Malate', 120) || 'Lemuel Benjamin Malate',
+      contactNumber: '',
+      displayName: 'MorionMarket Official',
+      storeName: 'MorionMarket Official',
+      profileImage: '',
+      bannerImage: '',
+      storeDescription: 'Official MorionMarket administrator digital storefront.',
+      verificationInfo: 'Platform Administrator Account',
+      verificationDocUrl: '',
+      status: 'approved',
+      featured: true,
+      topSellerWeek: false,
+      adminNote: 'Auto-approved platform administrator account.',
+      rejectionReason: '',
+      history: [{ status: 'approved', at: now, by: user.email, note: 'Administrator seller account ready.' }],
+      createdAt: now,
+      updatedAt: now,
+      approvedAt: now
+    };
+    db.sellers.unshift(seller);
+    ensureCreditAccount(seller);
+    addAudit(user.email, 'admin_auto_seller', 'seller', seller.id, 'Auto-provisioned administrator seller storefront', {});
+    saveDb(db);
+  } else if (seller.status !== 'approved') {
+    seller.status = 'approved';
+    seller.approvedAt = seller.approvedAt || now;
+    seller.rejectionReason = '';
+    seller.updatedAt = now;
+    seller.history = seller.history || [];
+    seller.history.unshift({ status: 'approved', at: now, by: user.email, note: 'Restored approved status for administrator.' });
+    ensureCreditAccount(seller);
+    saveDb(db);
+  } else {
+    ensureCreditAccount(seller);
+  }
+  return seller;
+}
+
 function adminHasCredential() {
   return !!(process.env.ADMIN_PASSCODE || (db.adminCredential && db.adminCredential.hash));
 }
@@ -1095,7 +1141,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     if (!checkRateLimit('dl:' + ip, 40, 60000)) {
       return sendJson(res, 429, { error: 'Too many download requests. Please wait a moment.' });
     }
-    const user = getSessionUser(req);
+    const user = await resolveSessionUser(req, res);
     if (!user) return sendJson(res, 401, { error: 'Sign in required to download.' });
 
     const token = urlObj.searchParams.get('token') || '';
@@ -1257,8 +1303,18 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           if (!verifyPassword(password, db.adminCredential.salt, db.adminCredential.hash)) {
             return sendJson(res, 401, { error: 'Invalid admin password.' });
           }
+        } else if (body.autoClaim && password.length >= 6) {
+          const { salt, hash } = hashPassword(password);
+          db.adminCredential = { salt, hash, claimedAt: nowIso() };
+          addAudit(email, 'admin_claim', 'auth', email, 'Initial admin password claimed via login', {});
+          saveDb(db);
         } else {
-          return sendJson(res, 403, { error: 'Claim the admin password first.', needsAdminClaim: true });
+          return sendJson(res, 403, {
+            error: password.length < 6
+              ? 'First-time admin setup requires a password of at least 6 characters.'
+              : 'Claim the admin password first.',
+            needsAdminClaim: true
+          });
         }
         const token = signToken({ email, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
         setSessionCookie(req, res, token);
@@ -1293,7 +1349,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
     /* ================= PUBLIC MARKETPLACE ================= */
     if (method === 'GET' && urlPath === '/api/digital/catalog') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const q = sanitizeStr(urlObj.searchParams.get('q') || '', 120).trim().toLowerCase();
       const published = db.products.filter(p => {
         if (p.status !== 'published') return false;
@@ -1341,7 +1397,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
     if (method === 'GET' && urlPath.startsWith('/api/digital/products/')) {
       const prodId = decodeURIComponent(urlPath.slice('/api/digital/products/'.length));
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const p = db.products.find(x => x.id === prodId);
       if (!p) return sendJson(res, 404, { error: 'Product not found.' });
       const seller = db.sellers.find(s => s.id === p.sellerId);
@@ -1399,7 +1455,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     /* ================= AUTHENTICATED CUSTOMER / BUYER ================= */
-    const user = getSessionUser(req);
+    const user = await resolveSessionUser(req, res);
     if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
 
     if (method === 'GET' && urlPath === '/api/digital/my/library') {
@@ -1614,11 +1670,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
     /* ================= SELLER PORTAL ================= */
     if (method === 'GET' && urlPath === '/api/digital/seller/dashboard') {
-      const seller = sellerByEmail(user.email);
+      const seller = user.isAdmin ? ensureAdminSeller(user) : sellerByEmail(user.email);
       if (!seller) {
         return sendJson(res, 200, {
+          user,
           seller: null,
           status: 'not_applied',
+          unlimitedCredits: !!user.isAdmin,
           creditPackages: CREDIT_PACKAGES,
           categories: db.categories.filter(c => c.active).sort((a, b) => a.sortOrder - b.sortOrder)
         });
@@ -1641,6 +1699,8 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const totalDownloads = products.reduce((a, p) => a + (p.downloads || 0), 0);
       return sendJson(res, 200, {
         serverTime: nowIso(),
+        user,
+        unlimitedCredits: !!user.isAdmin,
         seller,
         status: seller.status,
         creditAccount: acct,
@@ -1665,9 +1725,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath === '/api/digital/seller/status') {
-      const seller = sellerByEmail(user.email);
+      const seller = user.isAdmin ? ensureAdminSeller(user) : sellerByEmail(user.email);
       if (!seller) {
-        return sendJson(res, 200, { serverTime: nowIso(), seller: null, status: 'not_applied' });
+        return sendJson(res, 200, { serverTime: nowIso(), user, seller: null, status: 'not_applied', unlimitedCredits: !!user.isAdmin });
       }
       const acct = ensureCreditAccount(seller);
       const products = db.products.filter(p => p.sellerId === seller.id).map(p => ({
@@ -1683,6 +1743,8 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const pendingOrders = db.orders.filter(o => o.sellerId === seller.id && o.status === 'pending_confirmation').length;
       return sendJson(res, 200, {
         serverTime: nowIso(),
+        user,
+        unlimitedCredits: !!user.isAdmin,
         status: seller.status,
         creditAccount: acct,
         creditTransactions,
@@ -1924,8 +1986,8 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/digital/seller/products') {
-      if (!checkRateLimit('sprod:' + user.email, 25, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
-      const seller = sellerByEmail(user.email);
+      if (!user.isAdmin && !checkRateLimit('sprod:' + user.email, 25, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
+      const seller = user.isAdmin ? ensureAdminSeller(user) : sellerByEmail(user.email);
       if (!seller || seller.status !== 'approved') {
         return sendJson(res, 403, { error: 'Only admin-approved sellers can submit digital products.' });
       }
@@ -1934,14 +1996,15 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const description = sanitizeStr(body.description, 3000);
       const categoryId = sanitizeStr(body.categoryId, 80);
       const price = Math.max(0, Math.round(Number(body.price) || 0));
-      const instructions = sanitizeStr(body.instructions, 2000);
+      const rawInstructions = sanitizeStr(body.instructions, 2000);
+      const instructions = rawInstructions || (user.isAdmin ? 'Download and open the included file using a compatible application.' : '');
       const license = sanitizeStr(body.license || 'Personal Use', 120);
       const submitNow = body.submitForReview !== false;
 
       if (!name || !description || !categoryId || !instructions) {
         return sendJson(res, 400, { error: 'Product name, description, category, and instructions are required.' });
       }
-      const cat = db.categories.find(c => c.id === categoryId && c.active);
+      const cat = db.categories.find(c => c.id === categoryId && (c.active || user.isAdmin));
       if (!cat) return sendJson(res, 400, { error: 'Select a valid active product category.' });
 
       if (!body.thumbnailData) return sendJson(res, 400, { error: 'Product thumbnail image is required.' });
@@ -1957,13 +2020,15 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const vaultFile = storeVaultFile(body.fileName, body.fileData);
 
       const acct = ensureCreditAccount(seller);
-      if (submitNow && acct.available < 1) {
+      if (submitNow && !user.isAdmin && acct.available < 1) {
         deleteVaultFile(vaultFile.storageKey);
         return sendJson(res, 400, {
           error: 'Insufficient listing credits (need 1 credit = ₱10, or ₱50 for 5 credits). Request credits from admin or save as draft.'
         });
       }
 
+      const directPublish = !!user.isAdmin && submitNow;
+      const now = nowIso();
       const product = {
         id: makeId('dprd'),
         sellerId: seller.id,
@@ -1981,27 +2046,29 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
         fileSha256: vaultFile.sha256,
         instructions,
         license,
-        status: submitNow ? 'submitted' : 'draft',
-        creditState: 'none', // 'none' | 'reserved' | 'consumed' | 'released'
+        status: directPublish ? 'published' : (submitNow ? 'submitted' : 'draft'),
+        creditState: directPublish ? 'waived' : 'none', // 'none' | 'reserved' | 'consumed' | 'released' | 'waived'
         creditTxId: '',
-        featured: false,
+        featured: !!(user.isAdmin && body.featured),
         downloads: 0,
         salesCount: 0,
         views: 0,
         reviewChecklist: {},
         reviewNote: '',
         history: [{
-          status: submitNow ? 'submitted' : 'draft',
-          at: nowIso(),
+          status: directPublish ? 'published' : (submitNow ? 'submitted' : 'draft'),
+          at: now,
           by: user.email,
-          note: submitNow ? 'Product submitted for review (1 listing credit reserved).' : 'Saved as draft.'
+          note: directPublish
+            ? 'Published live immediately by administrator (no approval required; credits waived).'
+            : (submitNow ? 'Product submitted for review (1 listing credit reserved).' : 'Saved as draft.')
         }],
-        createdAt: nowIso(),
-        updatedAt: nowIso(),
-        publishedAt: ''
+        createdAt: now,
+        updatedAt: now,
+        publishedAt: directPublish ? now : ''
       };
 
-      if (submitNow) {
+      if (submitNow && !user.isAdmin) {
         const { tx } = recordCreditTx(seller, 'reserve', -1, 1, 0, user.email, 'Reserved 1 credit on submission: ' + name, product.id, '');
         product.creditState = 'reserved';
         product.creditTxId = tx.id;
@@ -2020,20 +2087,20 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       }
 
       db.products.unshift(product);
-      addAudit(user.email, submitNow ? 'submit_product' : 'save_draft', 'product', product.id, name, { creditState: product.creditState });
+      addAudit(user.email, directPublish ? 'admin_publish_product' : (submitNow ? 'submit_product' : 'save_draft'), 'product', product.id, name, { creditState: product.creditState });
       saveDb(db);
       return sendJson(res, 201, { product: sanitizePublicProduct(product), creditAccount: acct });
     }
 
     if (method === 'PATCH' && urlPath.startsWith('/api/digital/seller/products/')) {
       const prodId = decodeURIComponent(urlPath.slice('/api/digital/seller/products/'.length));
-      const seller = sellerByEmail(user.email);
+      const seller = user.isAdmin ? ensureAdminSeller(user) : sellerByEmail(user.email);
       if (!seller || seller.status !== 'approved') {
         return sendJson(res, 403, { error: 'Approved seller account required.' });
       }
-      const product = db.products.find(p => p.id === prodId && p.sellerId === seller.id);
+      const product = db.products.find(p => p.id === prodId && (p.sellerId === seller.id || user.isAdmin));
       if (!product) return sendJson(res, 404, { error: 'Product not found.' });
-      if (product.status === 'suspended') {
+      if (product.status === 'suspended' && !user.isAdmin) {
         return sendJson(res, 403, { error: 'Suspended products cannot be edited by the seller.' });
       }
 
@@ -2041,13 +2108,14 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       if (body.name) product.name = sanitizeStr(body.name, 140);
       if (body.description) product.description = sanitizeStr(body.description, 3000);
       if (body.categoryId) {
-        const cat = db.categories.find(c => c.id === body.categoryId && c.active);
+        const cat = db.categories.find(c => c.id === body.categoryId && (c.active || user.isAdmin));
         if (!cat) return sendJson(res, 400, { error: 'Invalid category.' });
         product.categoryId = cat.id;
       }
       if (body.price != null) product.price = Math.max(0, Math.round(Number(body.price) || 0));
       if (body.instructions) product.instructions = sanitizeStr(body.instructions, 2000);
       if (body.license) product.license = sanitizeStr(body.license, 120);
+      if (user.isAdmin && body.featured !== undefined) product.featured = !!body.featured;
       if (body.thumbnailData) {
         product.thumbnail = storeMediaImage(body.thumbnailName || 'thumb.jpg', body.thumbnailData);
       }
@@ -2082,29 +2150,42 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
         product.status = 'archived';
         product.history.unshift({ status: 'archived', at: nowIso(), by: user.email, note: 'Archived by seller.' });
       } else if (wantSubmit) {
-        if (['draft', 'rejected'].includes(product.status) && product.creditState !== 'reserved' && product.creditState !== 'consumed') {
-          if (acct.available < 1) {
-            return sendJson(res, 400, { error: 'Insufficient listing credits (need 1 credit = ₱10). Request credits from admin.' });
+        if (user.isAdmin) {
+          product.status = 'published';
+          product.publishedAt = product.publishedAt || nowIso();
+          if (product.creditState === 'none') product.creditState = 'waived';
+          product.reviewNote = '';
+          product.history.unshift({
+            status: 'published',
+            at: nowIso(),
+            by: user.email,
+            note: 'Published live immediately by administrator (no approval required; credits waived).'
+          });
+        } else {
+          if (['draft', 'rejected'].includes(product.status) && product.creditState !== 'reserved' && product.creditState !== 'consumed') {
+            if (acct.available < 1) {
+              return sendJson(res, 400, { error: 'Insufficient listing credits (need 1 credit = ₱10). Request credits from admin.' });
+            }
+            const { tx } = recordCreditTx(seller, 'reserve', -1, 1, 0, user.email, 'Reserved 1 credit on submission: ' + product.name, product.id, '');
+            product.creditState = 'reserved';
+            product.creditTxId = tx.id;
           }
-          const { tx } = recordCreditTx(seller, 'reserve', -1, 1, 0, user.email, 'Reserved 1 credit on submission: ' + product.name, product.id, '');
-          product.creditState = 'reserved';
-          product.creditTxId = tx.id;
+          // Revision resubmission keeps the existing reserved credit (no duplicate deduction!)
+          product.status = 'submitted';
+          product.reviewNote = '';
+          product.history.unshift({
+            status: 'submitted',
+            at: nowIso(),
+            by: user.email,
+            note: product.creditState === 'consumed' ? 'Updated listing submitted.' : 'Submitted for admin review (credit reserved).'
+          });
+          addNotification(
+            ADMIN_EMAIL, 'admin', 'new_product_submission',
+            'Product submitted for review',
+            `${seller.storeName} submitted "${product.name}" for review.`,
+            'product', product.id, ''
+          );
         }
-        // Revision resubmission keeps the existing reserved credit (no duplicate deduction!)
-        product.status = 'submitted';
-        product.reviewNote = '';
-        product.history.unshift({
-          status: 'submitted',
-          at: nowIso(),
-          by: user.email,
-          note: product.creditState === 'consumed' ? 'Updated listing submitted.' : 'Submitted for admin review (credit reserved).'
-        });
-        addNotification(
-          ADMIN_EMAIL, 'admin', 'new_product_submission',
-          'Product submitted for review',
-          `${seller.storeName} submitted "${product.name}" for review.`,
-          'product', product.id, ''
-        );
       } else {
         // Editing an existing listing never consumes another credit!
         product.history.unshift({ status: product.status, at: nowIso(), by: user.email, note: 'Listing details updated by seller.' });
@@ -2193,26 +2274,26 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           addNotification(seller.email, 'seller', 'seller_approved', 'Seller verification approved', 'Your Digital Products seller account is approved! You can now manage listing credits and submit digital products.', 'seller', seller.id, '');
           addAudit(user.email, 'approve_seller', 'seller', seller.id, reason || 'Approved digital seller', { storeName: seller.storeName });
         } else if (action === 'reject') {
-          if (!reason) return sendJson(res, 400, { error: 'Please provide a rejection reason.' });
+          const finalReason = reason || 'Declined by administrator.';
           seller.status = 'rejected';
-          seller.rejectionReason = reason;
-          seller.history.unshift({ status: 'rejected', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'seller_rejected', 'Seller application rejected', 'Reason: ' + reason, 'seller', seller.id, '');
-          addAudit(user.email, 'reject_seller', 'seller', seller.id, reason, { storeName: seller.storeName });
+          seller.rejectionReason = finalReason;
+          seller.history.unshift({ status: 'rejected', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'seller_rejected', 'Seller application rejected', 'Reason: ' + finalReason, 'seller', seller.id, '');
+          addAudit(user.email, 'reject_seller', 'seller', seller.id, finalReason, { storeName: seller.storeName });
         } else if (action === 'request_info') {
-          if (!reason) return sendJson(res, 400, { error: 'Specify what additional information is needed.' });
+          const finalReason = reason || 'Please provide additional verification details.';
           seller.status = 'under_review';
-          seller.adminNote = reason;
-          seller.history.unshift({ status: 'under_review', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'seller_info_requested', 'Additional seller information requested', reason, 'seller', seller.id, '');
-          addAudit(user.email, 'request_seller_info', 'seller', seller.id, reason, {});
+          seller.adminNote = finalReason;
+          seller.history.unshift({ status: 'under_review', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'seller_info_requested', 'Additional seller information requested', finalReason, 'seller', seller.id, '');
+          addAudit(user.email, 'request_seller_info', 'seller', seller.id, finalReason, {});
         } else if (action === 'suspend') {
-          if (!reason) return sendJson(res, 400, { error: 'Provide a suspension reason.' });
+          const finalReason = reason || 'Suspended by administrator.';
           seller.status = 'suspended';
-          seller.adminNote = reason;
-          seller.history.unshift({ status: 'suspended', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'seller_suspended', 'Seller account suspended', 'Reason: ' + reason, 'seller', seller.id, '');
-          addAudit(user.email, 'suspend_seller', 'seller', seller.id, reason, {});
+          seller.adminNote = finalReason;
+          seller.history.unshift({ status: 'suspended', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'seller_suspended', 'Seller account suspended', 'Reason: ' + finalReason, 'seller', seller.id, '');
+          addAudit(user.email, 'suspend_seller', 'seller', seller.id, finalReason, {});
         } else if (action === 'reactivate') {
           seller.status = 'approved';
           seller.adminNote = reason || 'Reactivated by admin.';
@@ -2330,40 +2411,40 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           );
           addAudit(user.email, product.status === 'published' ? 'publish_product' : 'approve_product', 'product', product.id, reason || 'Approved', { creditState: product.creditState });
         } else if (action === 'request_revision') {
-          if (!reason) return sendJson(res, 400, { error: 'Please specify what revisions are required.' });
+          const finalReason = reason || 'Revisions requested by administrator.';
           // Keep reserved credit intact!
           product.status = 'revision_required';
-          product.reviewNote = reason;
-          product.history.unshift({ status: 'revision_required', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'product_revision', 'Product revision requested', `"${product.name}" needs revisions: ${reason} (Your reserved credit remains held.)`, 'product', product.id, '');
-          addAudit(user.email, 'request_product_revision', 'product', product.id, reason, {});
+          product.reviewNote = finalReason;
+          product.history.unshift({ status: 'revision_required', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'product_revision', 'Product revision requested', `"${product.name}" needs revisions: ${finalReason} (Your reserved credit remains held.)`, 'product', product.id, '');
+          addAudit(user.email, 'request_product_revision', 'product', product.id, finalReason, {});
         } else if (action === 'reject') {
-          if (!reason) return sendJson(res, 400, { error: 'Please provide a rejection reason.' });
+          const finalReason = reason || 'Declined by administrator.';
           // Release reserved credit back to available!
           if (product.creditState === 'reserved') {
             recordCreditTx(seller, 'release', 1, -1, 0, user.email, 'Released 1 credit on rejection: ' + product.name, product.id, '');
             product.creditState = 'released';
           }
           product.status = 'rejected';
-          product.reviewNote = reason;
-          product.history.unshift({ status: 'rejected', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'product_rejected', 'Product rejected', `"${product.name}" was rejected: ${reason}. Any reserved listing credit has been released back to your balance.`, 'product', product.id, '');
-          addAudit(user.email, 'reject_product', 'product', product.id, reason, { creditState: product.creditState });
+          product.reviewNote = finalReason;
+          product.history.unshift({ status: 'rejected', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'product_rejected', 'Product rejected', `"${product.name}" was rejected: ${finalReason}. Any reserved listing credit has been released back to your balance.`, 'product', product.id, '');
+          addAudit(user.email, 'reject_product', 'product', product.id, finalReason, { creditState: product.creditState });
         } else if (action === 'unpublish') {
           product.status = 'approved';
           product.history.unshift({ status: 'approved', at: nowIso(), by: user.email, note: reason || 'Unpublished by admin.' });
           addAudit(user.email, 'unpublish_product', 'product', product.id, reason || 'Unpublished', {});
         } else if (action === 'suspend') {
-          if (!reason) return sendJson(res, 400, { error: 'Provide a suspension reason.' });
+          const finalReason = reason || 'Suspended by administrator.';
           if (product.creditState === 'reserved') {
             recordCreditTx(seller, 'release', 1, -1, 0, user.email, 'Released 1 credit on suspension: ' + product.name, product.id, '');
             product.creditState = 'released';
           }
           product.status = 'suspended';
-          product.reviewNote = reason;
-          product.history.unshift({ status: 'suspended', at: nowIso(), by: user.email, note: reason });
-          addNotification(seller.email, 'seller', 'product_suspended', 'Product suspended', `"${product.name}" was suspended: ${reason}`, 'product', product.id, '');
-          addAudit(user.email, 'suspend_product', 'product', product.id, reason, {});
+          product.reviewNote = finalReason;
+          product.history.unshift({ status: 'suspended', at: nowIso(), by: user.email, note: finalReason });
+          addNotification(seller.email, 'seller', 'product_suspended', 'Product suspended', `"${product.name}" was suspended: ${finalReason}`, 'product', product.id, '');
+          addAudit(user.email, 'suspend_product', 'product', product.id, finalReason, {});
         } else if (action === 'restore') {
           product.status = 'published';
           if (!product.publishedAt) product.publishedAt = nowIso();

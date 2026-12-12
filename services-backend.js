@@ -25,6 +25,7 @@ const {
   sendJson,
   verifyMutationOrigin,
   getSessionUser,
+  resolveSessionUser,
   decodeBase64Payload,
   validateSafeBuffer,
   storeMediaImage,
@@ -571,6 +572,68 @@ function isApprovedProvider(provider) {
   return !!(provider && provider.status === 'approved');
 }
 
+function ensureAdminProvider(user) {
+  if (!user || !user.isAdmin) return null;
+  let provider = getProviderByEmail(user.email);
+  const now = nowIso();
+  if (!provider) {
+    provider = {
+      id: makeId('sprov'),
+      email: user.email,
+      fullName: sanitizeStr(user.name || 'Lemuel Benjamin Malate', 120) || 'Lemuel Benjamin Malate',
+      businessName: 'MorionMarket Official',
+      accountType: 'business',
+      contactNumber: '',
+      showEmail: false,
+      description: 'Official MorionMarket administrator service storefront.',
+      province: 'Marinduque',
+      municipality: 'Boac',
+      barangay: '',
+      addressDetail: '',
+      coverageAreas: MARINDUQUE_TOWNS.slice(),
+      mobileService: true,
+      credentials: ['Platform Administrator'],
+      yearsExperience: 0,
+      logoUrl: '',
+      bannerUrl: '',
+      supportingDocs: [],
+      status: 'approved',
+      reviewReason: '',
+      featured: true,
+      verifiedAt: now,
+      createdAt: now,
+      updatedAt: now,
+      history: [{
+        status: 'approved',
+        actorEmail: user.email,
+        note: 'Administrator service provider profile ready.',
+        at: now
+      }]
+    };
+    sdb.providers.unshift(provider);
+    ensureCreditAccount(provider.id, user.email);
+    addSrvAudit(user.email, 'admin_auto_provider', 'provider', provider.id, 'Auto-provisioned administrator provider profile', {});
+    saveSrvDb(sdb);
+  } else if (provider.status !== 'approved') {
+    provider.status = 'approved';
+    provider.verifiedAt = provider.verifiedAt || now;
+    provider.reviewReason = '';
+    provider.updatedAt = now;
+    provider.history = provider.history || [];
+    provider.history.unshift({
+      status: 'approved',
+      actorEmail: user.email,
+      note: 'Restored verified status for administrator.',
+      at: now
+    });
+    ensureCreditAccount(provider.id, user.email);
+    saveSrvDb(sdb);
+  } else {
+    ensureCreditAccount(provider.id, user.email);
+  }
+  return provider;
+}
+
 function hasCustomerInteracted(email, providerId) {
   const e = normEmail(email);
   return sdb.inquiries.some(i => i.providerId === providerId && normEmail(i.customerEmail) === e) ||
@@ -602,7 +665,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
     /* ================= PRIVATE VERIFICATION DOCUMENT VAULT ================= */
     if (method === 'GET' && urlPath.startsWith('/api/services/private-doc/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Authentication required to inspect verification documents.' });
       const docId = decodeURIComponent(urlPath.slice('/api/services/private-doc/'.length));
       const doc = sdb.privateDocs.find(d => d.id === docId);
@@ -812,7 +875,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const srv = sdb.services.find(s => s.id === id);
       if (!srv) return sendJson(res, 404, { error: 'Service listing not found.' });
       const provider = sdb.providers.find(p => p.id === srv.providerId);
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       const canPreviewUnpublished = user && (user.isAdmin || (provider && normEmail(provider.email) === user.email));
       if (!canPreviewUnpublished && (srv.status !== 'published' || !isApprovedProvider(provider))) {
         return sendJson(res, 404, { error: 'Service listing is not publicly available.' });
@@ -896,7 +959,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
     /* ================= AUTHENTICATED CUSTOMER ROUTES ================= */
     if (method === 'GET' && urlPath === '/api/services/my') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       const provMap = mapById(sdb.providers);
       const srvMap = mapById(sdb.services);
@@ -935,7 +998,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/inquiries') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in to send an inquiry.' });
       if (!checkRateLimit(`srv_inq:${user.email}:${ip}`, 12, 15 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many inquiries sent recently. Please wait a few minutes.' });
@@ -988,7 +1051,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/quotes') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in to request a quotation.' });
       if (!checkRateLimit(`srv_quote:${user.email}:${ip}`, 10, 15 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many quote requests sent recently. Please wait a few minutes.' });
@@ -1050,7 +1113,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/reviews') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in to leave a review.' });
       if (!checkRateLimit(`srv_rev:${user.email}:${ip}`, 8, 60 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many reviews submitted recently. Please try again later.' });
@@ -1118,7 +1181,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/reports') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in to submit a report.' });
       if (!checkRateLimit(`srv_rpt:${user.email}:${ip}`, 6, 60 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many reports submitted recently. Please wait before submitting another.' });
@@ -1159,13 +1222,14 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
     /* ================= AUTHENTICATED SERVICE PROVIDER ROUTES ================= */
     if (method === 'GET' && urlPath === '/api/services/provider/dashboard') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       const categories = sdb.categories.filter(c => c.active).sort((a, b) => (a.sortOrder || 99) - (b.sortOrder || 99));
       if (!provider) {
         return sendJson(res, 200, {
           user,
+          unlimitedCredits: !!user.isAdmin,
           provider: null,
           categories,
           towns: MARINDUQUE_TOWNS,
@@ -1214,6 +1278,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
       return sendJson(res, 200, {
         user,
+        unlimitedCredits: !!user.isAdmin,
         provider: {
           ...provider,
           isVerified: provider.status === 'approved',
@@ -1238,7 +1303,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/provider/apply') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in to register as a service provider.' });
       if (!checkRateLimit(`srv_apply:${user.email}:${ip}`, 5, 60 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many registration submissions. Please try again later.' });
@@ -1377,14 +1442,14 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'PATCH' && urlPath === '/api/services/provider/profile') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       if (!checkRateLimit(`srv_prof:${user.email}:${ip}`, 20, 15 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many profile updates. Please slow down.' });
       }
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
-      if (!isApprovedProvider(provider)) {
+      if (!user.isAdmin && !isApprovedProvider(provider)) {
         return sendJson(res, 403, { error: 'Only verified (approved) providers can update their public business profile.' });
       }
       const body = await readJsonBody(req, 12 * 1024 * 1024);
@@ -1422,7 +1487,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/provider/credit-request') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       if (!checkRateLimit(`srv_creq:${user.email}:${ip}`, 10, 60 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many credit requests. Please wait before sending another.' });
@@ -1462,13 +1527,13 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/provider/services') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      if (!checkRateLimit(`srv_new:${user.email}:${ip}`, 20, 60 * 60 * 1000)) {
+      if (!user.isAdmin && !checkRateLimit(`srv_new:${user.email}:${ip}`, 20, 60 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many service submissions. Please wait a while.' });
       }
-      const provider = getProviderByEmail(user.email);
-      if (!provider || !isApprovedProvider(provider)) {
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
+      if (!provider || (!user.isAdmin && !isApprovedProvider(provider))) {
         return sendJson(res, 403, { error: 'Only admin-verified service providers may create service listings.' });
       }
       const body = await readJsonBody(req, 36 * 1024 * 1024);
@@ -1479,37 +1544,43 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const priceMin = priceType === 'negotiable' ? 0 : Math.max(0, Number(body.priceMin) || 0);
       const priceMax = priceType === 'range' ? Math.max(priceMin, Number(body.priceMax) || priceMin) : priceMin;
       const province = sanitizeStr(body.province || provider.province || 'Marinduque', 80);
-      const municipality = sanitizeStr(body.municipality || provider.municipality, 80);
-      const coverageAreas = cleanCoverageAreas(body.coverageAreas, municipality || provider.municipality);
+      const municipality = sanitizeStr(body.municipality || provider.municipality || 'Boac', 80);
+      const covRaw = cleanCoverageAreas(body.coverageAreas, municipality || provider.municipality || 'Boac');
+      const coverageAreas = covRaw.length ? covRaw : (user.isAdmin ? [municipality || provider.municipality || 'Boac'] : []);
       const mobileService = body.mobileService !== undefined ? !!body.mobileService : !!provider.mobileService;
       const schedule = sanitizeStr(body.schedule, 200);
-      const contactInfo = sanitizeStr(body.contactInfo || provider.contactNumber, 160);
+      const contactInfo = sanitizeStr(body.contactInfo || provider.contactNumber || (user.isAdmin ? user.email : ''), 160);
       const requirements = sanitizeStr(body.requirements, 1000);
       const warranty = sanitizeStr(body.warranty, 400);
       const credentials = cleanCredentials(body.credentials);
       const submitForReview = !!body.submitForReview;
+      const directPublish = !!user.isAdmin && submitForReview;
 
-      if (title.length < 4) return sendJson(res, 400, { error: 'Service title must be at least 4 characters.' });
+      if (title.length < 3) return sendJson(res, 400, { error: 'Service title must be at least 3 characters.' });
       const cat = sdb.categories.find(c => c.id === categoryId && c.active);
       if (!cat) return sendJson(res, 400, { error: 'Please choose an active service category.' });
-      if (description.length < 20) return sendJson(res, 400, { error: 'Detailed description must be at least 20 characters.' });
+      if (description.length < (user.isAdmin ? 5 : 20)) {
+        return sendJson(res, 400, { error: `Detailed description must be at least ${user.isAdmin ? 5 : 20} characters.` });
+      }
       if (priceType !== 'negotiable' && (!Number.isFinite(priceMin) || priceMin < 0)) {
         return sendJson(res, 400, { error: 'Please enter a valid non-negative price.' });
       }
       if (!coverageAreas.length) return sendJson(res, 400, { error: 'Select at least one service coverage municipality.' });
 
-      // Duplicate listing detection for the same provider (excluding archived listings).
-      const dupKey = normalizeTitleKey(title, categoryId);
-      const dup = sdb.services.find(s =>
-        s.providerId === provider.id &&
-        s.status !== 'archived' &&
-        normalizeTitleKey(s.title, s.categoryId) === dupKey
-      );
-      if (dup) {
-        return sendJson(res, 409, {
-          error: `Duplicate listing detected: you already have "${dup.title}" in ${cat.name}. Please edit your existing listing instead (editing is free).`,
-          duplicateId: dup.id
-        });
+      // Duplicate listing detection for regular providers (admin can post unlimited services).
+      if (!user.isAdmin) {
+        const dupKey = normalizeTitleKey(title, categoryId);
+        const dup = sdb.services.find(s =>
+          s.providerId === provider.id &&
+          s.status !== 'archived' &&
+          normalizeTitleKey(s.title, s.categoryId) === dupKey
+        );
+        if (dup) {
+          return sendJson(res, 409, {
+            error: `Duplicate listing detected: you already have "${dup.title}" in ${cat.name}. Please edit your existing listing instead (editing is free).`,
+            duplicateId: dup.id
+          });
+        }
       }
 
       const rawImages = Array.isArray(body.images) ? body.images.slice(0, MAX_SERVICE_IMAGES) : [];
@@ -1536,7 +1607,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
       const acc = ensureCreditAccount(provider.id, user.email);
       let status = 'draft';
-      let creditState = 'none'; // 'none' | 'reserved' | 'consumed' | 'released'
+      let creditState = 'none'; // 'none' | 'reserved' | 'consumed' | 'released' | 'waived'
       const now = nowIso();
       const srv = {
         id: makeId('srv'),
@@ -1560,7 +1631,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         credentials,
         status,
         creditState,
-        featured: false,
+        featured: !!(user.isAdmin && body.featured),
         views: 0,
         reviewReason: '',
         reviewChecklist: [],
@@ -1575,7 +1646,17 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         }]
       };
 
-      if (submitForReview) {
+      if (directPublish) {
+        srv.status = 'published';
+        srv.creditState = 'waived';
+        srv.publishedAt = now;
+        srv.history.unshift({
+          status: 'published',
+          actorEmail: user.email,
+          note: 'Published directly by administrator (no approval required; listing credit waived).',
+          at: now
+        });
+      } else if (submitForReview) {
         if (acc.available < 1) {
           return sendJson(res, 402, {
             error: `Insufficient listing credits. Submitting a new service listing reserves 1 credit (₱${LISTING_FEE_PHP}). Save as draft or request credits from the admin.`
@@ -1606,13 +1687,13 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       sdb.services.unshift(srv);
-      addSrvAudit(user.email, submitForReview ? 'service_submit' : 'service_draft', 'service', srv.id, srv.title, {
+      addSrvAudit(user.email, directPublish ? 'service_admin_publish' : (submitForReview ? 'service_submit' : 'service_draft'), 'service', srv.id, srv.title, {
         categoryId: srv.categoryId,
         creditState: srv.creditState
       });
       saveSrvDb(sdb);
 
-      if (submitForReview) {
+      if (submitForReview && !directPublish) {
         addSharedNotification(
           ADMIN_EMAIL, 'admin', 'service_pending_review',
           'New service listing pending approval',
@@ -1624,15 +1705,15 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'PATCH' && urlPath.startsWith('/api/services/provider/services/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      if (!checkRateLimit(`srv_upd:${user.email}:${ip}`, 30, 15 * 60 * 1000)) {
+      if (!user.isAdmin && !checkRateLimit(`srv_upd:${user.email}:${ip}`, 30, 15 * 60 * 1000)) {
         return sendJson(res, 429, { error: 'Too many edits. Please slow down.' });
       }
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
       const srvId = decodeURIComponent(urlPath.slice('/api/services/provider/services/'.length));
-      const srv = sdb.services.find(s => s.id === srvId && s.providerId === provider.id);
+      const srv = sdb.services.find(s => s.id === srvId && (user.isAdmin || s.providerId === provider.id));
       if (!srv) return sendJson(res, 404, { error: 'Service listing not found.' });
 
       const body = await readJsonBody(req, 36 * 1024 * 1024);
@@ -1666,33 +1747,37 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         return sendJson(res, 200, { service: srv, credits: acc });
       }
 
-      if (!isApprovedProvider(provider)) {
+      if (!user.isAdmin && !isApprovedProvider(provider)) {
         return sendJson(res, 403, { error: 'Only approved providers can edit or submit listings.' });
       }
 
       // Apply editable fields (editing NEVER consumes an additional credit).
       const nextTitle = body.title !== undefined ? sanitizeStr(body.title, 140) : srv.title;
       const nextCatId = body.categoryId !== undefined ? sanitizeStr(body.categoryId, 80) : srv.categoryId;
-      if (nextTitle.length < 4) return sendJson(res, 400, { error: 'Service title must be at least 4 characters.' });
+      if (nextTitle.length < 3) return sendJson(res, 400, { error: 'Service title must be at least 3 characters.' });
       const cat = sdb.categories.find(c => c.id === nextCatId);
       if (!cat) return sendJson(res, 400, { error: 'Invalid service category.' });
 
-      const dupKey = normalizeTitleKey(nextTitle, nextCatId);
-      const dup = sdb.services.find(s =>
-        s.providerId === provider.id &&
-        s.id !== srv.id &&
-        s.status !== 'archived' &&
-        normalizeTitleKey(s.title, s.categoryId) === dupKey
-      );
-      if (dup) {
-        return sendJson(res, 409, { error: `Duplicate listing detected: "${dup.title}" already exists in ${cat.name}.` });
+      if (!user.isAdmin) {
+        const dupKey = normalizeTitleKey(nextTitle, nextCatId);
+        const dup = sdb.services.find(s =>
+          s.providerId === provider.id &&
+          s.id !== srv.id &&
+          s.status !== 'archived' &&
+          normalizeTitleKey(s.title, s.categoryId) === dupKey
+        );
+        if (dup) {
+          return sendJson(res, 409, { error: `Duplicate listing detected: "${dup.title}" already exists in ${cat.name}.` });
+        }
       }
 
       srv.title = nextTitle;
       srv.categoryId = nextCatId;
       if (body.description !== undefined) {
         const desc = sanitizeStr(body.description, 4000);
-        if (desc.length < 20) return sendJson(res, 400, { error: 'Detailed description must be at least 20 characters.' });
+        if (desc.length < (user.isAdmin ? 5 : 20)) {
+          return sendJson(res, 400, { error: `Detailed description must be at least ${user.isAdmin ? 5 : 20} characters.` });
+        }
         srv.description = desc;
       }
       if (body.priceType !== undefined && ['fixed', 'starting', 'range', 'negotiable'].includes(body.priceType)) {
@@ -1706,13 +1791,14 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
       if (body.province !== undefined) srv.province = sanitizeStr(body.province || 'Marinduque', 80);
       if (body.municipality !== undefined) srv.municipality = sanitizeStr(body.municipality, 80);
-      if (body.coverageAreas !== undefined) srv.coverageAreas = cleanCoverageAreas(body.coverageAreas, srv.municipality || provider.municipality);
+      if (body.coverageAreas !== undefined) srv.coverageAreas = cleanCoverageAreas(body.coverageAreas, srv.municipality || provider.municipality || 'Boac');
       if (body.mobileService !== undefined) srv.mobileService = !!body.mobileService;
       if (body.schedule !== undefined) srv.schedule = sanitizeStr(body.schedule, 200);
       if (body.contactInfo !== undefined) srv.contactInfo = sanitizeStr(body.contactInfo, 160);
       if (body.requirements !== undefined) srv.requirements = sanitizeStr(body.requirements, 1000);
       if (body.warranty !== undefined) srv.warranty = sanitizeStr(body.warranty, 400);
       if (body.credentials !== undefined) srv.credentials = cleanCredentials(body.credentials);
+      if (user.isAdmin && body.featured !== undefined) srv.featured = !!body.featured;
       if (Array.isArray(body.images)) {
         const imgs = [];
         for (const img of body.images.slice(0, MAX_SERVICE_IMAGES)) {
@@ -1739,48 +1825,61 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (action === 'submit') {
-        if (!['draft', 'rejected', 'revision_required', 'archived'].includes(srv.status)) {
-          return sendJson(res, 400, { error: `Listings in "${srv.status}" status do not need credit resubmission.` });
-        }
-        // Only reserve 1 credit if not already reserved or consumed.
-        if (srv.creditState !== 'reserved' && srv.creditState !== 'consumed') {
-          if (acc.available < 1) {
-            return sendJson(res, 402, {
-              error: `Insufficient listing credits. Submitting requires 1 available credit (₱${LISTING_FEE_PHP}).`
+        if (user.isAdmin) {
+          srv.status = 'published';
+          srv.creditState = 'waived';
+          srv.publishedAt = srv.publishedAt || now;
+          srv.reviewReason = '';
+          srv.history.unshift({
+            status: 'published',
+            actorEmail: user.email,
+            note: 'Published directly by administrator (listing credit waived).',
+            at: now
+          });
+        } else {
+          if (!['draft', 'rejected', 'revision_required', 'archived'].includes(srv.status)) {
+            return sendJson(res, 400, { error: `Listings in "${srv.status}" status do not need credit resubmission.` });
+          }
+          // Only reserve 1 credit if not already reserved or consumed.
+          if (srv.creditState !== 'reserved' && srv.creditState !== 'consumed') {
+            if (acc.available < 1) {
+              return sendJson(res, 402, {
+                error: `Insufficient listing credits. Submitting requires 1 available credit (₱${LISTING_FEE_PHP}).`
+              });
+            }
+            acc.available -= 1;
+            acc.reserved += 1;
+            acc.updatedAt = now;
+            srv.creditState = 'reserved';
+            recordCreditTx({
+              providerId: provider.id,
+              email: user.email,
+              type: 'reserve',
+              credits: -1,
+              phpValue: LISTING_FEE_PHP,
+              serviceId: srv.id,
+              reason: `Reserved for service submission: ${srv.title}`,
+              actorEmail: user.email,
+              account: acc
             });
           }
-          acc.available -= 1;
-          acc.reserved += 1;
-          acc.updatedAt = now;
-          srv.creditState = 'reserved';
-          recordCreditTx({
-            providerId: provider.id,
-            email: user.email,
-            type: 'reserve',
-            credits: -1,
-            phpValue: LISTING_FEE_PHP,
-            serviceId: srv.id,
-            reason: `Reserved for service submission: ${srv.title}`,
+          srv.status = 'pending_review';
+          srv.reviewReason = '';
+          srv.history.unshift({
+            status: 'pending_review',
             actorEmail: user.email,
-            account: acc
+            note: srv.creditState === 'reserved'
+              ? 'Submitted for admin approval (1 credit reserved; no duplicate fee).'
+              : 'Resubmitted for admin approval (no extra credit charged).',
+            at: now
           });
+          addSharedNotification(
+            ADMIN_EMAIL, 'admin', 'service_pending_review',
+            'Service listing submitted for review',
+            `${provider.businessName || provider.fullName} submitted "${srv.title}".`,
+            'service', srv.id
+          );
         }
-        srv.status = 'pending_review';
-        srv.reviewReason = '';
-        srv.history.unshift({
-          status: 'pending_review',
-          actorEmail: user.email,
-          note: srv.creditState === 'reserved'
-            ? 'Submitted for admin approval (1 credit reserved; no duplicate fee).'
-            : 'Resubmitted for admin approval (no extra credit charged).',
-          at: now
-        });
-        addSharedNotification(
-          ADMIN_EMAIL, 'admin', 'service_pending_review',
-          'Service listing submitted for review',
-          `${provider.businessName || provider.fullName} submitted "${srv.title}".`,
-          'service', srv.id
-        );
       } else {
         srv.history.unshift({
           status: srv.status,
@@ -1796,14 +1895,14 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/services/provider/portfolio') {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      const provider = getProviderByEmail(user.email);
-      if (!provider || !isApprovedProvider(provider)) {
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
+      if (!provider || (!user.isAdmin && !isApprovedProvider(provider))) {
         return sendJson(res, 403, { error: 'Only verified service providers can manage a public portfolio.' });
       }
       const existingCount = sdb.portfolios.filter(p => p.providerId === provider.id).length;
-      if (existingCount >= MAX_PORTFOLIO_TOTAL) {
+      if (!user.isAdmin && existingCount >= MAX_PORTFOLIO_TOTAL) {
         return sendJson(res, 400, { error: `Maximum of ${MAX_PORTFOLIO_TOTAL} portfolio items reached.` });
       }
       const body = await readJsonBody(req, 10 * 1024 * 1024);
@@ -1831,9 +1930,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'DELETE' && urlPath.startsWith('/api/services/provider/portfolio/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
       const itemId = decodeURIComponent(urlPath.slice('/api/services/provider/portfolio/'.length));
       const idx = sdb.portfolios.findIndex(p => p.id === itemId && p.providerId === provider.id);
@@ -1844,9 +1943,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/services\/provider\/inquiries\/[^/]+\/reply$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
       const inqId = decodeURIComponent(urlPath.split('/')[5]);
       const inq = sdb.inquiries.find(i => i.id === inqId && i.providerId === provider.id);
@@ -1871,9 +1970,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && /^\/api\/services\/provider\/quotes\/[^/]+\/respond$/.test(urlPath)) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
-      const provider = getProviderByEmail(user.email);
+      const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
       const qId = decodeURIComponent(urlPath.split('/')[5]);
       const quote = sdb.quotes.find(q => q.id === qId && q.providerId === provider.id);
@@ -1906,7 +2005,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
     /* ================= ADMIN VERIFICATION & MANAGEMENT ROUTES ================= */
     if (urlPath.startsWith('/api/services/admin/')) {
-      const user = getSessionUser(req);
+      const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Admin sign-in required.' });
       if (!user.isAdmin) return sendJson(res, 403, { error: 'Administrator permission required.' });
 
@@ -1984,7 +2083,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         if (!provider) return sendJson(res, 404, { error: 'Provider application not found.' });
         const body = await readJsonBody(req, 16 * 1024);
         const action = sanitizeStr(body.action, 40);
-        const reason = sanitizeStr(body.reason || '', 500);
+        let reason = sanitizeStr(body.reason || '', 500);
         const now = nowIso();
         provider.history = provider.history || [];
 
@@ -1996,20 +2095,24 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
           return sendJson(res, 200, { provider });
         }
 
+        const defaultReasons = {
+          request_info: 'Please provide additional verification details.',
+          reject: 'Declined by administrator.',
+          suspend: 'Suspended by administrator.'
+        };
+        if (!reason && defaultReasons[action]) reason = defaultReasons[action];
+
         const transitions = {
-          start_review: { status: 'under_review', needReason: false, title: 'Verification application under review', msg: 'An admin is currently reviewing your service provider application.' },
-          approve: { status: 'approved', needReason: false, title: 'You are now a Moryo Market Verified Service Provider!', msg: 'Your free verification is approved. You can now add services using ₱10 listing credits.' },
-          request_info: { status: 'additional_info_required', needReason: true, title: 'Additional information requested', msg: `Please update your application: ${reason}` },
-          reject: { status: 'rejected', needReason: true, title: 'Service provider application rejected', msg: `Reason: ${reason}. You may revise and reapply for free.` },
-          suspend: { status: 'suspended', needReason: true, title: 'Service provider account suspended', msg: `Reason: ${reason}. Your verified badge and public listings are temporarily hidden.` },
-          restore: { status: 'approved', needReason: false, title: 'Service provider account restored', msg: 'Your verified status and eligible published listings are now active again.' }
+          start_review: { status: 'under_review', title: 'Verification application under review', msg: 'An admin is currently reviewing your service provider application.' },
+          approve: { status: 'approved', title: 'You are now a Moryo Market Verified Service Provider!', msg: 'Your free verification is approved. You can now add services using ₱10 listing credits.' },
+          request_info: { status: 'additional_info_required', title: 'Additional information requested', msg: `Please update your application: ${reason}` },
+          reject: { status: 'rejected', title: 'Service provider application rejected', msg: `Reason: ${reason}. You may revise and reapply for free.` },
+          suspend: { status: 'suspended', title: 'Service provider account suspended', msg: `Reason: ${reason}. Your verified badge and public listings are temporarily hidden.` },
+          restore: { status: 'approved', title: 'Service provider account restored', msg: 'Your verified status and eligible published listings are now active again.' }
         };
         const tr = transitions[action];
         if (!tr || !PROVIDER_STATUSES.has(tr.status)) {
           return sendJson(res, 400, { error: 'Unsupported provider moderation action.' });
-        }
-        if (tr.needReason && reason.length < 4) {
-          return sendJson(res, 400, { error: 'Please provide a clear reason (at least 4 characters).' });
         }
         const prevStatus = provider.status;
         provider.status = tr.status;
@@ -2110,18 +2213,18 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
             'service', srv.id
           );
         } else if (action === 'request_revision') {
-          if (reason.length < 4) return sendJson(res, 400, { error: 'Please specify what needs to be revised.' });
+          const revNote = reason || 'Please update and resubmit your listing details.';
           srv.status = 'revision_required';
-          srv.reviewReason = reason;
+          srv.reviewReason = revNote;
           // Reserved credit remains held so resubmitting does not deduct a second credit.
           addSharedNotification(
             provider.email, 'seller', 'service_revision',
             `Revision requested for "${srv.title}"`,
-            `${reason} (Your reserved credit remains held — resubmitting will not charge another credit.)`,
+            `${revNote} (Your reserved credit remains held — resubmitting will not charge another credit.)`,
             'service', srv.id
           );
         } else if (action === 'reject') {
-          if (reason.length < 4) return sendJson(res, 400, { error: 'Please provide a rejection reason.' });
+          const rejReason = reason || 'Declined by administrator.';
           if (srv.creditState === 'reserved' && acc.reserved >= 1) {
             acc.reserved -= 1;
             acc.available += 1;
@@ -2140,11 +2243,11 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
             });
           }
           srv.status = 'rejected';
-          srv.reviewReason = reason;
+          srv.reviewReason = rejReason;
           addSharedNotification(
             provider.email, 'seller', 'service_rejected',
             `Service listing rejected: "${srv.title}"`,
-            `Reason: ${reason}. Any reserved listing credit has been returned to your available balance.`,
+            `Reason: ${rejReason}. Any reserved listing credit has been returned to your available balance.`,
             'service', srv.id
           );
         } else if (action === 'unpublish') {
@@ -2157,13 +2260,13 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
             'service', srv.id
           );
         } else if (action === 'suspend') {
-          if (reason.length < 4) return sendJson(res, 400, { error: 'Please provide a suspension reason.' });
+          const suspReason = reason || 'Suspended by administrator.';
           srv.status = 'suspended';
-          srv.reviewReason = reason;
+          srv.reviewReason = suspReason;
           addSharedNotification(
             provider.email, 'seller', 'service_suspended',
             `Service suspended: "${srv.title}"`,
-            `Reason: ${reason}.`,
+            `Reason: ${suspReason}.`,
             'service', srv.id
           );
         } else if (action === 'restore') {
@@ -2266,8 +2369,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         const cr = sdb.creditRequests.find(r => r.id === reqId);
         if (!cr) return sendJson(res, 404, { error: 'Credit request not found.' });
         const body = await readJsonBody(req, 16 * 1024);
-        const reason = sanitizeStr(body.reason || '', 300);
-        if (reason.length < 3) return sendJson(res, 400, { error: 'Please provide a reason for declining.' });
+        const reason = sanitizeStr(body.reason || '', 300) || 'Declined by administrator.';
         cr.status = 'declined';
         cr.adminNote = reason;
         cr.resolvedAt = nowIso();
