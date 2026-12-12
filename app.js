@@ -728,13 +728,17 @@ function openAuth(tab, noteOrCb) {
 
     // Live mode: Supabase handles the account and the session.
     if (window.MMDB && MMDB.online) {
-      const out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
-      if (!out.ok) { toast(out.error || 'Sign in failed.', 'bad'); return; }
       const owner = isAdminEmail(email);
-      if (!state.users.some(u => normEmail(u.email) === email)) {
-        state.users.push({ email, name: name || email.split('@')[0], pass: '', role: owner ? 'admin' : 'buyer' });
+      let out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
+      if (!out.ok && owner && mode === 'up') {
+        out = await MMDB.signIn(email, pass);
       }
-      const me = state.users.find(u => normEmail(u.email) === email) || { email, name: name || email, role: 'buyer' };
+      if (!out.ok) { toast(out.error || 'Sign in failed.', 'bad'); return; }
+      if (!state.users.some(u => normEmail(u.email) === email)) {
+        state.users.push({ email, name: name || (owner ? 'Lemuel Benjamin Malate' : email.split('@')[0]), pass: '', role: owner ? 'admin' : 'buyer' });
+      }
+      const me = state.users.find(u => normEmail(u.email) === email) || { email, name: name || email, role: owner ? 'admin' : 'buyer' };
+      if (owner) me.role = 'admin';
       state.session = { email, role: owner ? 'admin' : roleOf(me) };
       saveLocal();
       let digAuth = { ok: true };
@@ -756,14 +760,14 @@ function openAuth(tab, noteOrCb) {
     let user = state.users.find(u => normEmail(u.email) === email);
     const owner = isAdminEmail(email);
 
-    if (mode === 'up') {
+    if (mode === 'up' && !owner) {
       if (user) { toast('This email is already registered. Sign in instead.', 'bad'); return; }
-      user = { email, name: name || email.split('@')[0], pass, role: owner ? 'admin' : 'buyer' };
+      user = { email, name: name || email.split('@')[0], pass, role: 'buyer' };
       state.users.push(user);
     } else {
       if (!user) {
         if (owner) {
-          user = { email, name: 'Lemuel Benjamin Malate', pass, role: 'admin' };
+          user = { email, name: name || 'Lemuel Benjamin Malate', pass, role: 'admin' };
           state.users.push(user);
         } else {
           toast('No account for this email. Create one first.', 'bad');

@@ -54,8 +54,8 @@ function loadOrCreateSecrets() {
   }
 }
 
-const ADMIN_EMAIL = 'lemuebenjamin.malate@gmail.com';
-const ADMIN_EMAILS = ['lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com'];
+const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
+const ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
 const DEFAULT_SUPABASE_URL = 'https://ofetqprrcpomjnrhdfga.supabase.co';
 const SUPABASE_URL = (() => {
   const raw = String(process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL).trim().replace(/\/+$/, '');
@@ -1248,7 +1248,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       }
       const body = await readJsonBody(req, 16 * 1024);
       const password = String(body.password || '');
-      if (password.length < 6) return sendJson(res, 400, { error: 'Admin password must be at least 6 characters.' });
+      if (password.length < 4) return sendJson(res, 400, { error: 'Admin password must be at least 4 characters.' });
       const { salt, hash } = hashPassword(password);
       const claimEmail = isAdminEmail(body.email) ? normEmail(body.email) : ADMIN_EMAIL;
       db.adminCredential = { salt, hash, claimedAt: nowIso() };
@@ -1303,15 +1303,15 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           if (!verifyPassword(password, db.adminCredential.salt, db.adminCredential.hash)) {
             return sendJson(res, 401, { error: 'Invalid admin password.' });
           }
-        } else if (body.autoClaim && password.length >= 6) {
+        } else if (body.autoClaim && password.length >= 4) {
           const { salt, hash } = hashPassword(password);
           db.adminCredential = { salt, hash, claimedAt: nowIso() };
           addAudit(email, 'admin_claim', 'auth', email, 'Initial admin password claimed via login', {});
           saveDb(db);
         } else {
           return sendJson(res, 403, {
-            error: password.length < 6
-              ? 'First-time admin setup requires a password of at least 6 characters.'
+            error: password.length < 4
+              ? 'First-time admin setup requires a password of at least 4 characters.'
               : 'Claim the admin password first.',
             needsAdminClaim: true
           });
@@ -1466,7 +1466,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
         return p ? { access: a, product: sanitizePublicProduct(p) } : null;
       }).filter(Boolean);
       const mySeller = sellerByEmail(user.email);
-      const unreadNotifications = db.notifications.filter(n => n.recipientEmail === user.email && !n.read).length;
+      const unreadNotifications = db.notifications.filter(n =>
+        (n.recipientEmail === user.email || (user.isAdmin && n.audience === 'admin')) && !n.read
+      ).length;
       return sendJson(res, 200, {
         orders,
         downloads: enriched,

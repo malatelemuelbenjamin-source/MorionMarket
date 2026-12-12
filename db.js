@@ -142,10 +142,10 @@ window.MMDB = (function () {
 
     // People list: profiles plus the emails we can see in the data.
     const people = new Map();
-    people.set(normEmail(ADMIN_EMAIL), { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    ADMIN_EMAILS.forEach(em => people.set(normEmail(em), { email: normEmail(em), name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' }));
     profiles.forEach(p => {
       const pe = normEmail(p.email);
-      if (pe) people.set(pe, { email: pe, name: p.name, pass: '', role: p.role || 'buyer' });
+      if (pe) people.set(pe, { email: pe, name: p.name, pass: '', role: isAdminEmail(pe) ? 'admin' : (p.role || 'buyer') });
     });
     state.stores.forEach(s => {
       const oe = normEmail(s.ownerEmail);
@@ -183,7 +183,8 @@ window.MMDB = (function () {
     if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
     const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
     if (error) return { ok: false, error: error.message };
-    state.session = { email: normEmail(data.user.email), role: 'buyer' };
+    const em = normEmail(data.user.email);
+    state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
     await refresh();
     return { ok: true };
   }
@@ -198,9 +199,9 @@ window.MMDB = (function () {
       return { ok: false, error: 'Check your email for the confirm link, then sign in.' };
     }
     const em = normEmail(data.user.email);
-    state.session = { email: em, role: 'buyer' };
+    state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
     await client.from('profiles').upsert({
-      id: data.user.id, email: em, name: name || em, role: 'buyer'
+      id: data.user.id, email: em, name: name || em, role: isAdminEmail(em) ? 'admin' : 'buyer'
     });
     await refresh();
     return { ok: true };

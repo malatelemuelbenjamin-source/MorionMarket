@@ -1,8 +1,8 @@
 // MorionMarket — demo store data, kept in this browser (localStorage).
 const MM_KEY = 'morionmarket_v4';
 // The owner account. Admin access is tied to this email only, never to a stored role.
-const ADMIN_EMAIL = 'lemuebenjamin.malate@gmail.com';
-const ADMIN_EMAILS = ['lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com'];
+const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
+const ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
 
 // Photos are loaded from Wikimedia Commons, so the repo stays text only.
 const IMGS = {
@@ -158,6 +158,10 @@ function load() {
       if (!r.verify) r.verify = { status: 'none', docs: {} };
       if (r.verified == null) r.verified = false;
     }));
+    merged.users = Array.isArray(merged.users) ? merged.users.slice() : [];
+    const ownerUser = merged.users.find(u => normEmail(u.email) === normEmail(ADMIN_EMAIL));
+    if (ownerUser) ownerUser.role = 'admin';
+    else merged.users.unshift({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
     return merged;
   } catch (e) {
     return seed();
