@@ -116,6 +116,7 @@ const server = http.createServer((req, res) => {
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Cache-Control': cacheHdr
     });
+    if (req.method === 'HEAD') return out.end();
     fs.createReadStream(file).on('error', () => out.end()).pipe(out);
   }
 });
