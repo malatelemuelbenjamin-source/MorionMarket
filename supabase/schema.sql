@@ -52,6 +52,8 @@ alter table public.stores add column if not exists phone text not null default '
 alter table public.stores add column if not exists verified boolean not null default false;
 alter table public.stores add column if not exists verify jsonb not null default '{}'::jsonb;
 alter table public.stores add column if not exists photos jsonb not null default '[]'::jsonb;
+alter table public.stores add column if not exists open_time text not null default '07:00';
+alter table public.stores add column if not exists close_time text not null default '19:00';
 
 create table if not exists public.products (
   id uuid primary key default gen_random_uuid(),
@@ -71,6 +73,18 @@ create table if not exists public.reviews (
   stars int not null check (stars between 1 and 5),
   text text not null default '',
   created_at date not null default current_date
+);
+
+create table if not exists public.store_questions (
+  id text primary key,
+  store_id text not null references public.stores (id) on delete cascade,
+  asked_by text not null,
+  asker_email text not null default '',
+  question text not null,
+  reply text not null default '',
+  replied_by text not null default '',
+  replied_at text not null default '',
+  created_at text not null default to_char(current_date, 'YYYY-MM-DD')
 );
 
 /* ---------- store requests ---------- */
@@ -219,6 +233,7 @@ create index if not exists stores_town_idx on public.stores (town);
 create index if not exists stores_cat_idx on public.stores (cat);
 create index if not exists products_store_idx on public.products (store_id);
 create index if not exists reviews_store_idx on public.reviews (store_id);
+create index if not exists store_questions_store_idx on public.store_questions (store_id);
 create index if not exists deliveries_status_idx on public.deliveries (status);
 create index if not exists rides_status_idx on public.rides (status);
 
@@ -228,6 +243,7 @@ alter table public.profiles enable row level security;
 alter table public.stores enable row level security;
 alter table public.products enable row level security;
 alter table public.reviews enable row level security;
+alter table public.store_questions enable row level security;
 alter table public.store_requests enable row level security;
 alter table public.riders enable row level security;
 alter table public.drivers enable row level security;
@@ -287,6 +303,28 @@ drop policy if exists "reviews admin delete" on public.reviews;
 create policy "reviews read" on public.reviews for select using (true);
 create policy "reviews insert" on public.reviews for insert with check (true);
 create policy "reviews admin delete" on public.reviews for delete using (public.is_admin());
+
+-- store questions & public replies
+drop policy if exists "questions read" on public.store_questions;
+drop policy if exists "questions insert" on public.store_questions;
+drop policy if exists "questions owner update" on public.store_questions;
+drop policy if exists "questions owner delete" on public.store_questions;
+create policy "questions read" on public.store_questions for select using (true);
+create policy "questions insert" on public.store_questions for insert with check (true);
+create policy "questions owner update" on public.store_questions
+  for update using (
+    public.is_admin()
+    or exists (select 1 from public.stores s where s.id = store_questions.store_id and lower(coalesce(s.owner_email, '')) = lower(coalesce(auth.jwt() ->> 'email', '')))
+  )
+  with check (
+    public.is_admin()
+    or exists (select 1 from public.stores s where s.id = store_questions.store_id and lower(coalesce(s.owner_email, '')) = lower(coalesce(auth.jwt() ->> 'email', '')))
+  );
+create policy "questions owner delete" on public.store_questions
+  for delete using (
+    public.is_admin()
+    or exists (select 1 from public.stores s where s.id = store_questions.store_id and lower(coalesce(s.owner_email, '')) = lower(coalesce(auth.jwt() ->> 'email', '')))
+  );
 
 -- store requests
 drop policy if exists "requests insert" on public.store_requests;

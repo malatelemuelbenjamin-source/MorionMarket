@@ -152,6 +152,19 @@ function load() {
       if (!s.verify) s.verify = { status: 'none', docs: {} };
       if (!Array.isArray(s.photos)) s.photos = [];
       if (s.verified == null) s.verified = false;
+      s.openTime = normalizeHhmm(s.openTime, '07:00');
+      s.closeTime = normalizeHhmm(s.closeTime, '19:00');
+      if (!Array.isArray(s.questions)) s.questions = [];
+      else s.questions = s.questions.filter(q => q && q.question).map(q => ({
+        id: String(q.id || uid('q')),
+        by: String(q.by || 'Visitor'),
+        email: String(q.email || ''),
+        question: String(q.question || ''),
+        reply: String(q.reply || ''),
+        repliedBy: String(q.repliedBy || ''),
+        repliedAt: String(q.repliedAt || ''),
+        createdAt: String(q.createdAt || new Date().toISOString().slice(0, 10))
+      }));
       // Products are [name, price, photo]. Older saved rows have no photo.
       s.products = (s.products || []).map(p => [p[0], Number(p[1]) || 0, p[2] || '']);
     });
@@ -185,6 +198,10 @@ function save() {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function safeDecode(val) {
+  const s = String(val == null ? '' : val);
+  try { return decodeURIComponent(s); } catch (e) { return s; }
+}
 const peso = n => '₱' + Number(n).toLocaleString('en-PH');
 const catOf = key => CATS.find(c => c.key === key) || CATS[CATS.length - 1];
 const uid = p => p + Math.random().toString(36).slice(2, 8);
@@ -247,6 +264,79 @@ function storeRating(s) {
 function cheapest(s) {
   if (!s.products || !s.products.length) return null;
   return s.products.reduce((min, p) => (p[1] < min[1] ? p : min), s.products[0]);
+}
+
+function normalizeHhmm(val, fallback) {
+  const fb = fallback || '07:00';
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(val || '').trim());
+  if (!m) return fb;
+  const h = Math.min(23, Math.max(0, Number(m[1])));
+  const min = Math.min(59, Math.max(0, Number(m[2])));
+  return String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0');
+}
+
+function parseTimeMin(hhmm) {
+  const norm = normalizeHhmm(hhmm, '00:00');
+  const [h, m] = norm.split(':').map(Number);
+  return (h * 60) + m;
+}
+
+function formatTime12(hhmm) {
+  const norm = normalizeHhmm(hhmm, '07:00');
+  const [h, m] = norm.split(':').map(Number);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return h12 + ':' + String(m).padStart(2, '0') + ' ' + ampm;
+}
+
+function manilaMinutesNow(nowDate) {
+  const d = nowDate instanceof Date ? nowDate : new Date();
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Manila',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(d);
+    const hh = Number((parts.find(p => p.type === 'hour') || {}).value) % 24;
+    const mm = Number((parts.find(p => p.type === 'minute') || {}).value) || 0;
+    if (!Number.isNaN(hh)) return (hh * 60) + mm;
+  } catch (e) { /* fallback to local clock */ }
+  return (d.getHours() * 60) + d.getMinutes();
+}
+
+function storeHoursStatus(s, nowDate) {
+  const openTime = normalizeHhmm(s && s.openTime, '07:00');
+  const closeTime = normalizeHhmm(s && s.closeTime, '19:00');
+  const openMin = parseTimeMin(openTime);
+  const closeMin = parseTimeMin(closeTime);
+  const paused = !!(s && s.paused);
+  const is24h = openMin === closeMin;
+  const nowMin = manilaMinutesNow(nowDate);
+  let withinHours = true;
+  if (!is24h) {
+    withinHours = closeMin > openMin
+      ? (nowMin >= openMin && nowMin < closeMin)
+      : (nowMin >= openMin || nowMin < closeMin);
+  }
+  const open = !paused && withinHours;
+  const rangeText = is24h ? 'Open 24 hours' : (formatTime12(openTime) + ' – ' + formatTime12(closeTime));
+  let detail = '';
+  if (paused) detail = 'Paused orders';
+  else if (is24h) detail = 'Open 24 hours';
+  else if (open) detail = 'Closes ' + formatTime12(closeTime);
+  else detail = 'Opens ' + formatTime12(openTime);
+  return {
+    open,
+    paused,
+    is24h,
+    openTime,
+    closeTime,
+    label: open ? 'Open Now' : 'Closed',
+    detail,
+    rangeText,
+    statusClass: open ? 'is-open' : 'is-closed'
+  };
 }
 
 function toast(msg, kind) {

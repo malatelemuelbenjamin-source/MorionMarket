@@ -59,7 +59,8 @@ const server = http.createServer((req, res) => {
   let urlObj;
   let urlPath;
   try {
-    urlObj = new URL(req.url, 'http://localhost');
+    const cleanReqUrl = '/' + String(req.url || '/').replace(/^\/+/, '');
+    urlObj = new URL(cleanReqUrl, 'http://localhost');
     urlPath = decodeURIComponent(urlObj.pathname);
   } catch (e) {
     return send(res, 400, 'Bad request');
@@ -80,7 +81,8 @@ const server = http.createServer((req, res) => {
 
   // Block hidden files, vault/data directories, serverless handlers, and backend scripts.
   const segments = urlPath.split('/').filter(Boolean);
-  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || segments[0] === 'api' || PRIVATE_PATHS.has(urlPath)) {
+  const normPath = '/' + segments.join('/');
+  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || segments[0] === 'api' || PRIVATE_PATHS.has(normPath)) {
     return send(res, 403, 'Forbidden');
   }
 

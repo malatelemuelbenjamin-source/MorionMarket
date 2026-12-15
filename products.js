@@ -54,7 +54,7 @@ function productCards(store) {
         <h3>${esc(p[0])}</h3>
         <div class="pfoot">
           <span class="pprice">${peso(p[1])}</span>
-          <a class="porder" href="#/deliver?store=${store.id}">Order →</a>
+          <a class="porder" href="#/deliver?store=${encodeURIComponent(store.id)}">Order →</a>
         </div>
       </div>
       <i class="pshine"></i>

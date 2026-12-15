@@ -410,6 +410,15 @@ function sanitizeStr(val, max = 500) {
   return String(val == null ? '' : val).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
 }
 
+function safeDecode(val) {
+  const s = String(val == null ? '' : val);
+  try {
+    return decodeURIComponent(s);
+  } catch (e) {
+    return s;
+  }
+}
+
 function hashPassword(password, salt) {
   const s = salt || crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(String(password), s, 64).toString('hex');
@@ -1119,10 +1128,10 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
   // Media serving (validated thumbnails, previews, seller avatars — never vault files!)
   if (method === 'GET' && urlPath.startsWith('/api/digital/media/')) {
-    const rawId = decodeURIComponent(urlPath.slice('/api/digital/media/'.length));
+    const rawId = safeDecode(urlPath.slice('/api/digital/media/'.length));
     const safeId = path.basename(rawId);
     const target = path.resolve(MEDIA_DIR, safeId);
-    if (!target.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(target)) {
+    if (!safeId || safeId === '.' || safeId === '..' || !target.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
       return sendJson(res, 404, { error: 'Image not found.' });
     }
     const ext = path.extname(safeId).toLowerCase();
@@ -1396,7 +1405,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath.startsWith('/api/digital/products/')) {
-      const prodId = decodeURIComponent(urlPath.slice('/api/digital/products/'.length));
+      const prodId = safeDecode(urlPath.slice('/api/digital/products/'.length));
       const user = await resolveSessionUser(req, res);
       const p = db.products.find(x => x.id === prodId);
       if (!p) return sendJson(res, 404, { error: 'Product not found.' });
@@ -1434,7 +1443,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath.startsWith('/api/digital/sellers/')) {
-      const sellerId = decodeURIComponent(urlPath.slice('/api/digital/sellers/'.length));
+      const sellerId = safeDecode(urlPath.slice('/api/digital/sellers/'.length));
       const s = db.sellers.find(x => x.id === sellerId);
       if (!s || s.status !== 'approved') return sendJson(res, 404, { error: 'Seller storefront not found.' });
       const products = db.products.filter(p => p.sellerId === s.id && p.status === 'published').map(sanitizePublicProduct);
@@ -1648,7 +1657,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
     if (method === 'POST' && urlPath.startsWith('/api/digital/download/request/')) {
       if (!checkRateLimit('dlreq:' + user.email, 30, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
-      const productId = decodeURIComponent(urlPath.slice('/api/digital/download/request/'.length));
+      const productId = safeDecode(urlPath.slice('/api/digital/download/request/'.length));
       const product = db.products.find(p => p.id === productId);
       if (!product || !product.storageKey) return sendJson(res, 404, { error: 'Digital file unavailable.' });
       const seller = db.sellers.find(s => s.id === product.sellerId);
@@ -2095,7 +2104,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'PATCH' && urlPath.startsWith('/api/digital/seller/products/')) {
-      const prodId = decodeURIComponent(urlPath.slice('/api/digital/seller/products/'.length));
+      const prodId = safeDecode(urlPath.slice('/api/digital/seller/products/'.length));
       const seller = user.isAdmin ? ensureAdminSeller(user) : sellerByEmail(user.email);
       if (!seller || seller.status !== 'approved') {
         return sendJson(res, 403, { error: 'Approved seller account required.' });
@@ -2259,7 +2268,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
       // Seller moderation
       if (method === 'POST' && urlPath.startsWith('/api/digital/admin/sellers/')) {
-        const sellerId = decodeURIComponent(urlPath.slice('/api/digital/admin/sellers/'.length));
+        const sellerId = safeDecode(urlPath.slice('/api/digital/admin/sellers/'.length));
         const seller = db.sellers.find(s => s.id === sellerId);
         if (!seller) return sendJson(res, 404, { error: 'Seller not found.' });
         const body = await readJsonBody(req, 32 * 1024);
@@ -2361,7 +2370,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/digital/admin/credit-requests/')) {
-        const reqId = decodeURIComponent(urlPath.slice('/api/digital/admin/credit-requests/'.length));
+        const reqId = safeDecode(urlPath.slice('/api/digital/admin/credit-requests/'.length));
         const creq = db.creditRequests.find(r => r.id === reqId);
         if (!creq) return sendJson(res, 404, { error: 'Credit request not found.' });
         const body = await readJsonBody(req, 16 * 1024);
@@ -2377,7 +2386,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
       // Product review & lifecycle transitions
       if (method === 'POST' && urlPath.startsWith('/api/digital/admin/products/')) {
-        const prodId = decodeURIComponent(urlPath.slice('/api/digital/admin/products/'.length));
+        const prodId = safeDecode(urlPath.slice('/api/digital/admin/products/'.length));
         const product = db.products.find(p => p.id === prodId);
         if (!product) return sendJson(res, 404, { error: 'Product not found.' });
         const seller = db.sellers.find(s => s.id === product.sellerId);
@@ -2530,7 +2539,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
       // Reports & complaints moderation
       if (method === 'POST' && urlPath.startsWith('/api/digital/admin/reports/')) {
-        const rptId = decodeURIComponent(urlPath.slice('/api/digital/admin/reports/'.length));
+        const rptId = safeDecode(urlPath.slice('/api/digital/admin/reports/'.length));
         const rpt = db.reports.find(r => r.id === rptId);
         if (!rpt) return sendJson(res, 404, { error: 'Report not found.' });
         const body = await readJsonBody(req, 16 * 1024);
@@ -2570,6 +2579,7 @@ const shared = {
   isAdminEmail,
   makeId,
   sanitizeStr,
+  safeDecode,
   checkRateLimit,
   clientIp,
   readJsonBody,

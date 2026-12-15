@@ -37,7 +37,7 @@ const MMServices = (function () {
   };
 
   const MARINDUQUE_TOWNS = ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'];
-  const DEFAULT_DISCLOSURE = 'Moryo Market Verified confirms platform identity and document review only. It is not a government license, accreditation, or statutory endorsement.';
+  const DEFAULT_DISCLOSURE = 'MorionMarket Verified confirms platform identity and document review only. It is not a government license, accreditation, or statutory endorsement.';
 
   let catalogData = null;
   let catalogState = { q: '', cat: 'all', town: 'all', mobile: false, sort: 'featured' };
@@ -311,7 +311,7 @@ const MMServices = (function () {
   }
 
   function verifiedSeal(large) {
-    return `<span class="sv-verified${large ? ' lg' : ''}" title="Platform verification completed by MorionMarket Admin">✓ Moryo Market Verified</span>`;
+    return `<span class="sv-verified${large ? ' lg' : ''}" title="Platform verification completed by MorionMarket Admin">✓ MorionMarket Verified</span>`;
   }
 
   function starsText(avg) {
@@ -1843,14 +1843,24 @@ const MMServices = (function () {
       const f = e.target.files?.[0];
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Logo exceeds 5 MB limit.', 'bad'); e.target.value = ''; return; }
-      pendingAppLogo = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
-      document.getElementById('svAppLogoHint').textContent = 'Selected: ' + f.name;
+      try {
+        pendingAppLogo = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+        const hint = document.getElementById('svAppLogoHint');
+        if (hint) hint.textContent = 'Selected: ' + f.name;
+      } catch (err) {
+        e.target.value = '';
+        toast(err && err.message ? err.message : 'Could not read logo file.', 'bad');
+      }
     });
     document.getElementById('svAppDocFile').addEventListener('change', async e => {
       for (const f of Array.from(e.target.files || [])) {
         if (pendingAppDocs.length >= 6) { toast('Up to 6 supporting documents allowed.', 'bad'); break; }
         if (f.size > 10 * 1024 * 1024) { toast(`${f.name} exceeds 10 MB.`, 'bad'); continue; }
-        pendingAppDocs.push({ fileName: f.name, label: 'Supporting Document', dataUrl: await readFileAsDataUrl(f) });
+        try {
+          pendingAppDocs.push({ fileName: f.name, label: 'Supporting Document', dataUrl: await readFileAsDataUrl(f) });
+        } catch (err) {
+          toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
+        }
       }
       e.target.value = '';
       renderChips();
@@ -2189,6 +2199,7 @@ const MMServices = (function () {
 
     const paintImgChips = () => {
       const box = document.getElementById('svFImgChips');
+      if (!box) return;
       box.innerHTML = pendingSrvImages.map((img, idx) => `<span class="sv-upload-chip">
         <img src="${esc(img.dataUrl || safeUrl(img.url))}" alt="">
         <span>${esc(img.fileName || `Photo ${idx + 1}`)}</span>
@@ -2215,13 +2226,29 @@ const MMServices = (function () {
       for (const f of Array.from(e.target.files || [])) {
         if (pendingSrvImages.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
         if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
-        pendingSrvImages.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+        try {
+          pendingSrvImages.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+        } catch (err) {
+          toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
+        }
       }
       e.target.value = '';
       paintImgChips();
     });
 
+    let listingBusy = false;
     const saveListing = async submitForReview => {
+      if (listingBusy) return;
+      listingBusy = true;
+      const draftBtn = document.getElementById('svFSaveDraft');
+      const subBtn = document.getElementById('svFSubmitBtn');
+      const draftTxt = draftBtn ? draftBtn.textContent : '';
+      const subTxt = subBtn ? subBtn.textContent : '';
+      if (draftBtn) draftBtn.disabled = true;
+      if (subBtn) subBtn.disabled = true;
+      if (submitForReview && subBtn) subBtn.textContent = 'Submitting…';
+      else if (!submitForReview && draftBtn) draftBtn.textContent = 'Saving…';
+
       let cov = Array.from(body.querySelectorAll('input[name="svFCov"]:checked')).map(c => c.value);
       if (!cov.length && ownerAdmin) cov = [p.municipality || 'Boac'];
       const payload = {
@@ -2255,7 +2282,13 @@ const MMServices = (function () {
         const publishedLive = !!(res && res.service && res.service.status === 'published');
         toast(submitForReview ? (publishedLive ? 'Service published live immediately!' : 'Service submitted for admin approval!') : 'Service saved!', 'ok');
         mountProviderDashboard(submitForReview && !publishedLive ? 'approvals' : 'services', routeRenderSeq);
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        toast(err.message, 'bad');
+      } finally {
+        listingBusy = false;
+        if (draftBtn && draftBtn.isConnected) { draftBtn.disabled = false; draftBtn.textContent = draftTxt; }
+        if (subBtn && subBtn.isConnected) { subBtn.disabled = false; subBtn.textContent = subTxt; }
+      }
     };
 
     document.getElementById('svFCancel').addEventListener('click', () => {
@@ -2361,6 +2394,10 @@ const MMServices = (function () {
     const credForm = document.getElementById('svCredReqForm');
     if (credForm) credForm.addEventListener('submit', async e => {
       e.preventDefault();
+      const crBtn = document.getElementById('svCrBtn');
+      if (crBtn && crBtn.disabled) return;
+      const prevTxt = crBtn ? crBtn.textContent : '';
+      if (crBtn) { crBtn.disabled = true; crBtn.textContent = 'Sending…'; }
       try {
         await api('/api/services/provider/credit-request', {
           method: 'POST',
@@ -2372,7 +2409,11 @@ const MMServices = (function () {
         });
         toast('Credit request sent to admin for manual allocation.', 'ok');
         mountProviderDashboard('credits');
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        toast(err.message, 'bad');
+      } finally {
+        if (crBtn && crBtn.isConnected) { crBtn.disabled = false; crBtn.textContent = prevTxt; }
+      }
     });
   }
 

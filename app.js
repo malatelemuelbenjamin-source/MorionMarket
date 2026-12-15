@@ -64,7 +64,7 @@ function render() {
 
   if (path === '') view.innerHTML = viewHome();
   else if (head === 'stores') view.innerHTML = viewStores(params);
-  else if (head === 'store' && parts[1]) view.innerHTML = viewStore(parts[1]);
+  else if (head === 'store' && parts[1]) view.innerHTML = viewStore(safeDecode(parts[1]));
   else if (head === 'account') view.innerHTML = viewAccount();
   else if (head === 'seller') view.innerHTML = viewSeller();
   else if (head === 'rider') view.innerHTML = viewRider();
@@ -96,7 +96,11 @@ function render() {
   if (head === 'admin' && isAdmin() && typeof adminMounted === 'function') adminMounted();
   if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(head) && typeof portalMounted === 'function') portalMounted();
   if (path === '') startCountdown();
-  if (head === 'store') attachReviewForm(parts[1]);
+  if (head === 'store' && parts[1]) {
+    const storeId = safeDecode(parts[1]);
+    attachReviewForm(storeId);
+    attachQaHandlers(storeId);
+  }
   if (typeof mountMaps === 'function') mountMaps();
 }
 
@@ -107,6 +111,29 @@ function notFound() {
     <p style="color:var(--muted)">That page is not here. Go back to the market.</p>
     <a class="btn" href="#/">Back to home</a>
   </div></section>`;
+}
+
+/* ---------- live hours helpers ---------- */
+function renderHoursMarkup(s, mode) {
+  const st = storeHoursStatus(s);
+  if (mode === 'qv-badge') {
+    return `<span class="hours-badge ${st.statusClass}"><span class="hours-dot" aria-hidden="true"></span><span>${esc(st.label)}</span></span>`;
+  }
+  if (mode === 'qv-row') {
+    return `<span class="hours-badge ${st.statusClass}"><span class="hours-dot" aria-hidden="true"></span><span>${esc(st.label)}</span></span><span class="hours-hint">${esc(st.detail)} · ${esc(st.rangeText)}</span>`;
+  }
+  if (mode === 'page') {
+    return `<span class="open-dot ${st.statusClass}">${esc(st.label)} · ${esc(st.detail)} (${esc(st.rangeText)})</span>`;
+  }
+  return `<span class="hours-badge ${st.statusClass}"><span class="hours-dot" aria-hidden="true"></span><span>${esc(st.label)}</span></span><span class="hours-hint">${esc(st.detail)}</span>`;
+}
+
+function refreshLiveStoreHours() {
+  $$('[data-hours-store]').forEach(el => {
+    const s = state.stores.find(x => x.id === el.dataset.hoursStore && !x.hidden);
+    if (!s) return;
+    el.innerHTML = renderHoursMarkup(s, el.dataset.hoursMode || 'card');
+  });
 }
 
 /* ---------- shared cards ---------- */
@@ -120,19 +147,23 @@ function storeCard(s) {
   const cover = photo
     ? `style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.35)),url('${esc(photo)}')"`
     : '';
-  return `<article class="store">
-    <button class="fav" data-fav="${s.id}" aria-label="${fav ? 'Remove from favorites' : 'Save store'}">${fav ? '♥' : '♡'}</button>
+  return `<article class="store" data-quick-store="${esc(s.id)}">
+    <button type="button" class="fav" data-fav="${esc(s.id)}" aria-label="${fav ? 'Remove from favorites' : 'Save store'}">${fav ? '♥' : '♡'}</button>
     <div class="cover" ${cover}>${s.photo ? '' : c.ico}</div>
     <div class="body">
       <div class="tagrow"><span class="tag">${esc(c.name)}</span>${verifyBadge(s, 'Verified')}</div>
-      <h3><a href="#/store/${s.id}">${esc(s.name)}</a></h3>
+      <h3><a href="#/store/${encodeURIComponent(s.id)}">${esc(s.name)}</a></h3>
       <p class="tagline">${esc(s.tagline)}</p>
+      <div class="store-hours" data-hours-store="${esc(s.id)}" data-hours-mode="card">${renderHoursMarkup(s, 'card')}</div>
       <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'}${
         rs.length ? ` · ${rs.length} review${rs.length > 1 ? 's' : ''}` : ' · no reviews yet'
       }</span></div>
       <p class="loc">📍 ${esc(s.barangay)}, ${esc(s.town)}</p>
       ${low ? `<p class="from">from <b>${peso(low[1])}</b></p>` : ''}
-      <a class="btn sm" href="#/store/${s.id}">View store</a>
+      <div class="store-actions">
+        <button type="button" class="btn sm line" data-quick-store="${esc(s.id)}">Quick view</button>
+        <a class="btn sm" href="#/store/${encodeURIComponent(s.id)}">View store</a>
+      </div>
     </div>
   </article>`;
 }
@@ -226,7 +257,7 @@ function viewHome() {
         <span class="kicker">Deal of the day</span>
         <h2>${esc(s.dealText)}</h2>
         <p>Fresh from the pier, and the price holds until midnight.</p>
-        <div><span class="price">${peso(s.dealPrice)}</span><span class="old">${peso(s.dealOld)}</span></div>
+        <div><span class="price">${peso(s.dealPrice)}</span>${Number(s.dealOld) > 0 ? `<span class="old">${peso(s.dealOld)}</span>` : ''}</div>
         <div class="countdown" id="dealCountdown">
           <div><span data-hh>00</span><small>hours</small></div>
           <div><span data-mm>00</span><small>mins</small></div>
@@ -356,9 +387,10 @@ function startCountdown() {
     const ss = String(Math.floor(diff / 1000) % 60).padStart(2, '0');
     const el = $('#dealCountdown');
     if (!el) { clearInterval(window.__mmTimer); return; }
-    $('[data-hh]', el).textContent = hh;
-    $('[data-mm]', el).textContent = mm;
-    $('[data-ss]', el).textContent = ss;
+    const hhEl = $('[data-hh]', el), mmEl = $('[data-mm]', el), ssEl = $('[data-ss]', el);
+    if (hhEl) hhEl.textContent = hh;
+    if (mmEl) mmEl.textContent = mm;
+    if (ssEl) ssEl.textContent = ss;
   };
   tick();
   window.__mmTimer = setInterval(tick, 1000);
@@ -459,14 +491,14 @@ function viewStore(id) {
         <p style="margin:.5em 0 0;color:var(--muted)">${esc(s.tagline)}</p>
         <div class="store-meta">
           <span>📍 ${esc(s.barangay)}, ${esc(s.town)}, Marinduque</span>
-          <span class="open-dot">Open today</span>
+          <span data-hours-store="${esc(s.id)}" data-hours-mode="page">${renderHoursMarkup(s, 'page')}</span>
           <span>💸 Low-budget picks</span>
         </div>
         <div class="split-actions" style="margin-top:14px">
-          <button class="btn" data-contact="${s.id}">Message seller</button>
-          <button class="btn line" data-fav="${s.id}">${fav ? '♥ Saved' : '♡ Save store'}</button>
-          <a class="btn line" href="#/deliver?store=${s.id}">Deliver with COM Rider</a>
-          ${canEditStore(s) ? `<button class="btn line" data-manage="${s.id}">Manage products</button>` : ''}
+          <button class="btn" data-contact="${esc(s.id)}">Message seller</button>
+          <button class="btn line" data-fav="${esc(s.id)}">${fav ? '♥ Saved' : '♡ Save store'}</button>
+          <a class="btn line" href="#/deliver?store=${encodeURIComponent(s.id)}">Deliver with COM Rider</a>
+          ${canEditStore(s) ? `<button class="btn line" data-manage="${esc(s.id)}">Manage products</button>` : ''}
         </div>
       </div>
     </div>
@@ -476,7 +508,7 @@ function viewStore(id) {
     <div class="two" style="margin-top:16px">
       <div class="panel">
         <h2 style="margin-top:0">Find the shop</h2>
-        <div class="map" data-map="store" data-store="${s.id}"></div>
+        <div class="map" data-map="store" data-store="${esc(s.id)}"></div>
         <p class="formnote">The pin shows the town center, not the exact door. Map © OpenStreetMap contributors.</p>
       </div>
       <div class="panel">
@@ -512,7 +544,7 @@ function viewStore(id) {
              <p>${esc(r.text)}</p></div>`).join('')
             : '<p style="color:var(--muted)">No reviews yet. Be the first.</p>'}
         </div>
-        <form id="reviewForm" data-store="${s.id}" style="margin-top:10px">
+        <form id="reviewForm" data-store="${esc(s.id)}" style="margin-top:10px">
           <div class="grid2">
             <label class="field"><span>Your rating</span>
               <select name="stars"><option value="5">★★★★★ Excellent</option><option value="4">★★★★ Good</option><option value="3">★★★ OK</option><option value="2">★★ Poor</option><option value="1">★ Bad</option></select>
@@ -525,12 +557,177 @@ function viewStore(id) {
       </div>
     </div>
 
+    ${renderStoreQaPanel(s)}
+
     <div class="store-bar">
-      <button class="btn" data-contact="${s.id}">Message</button>
-      <button class="btn line" data-fav="${s.id}">${fav ? '♥ Saved' : '♡ Save'}</button>
-      <a class="btn sun" href="#/deliver?store=${s.id}">Deliver</a>
+      <button class="btn" data-contact="${esc(s.id)}">Message</button>
+      <button class="btn line" data-fav="${esc(s.id)}">${fav ? '♥ Saved' : '♡ Save'}</button>
+      <a class="btn sun" href="#/deliver?store=${encodeURIComponent(s.id)}">Deliver</a>
     </div>
   </section>`;
+}
+
+function renderQaItem(s, q, canReply) {
+  const replyByAdmin = q.repliedBy && isAdminEmail(q.repliedBy);
+  return `<div class="qa-item" data-qid="${esc(q.id)}">
+    <div class="rhead">
+      <span class="rav qa-av">${esc(String(q.by || '?').slice(0, 1).toUpperCase())}</span>
+      <div class="qa-meta">
+        <div class="who2">${esc(q.by)}</div>
+        <small>${esc(q.createdAt || '')}</small>
+      </div>
+      ${canReply ? `<div class="qa-mod-acts">
+        ${q.reply ? `<button type="button" class="btn sm line" data-qa-edit="${esc(q.id)}">Edit reply</button>` : ''}
+        <button type="button" class="btn sm bad" data-qa-del="${esc(q.id)}">Remove</button>
+      </div>` : ''}
+    </div>
+    <p class="qa-q">${esc(q.question)}</p>
+    ${q.reply ? `<div class="qa-reply">
+      <div class="qa-reply-head">
+        <span class="qa-owner-tag">${replyByAdmin ? 'Admin reply' : 'Owner reply'}</span>
+        ${q.repliedAt ? `<small>${esc(q.repliedAt)}</small>` : ''}
+      </div>
+      <p>${esc(q.reply)}</p>
+    </div>` : ''}
+    ${canReply ? `<form class="qa-reply-form" data-qa-reply-form="${esc(q.id)}" data-store="${esc(s.id)}" ${q.reply ? 'hidden' : ''}>
+      <label class="field" style="margin-bottom:8px">
+        <span>${q.reply ? 'Update public reply' : 'Reply publicly as store owner'}</span>
+        <textarea name="reply" maxlength="400" rows="2" placeholder="Write a helpful public answer..." required>${esc(q.reply || '')}</textarea>
+      </label>
+      <div class="qa-reply-acts">
+        <button class="btn sm ok" type="submit">${q.reply ? 'Save reply' : 'Post public reply'}</button>
+        ${q.reply ? `<button class="btn sm line" type="button" data-qa-cancel="${esc(q.id)}">Cancel</button>` : ''}
+      </div>
+    </form>` : ''}
+  </div>`;
+}
+
+function renderStoreQaPanel(s) {
+  const qs = Array.isArray(s.questions) ? s.questions : [];
+  const canReply = typeof canEditStore === 'function' && canEditStore(s);
+  const u = currentUser();
+  const defaultName = u ? (u.name || String(u.email || '').split('@')[0]) : '';
+  return `<div class="panel qa-panel" id="storeQaPanel" data-store="${esc(s.id)}" style="margin-top:16px">
+    <div class="reviews-head">
+      <div>
+        <h2 style="margin:0">Customer Q&amp;A</h2>
+        <p style="margin:2px 0 0;color:var(--muted);font-size:13.5px">Ask about stock, prices, delivery, or custom orders. Store owners reply publicly here.</p>
+      </div>
+      <span class="qa-count">${qs.length} ${qs.length === 1 ? 'question' : 'questions'}</span>
+    </div>
+    <div class="qa-layout">
+      <div class="qa-list" id="qaList">
+        ${qs.length ? qs.slice().reverse().map(q => renderQaItem(s, q, canReply)).join('')
+          : '<p style="color:var(--muted);margin:6px 0">No questions yet. Ask the store owner anything using the form.</p>'}
+      </div>
+      <form id="qaForm" class="qa-form" data-store="${esc(s.id)}">
+        <h3 style="margin:0 0 8px;font-size:16px">Ask a public question</h3>
+        <label class="field"><span>Your name</span><input name="by" maxlength="60" placeholder="e.g. Marco" value="${esc(defaultName)}" required></label>
+        <label class="field"><span>Your question</span><textarea name="question" maxlength="300" placeholder="Ask about availability, freshness, or pickup hours..." required></textarea></label>
+        <button class="btn sm" type="submit">Post question</button>
+      </form>
+    </div>
+  </div>`;
+}
+
+function refreshStoreQaPanel(id) {
+  const s = state.stores.find(x => x.id === id && !x.hidden);
+  const cur = $('#storeQaPanel');
+  if (!s || !cur) return;
+  cur.outerHTML = renderStoreQaPanel(s);
+  attachQaHandlers(id);
+}
+
+function attachQaHandlers(id) {
+  const panel = $('#storeQaPanel');
+  if (!panel) return;
+  const form = $('#qaForm', panel);
+  if (form) {
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const s = state.stores.find(x => x.id === id);
+      if (!s) return;
+      const fd = new FormData(form);
+      const by = String(fd.get('by') || '').trim();
+      const question = String(fd.get('question') || '').trim();
+      if (!by || !question) { toast('Add your name and your question.', 'bad'); return; }
+      const u = currentUser();
+      const qObj = {
+        id: uid('q'),
+        by,
+        email: u ? normEmail(u.email) : '',
+        question,
+        reply: '',
+        repliedBy: '',
+        repliedAt: '',
+        createdAt: new Date().toISOString().slice(0, 10)
+      };
+      s.questions = Array.isArray(s.questions) ? s.questions : [];
+      s.questions.push(qObj);
+      save();
+      if (window.MMDB && MMDB.online && typeof MMDB.askQuestion === 'function') {
+        MMDB.askQuestion(s.id, qObj).catch(() => {});
+      }
+      toast('Your question is now posted publicly.', 'ok');
+      refreshStoreQaPanel(id);
+    });
+  }
+
+  $$('[data-qa-reply-form]', panel).forEach(rForm => {
+    rForm.addEventListener('submit', e => {
+      e.preventDefault();
+      const s = state.stores.find(x => x.id === id);
+      if (!s || !(typeof canEditStore === 'function' && canEditStore(s))) return;
+      const qId = rForm.dataset.qaReplyForm;
+      const q = (s.questions || []).find(item => item.id === qId);
+      if (!q) return;
+      const reply = String(new FormData(rForm).get('reply') || '').trim();
+      if (!reply) { toast('Write a reply before posting.', 'bad'); return; }
+      const u = currentUser();
+      const repliedBy = u ? normEmail(u.email) : normEmail(s.ownerEmail || '');
+      const repliedAt = new Date().toISOString().slice(0, 10);
+      q.reply = reply;
+      q.repliedBy = repliedBy;
+      q.repliedAt = repliedAt;
+      save();
+      if (window.MMDB && MMDB.online && typeof MMDB.replyQuestion === 'function') {
+        MMDB.replyQuestion(q.id, reply, repliedBy, repliedAt).catch(() => {});
+      }
+      toast('Public reply saved.', 'ok');
+      refreshStoreQaPanel(id);
+    });
+  });
+
+  $$('[data-qa-edit]', panel).forEach(btn => btn.addEventListener('click', () => {
+    const qId = btn.dataset.qaEdit;
+    const item = $$('.qa-item', panel).find(el => el.dataset.qid === qId);
+    const rForm = item && item.querySelector('[data-qa-reply-form]');
+    if (rForm) {
+      rForm.hidden = false;
+      const ta = rForm.querySelector('textarea');
+      if (ta) ta.focus();
+    }
+  }));
+
+  $$('[data-qa-cancel]', panel).forEach(btn => btn.addEventListener('click', () => {
+    const rForm = btn.closest('[data-qa-reply-form]');
+    if (rForm) rForm.hidden = true;
+  }));
+
+  $$('[data-qa-del]', panel).forEach(btn => btn.addEventListener('click', () => {
+    const qId = btn.dataset.qaDel;
+    const s = state.stores.find(x => x.id === id);
+    if (!s || !(typeof canEditStore === 'function' && canEditStore(s))) return;
+    openConfirmModal('Remove question?', 'Remove this Q&A item from the store page?', () => {
+      s.questions = (s.questions || []).filter(item => item.id !== qId);
+      save();
+      if (window.MMDB && MMDB.online && typeof MMDB.deleteQuestion === 'function') {
+        MMDB.deleteQuestion(qId).catch(() => {});
+      }
+      toast('Question removed.');
+      refreshStoreQaPanel(id);
+    }, 'Remove');
+  }));
 }
 
 function attachReviewForm(id) {
@@ -564,7 +761,7 @@ function viewAccount() {
   }
   const favs = state.stores.filter(s => isFav(s.id) && !s.hidden);
   const myReq = state.requests.filter(r => String(r.email).toLowerCase() === u.email.toLowerCase());
-  const badge = st => `<span class="badge ${st}">${st}</span>`;
+  const badge = st => `<span class="badge ${esc(st)}">${esc(st)}</span>`;
   return `<section class="block wrap">
     <div class="acc-head">
       <span class="avatar" style="width:52px;height:52px;flex:0 0 52px;font-size:20px">${esc((u.name || u.email).slice(0, 1).toUpperCase())}</span>
@@ -584,8 +781,8 @@ function viewAccount() {
           return `<div class="mini">
           <span class="thumb" ${thumb ? `style="background-image:url('${esc(thumb)}')"` : ''}>${thumb ? '' : catOf(s.cat).ico}</span>
           <div><b>${esc(s.name)}</b><small>${esc(catOf(s.cat).name)} · ${esc(s.town)}</small></div>
-          <div class="spacer"><a class="btn sm line" href="#/store/${s.id}">Open</a>
-            <button class="btn sm line" data-fav="${s.id}">Remove</button></div>
+          <div class="spacer"><a class="btn sm line" href="#/store/${encodeURIComponent(s.id)}">Open</a>
+            <button class="btn sm line" data-fav="${esc(s.id)}">Remove</button></div>
         </div>`;
         }).join('') : '<p style="color:var(--muted)">No saved stores yet. Tap ♡ on any store.</p>'}
       </div>
@@ -613,7 +810,7 @@ function viewAccount() {
           const mine = state.deliveries.filter(d => normEmail(d.buyerEmail) === normEmail(u.email));
           return mine.length ? mine.slice().reverse().map(d => `<div class="mini">
             <span class="thumb">🛵</span>
-            <div><b>${esc(d.storeName)}</b><small>${esc(d.address)}, ${esc(d.town)} · ${STATUS_LABEL[d.status] || d.status}</small></div>
+            <div><b>${esc(d.storeName)}</b><small>${esc(d.address)}, ${esc(d.town)} · ${esc(STATUS_LABEL[d.status] || d.status)}</small></div>
             <div class="spacer"><b>${peso(d.total + d.fee)}</b></div>
           </div>`).join('') : '<p style="color:var(--muted)">No delivery order yet.</p>';
         })()}
@@ -630,7 +827,7 @@ function viewAccount() {
           const mine = state.rides.filter(r => normEmail(r.buyerEmail) === normEmail(u.email));
           return mine.length ? mine.slice().reverse().map(r => `<div class="mini">
             <span class="thumb">${vehOf(r.vehicle).ico}</span>
-            <div><b>${esc(r.from)} → ${esc(r.to)}</b><small>${vehOf(r.vehicle).name} · ${RIDE_LABEL[r.status] || r.status} · ${esc(r.date)}</small></div>
+            <div><b>${esc(r.from)} → ${esc(r.to)}</b><small>${esc(vehOf(r.vehicle).name)} · ${esc(RIDE_LABEL[r.status] || r.status)} · ${esc(r.date)}</small></div>
             <div class="spacer"><b>${peso(r.fare)}</b></div>
           </div>`).join('') : '<p style="color:var(--muted)">No ride yet.</p>';
         })()}
@@ -677,6 +874,18 @@ function toggleFav(id) {
   if (i >= 0) { state.favorites.splice(i, 1); toast('Removed from saved stores.'); }
   else { state.favorites.push({ email: em, id }); toast('Saved to your account.', 'ok'); }
   save();
+  const qv = $('#qvModal');
+  if (qv && $('#modal') && $('#modal').open && qv.dataset.storeId === id) {
+    const favNow = isFav(id);
+    const qvBtn = qv.querySelector('[data-fav]');
+    if (qvBtn) qvBtn.textContent = favNow ? '♥ Saved' : '♡ Save store';
+    $$('.store .fav').forEach(btn => {
+      if (btn.dataset.fav !== id) return;
+      btn.textContent = favNow ? '♥' : '♡';
+      btn.setAttribute('aria-label', favNow ? 'Remove from favorites' : 'Save store');
+    });
+    return;
+  }
   render();
 }
 
@@ -894,11 +1103,14 @@ function openSell() {
         featured: !!fd.get('featured'),
         hidden: false,
         paused: false,
+        openTime: '07:00',
+        closeTime: '19:00',
         rating: 5,
         verified: true,
         ownerEmail: email,
         products: [],
-        reviews: []
+        reviews: [],
+        questions: []
       };
       state.stores.push(store);
       save();
@@ -940,9 +1152,90 @@ function openContact(id) {
   $('#contactOk').addEventListener('click', closeModal);
 }
 
+function openStoreQuickView(id) {
+  const s = state.stores.find(x => x.id === id && !x.hidden);
+  if (!s) return;
+  const c = catOf(s.cat);
+  const rating = storeRating(s);
+  const rs = storeReviews(s);
+  const fav = isFav(s.id);
+  const photo = safeCssUrl(s.photo);
+  const coverStyle = photo
+    ? `style="background-image:linear-gradient(rgba(0,0,0,.15),rgba(0,0,0,.4)),url('${esc(photo)}')"`
+    : '';
+  const allProds = Array.isArray(s.products) ? s.products : [];
+  const topProds = allProds.slice(0, 4);
+  const remaining = Math.max(0, allProds.length - topProds.length);
+  const phoneClean = s.phone ? String(s.phone).replace(/[^\d+]/g, '') : '';
+
+  openModal(`<div class="modal-body" id="qvModal" data-store-id="${esc(s.id)}">
+    <div class="qv-cover" ${coverStyle}>${photo ? '' : esc(c.ico)}</div>
+    <div class="qv-badges">
+      <span class="tag">${esc(c.name)}</span>
+      ${verifyBadge(s, 'Verified seller')}
+      <span data-hours-store="${esc(s.id)}" data-hours-mode="qv-badge">${renderHoursMarkup(s, 'qv-badge')}</span>
+    </div>
+    <h3 style="margin:0;font-size:21px">${esc(s.name)}</h3>
+    <p class="qv-sub">${esc(s.tagline)}</p>
+    <div class="stars">${stars(rating)} <span>${rating ? rating.toFixed(1) : 'New'}${
+      rs.length ? ` · ${rs.length} review${rs.length > 1 ? 's' : ''}` : ' · no reviews yet'
+    } · 📍 ${esc(s.barangay)}, ${esc(s.town)}</span></div>
+
+    <div class="qv-grid">
+      <div class="qv-box">
+        <h4>Top products (${allProds.length})</h4>
+        ${topProds.length ? `<div class="qv-prod-list">
+          ${topProds.map(p => {
+            const img = p[2] ? safeImgSrc(p[2]) : '';
+            return `<div class="qv-prod">
+              <span class="qv-prod-thumb">${img ? `<img src="${esc(img)}" alt="${esc(p[0])}">` : esc(c.ico)}</span>
+              <span class="qv-prod-name">${esc(p[0])}</span>
+              <span class="qv-prod-price">${peso(p[1])}</span>
+            </div>`;
+          }).join('')}
+        </div>${remaining ? `<p class="formnote" style="margin:8px 0 0">+ ${remaining} more item${remaining === 1 ? '' : 's'} in the full store</p>` : ''}`
+        : '<p class="formnote" style="margin:0">No products listed yet — contact the seller directly to check stock.</p>'}
+      </div>
+
+      <div class="qv-box">
+        <h4>Contact &amp; store info</h4>
+        <div class="qv-contact-rows">
+          <div class="qv-contact-row">
+            <span>Call or text</span>
+            <b>${phoneClean ? `<a href="tel:${esc(phoneClean)}">${esc(s.phone)}</a>` : 'Not added yet'}</b>
+          </div>
+          <div class="qv-contact-row">
+            <span>Location</span>
+            <b>${esc(s.barangay)}, ${esc(s.town)}</b>
+          </div>
+          <div class="qv-contact-row">
+            <span>Payment</span>
+            <b>GCash / Cash</b>
+          </div>
+          <div class="qv-contact-row">
+            <span>Store hours</span>
+            <div class="qv-hours-val" data-hours-store="${esc(s.id)}" data-hours-mode="qv-row">${renderHoursMarkup(s, 'qv-row')}</div>
+          </div>
+        </div>
+        ${!s.phone ? '<p class="formnote" style="margin:8px 0 0">Open the full store page to view map, Q&amp;A, and reviews.</p>' : ''}
+      </div>
+    </div>
+
+    <div class="qv-actions">
+      <button type="button" class="btn sm line" data-close-modal="1">Close</button>
+      <button type="button" class="btn sm line" data-fav="${esc(s.id)}">${fav ? '♥ Saved' : '♡ Save store'}</button>
+      <a class="btn sm sun" href="#/deliver?store=${encodeURIComponent(s.id)}" data-qv-nav="1">Deliver order</a>
+      <a class="btn sm" href="#/store/${encodeURIComponent(s.id)}" data-qv-nav="1">Open full store →</a>
+    </div>
+  </div>`, true);
+}
+
 /* ---------- events (set once) ---------- */
 document.addEventListener('click', e => {
   const t = e.target;
+
+  if (t.closest('[data-close-modal]')) { closeModal(); return; }
+  if (t.closest('[data-qv-nav]')) { closeModal(); return; }
 
   const sellBtn = t.closest('[data-sell]');
   if (sellBtn) { e.preventDefault(); openSell(); return; }
@@ -958,6 +1251,16 @@ document.addEventListener('click', e => {
 
   const contacts = t.closest('[data-contact]');
   if (contacts) { openContact(contacts.dataset.contact); return; }
+
+  const qvBtn = t.closest('button[data-quick-store]');
+  if (qvBtn) { e.preventDefault(); openStoreQuickView(qvBtn.dataset.quickStore); return; }
+
+  const qvCard = t.closest('.store[data-quick-store]');
+  if (qvCard && !t.closest('a, button, input, select, textarea, label')) {
+    e.preventDefault();
+    openStoreQuickView(qvCard.dataset.quickStore);
+    return;
+  }
 
   const qchip = t.closest('[data-q]');
   if (qchip) { go('#/stores?q=' + encodeURIComponent(qchip.dataset.q)); return; }
@@ -1054,4 +1357,7 @@ window.addEventListener('popstate', render);
   window.__mmBooted = true;
   renderHeader();
   render();
+  if (!window.__mmHoursTimer) {
+    window.__mmHoursTimer = setInterval(refreshLiveStoreHours, 30000);
+  }
 })();

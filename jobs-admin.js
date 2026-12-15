@@ -516,8 +516,8 @@ window.MMJobsAdmin = (function () {
       document.getElementById('jbaQpJobForm')?.addEventListener('submit', async e => {
         e.preventDefault();
         const btn = document.getElementById('qpjSubmit');
-        btn.disabled = true;
-        btn.textContent = 'Publishing...';
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing...'; }
         try {
           const payload = {
             mode: 'submit',
@@ -541,8 +541,7 @@ window.MMJobsAdmin = (function () {
           activeTab = 'jobs';
           mount(seq);
         } catch (err) {
-          btn.disabled = false;
-          btn.textContent = 'Publish Live Now (₱0)';
+          if (btn) { btn.disabled = false; btn.textContent = 'Publish Live Now (₱0)'; }
           say(err.message);
         }
       });
@@ -624,8 +623,8 @@ window.MMJobsAdmin = (function () {
       document.getElementById('jbaQpAdForm')?.addEventListener('submit', async e => {
         e.preventDefault();
         const btn = document.getElementById('qpaSubmit');
-        btn.disabled = true;
-        btn.textContent = 'Publishing...';
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Publishing...'; }
         try {
           await api('/my-ads', {
             method: 'POST',
@@ -651,8 +650,7 @@ window.MMJobsAdmin = (function () {
           activeTab = 'ads';
           mount(seq);
         } catch (err) {
-          btn.disabled = false;
-          btn.textContent = 'Publish Live Now (₱0)';
+          if (btn) { btn.disabled = false; btn.textContent = 'Publish Live Now (₱0)'; }
           say(err.message);
         }
       });
@@ -766,7 +764,10 @@ window.MMJobsAdmin = (function () {
         </form>
       `);
       document.querySelectorAll('[data-em]').forEach(b => {
-        b.addEventListener('click', () => { document.getElementById('jbcIco').value = b.dataset.em; });
+        b.addEventListener('click', () => {
+          const icoEl = document.getElementById('jbcIco');
+          if (icoEl) icoEl.value = b.dataset.em;
+        });
       });
       document.getElementById('jbcCancel')?.addEventListener('click', closeModal);
       document.getElementById('jbaCatForm')?.addEventListener('submit', async e => {

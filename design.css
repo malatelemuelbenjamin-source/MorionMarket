@@ -16,13 +16,30 @@
 }
 
 /* ---------- blocks rise in, one after the other ---------- */
-.panel, .store, .mini, .admin-item, .statbox, .review {
+.panel, .mini, .admin-item, .statbox, .review {
   animation: riseIn .5s cubic-bezier(.2, .7, .3, 1) backwards;
   animation-delay: calc(var(--d, 0) * 45ms);
 }
 @keyframes riseIn {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
+}
+
+.stores {
+  animation: storesFadeIn .32s ease-out both;
+}
+.stores > .store,
+.store {
+  animation: storeFadeIn .46s cubic-bezier(.22, 1, .36, 1) backwards;
+  animation-delay: calc(var(--d, 0) * 40ms);
+}
+@keyframes storesFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes storeFadeIn {
+  from { opacity: 0; transform: translateY(12px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 /* ---------- buttons: light sweep ---------- */
@@ -75,20 +92,20 @@
 /* ---------- store cards ---------- */
 .store {
   box-shadow: 0 2px 8px rgba(74, 36, 16, .05);
-  transition: transform .28s cubic-bezier(.22, 1, .36, 1), box-shadow .28s cubic-bezier(.22, 1, .36, 1), border-color .28s ease;
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), box-shadow .26s cubic-bezier(.22, 1, .36, 1), border-color .26s ease;
   will-change: transform, box-shadow;
 }
 .store:hover,
 .store:focus-within {
   transform: translateY(-4px);
   box-shadow: 0 14px 30px -10px rgba(74, 36, 16, .18), 0 4px 12px -4px rgba(176, 32, 47, .1);
-  border-color: rgba(176, 32, 47, .3);
+  border-color: rgba(176, 32, 47, .28);
 }
 .store .cover {
   overflow: hidden;
-  transition: transform .45s cubic-bezier(.22, 1, .36, 1), filter .35s ease;
+  transition: transform .42s cubic-bezier(.22, 1, .36, 1), filter .32s ease;
 }
-.store:hover .cover { transform: scale(1.05); filter: saturate(1.06); }
+.store:hover .cover { transform: scale(1.04); filter: saturate(1.05); }
 .store .fav { z-index: 2; transition: transform .2s ease, background .2s ease, box-shadow .2s ease; }
 .store .fav:hover { transform: scale(1.12); background: #fff; box-shadow: 0 4px 12px rgba(0, 0, 0, .2); }
 
@@ -127,7 +144,7 @@
 }
 .store-head h1 { letter-spacing: -.02em; }
 
-/* a small pulse on the "open today" line */
+/* live open/closed dot indicator */
 .open-dot { display: inline-flex; align-items: center; gap: 7px; }
 .open-dot::before {
   content: "";
@@ -137,6 +154,12 @@
   background: #16a34a;
   box-shadow: 0 0 0 0 rgba(22, 163, 74, .55);
   animation: dotPulse 2.4s ease-out infinite;
+}
+.open-dot.is-closed { color: var(--muted); }
+.open-dot.is-closed::before {
+  background: #9b8e84;
+  box-shadow: none;
+  animation: none;
 }
 @keyframes dotPulse {
   0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, .5); }
@@ -318,7 +341,7 @@
   .modal[open]::backdrop {
     animation: none;
   }
-  .panel, .store, .mini, .admin-item, .statbox, .review { animation: none; }
+  .panel, .stores, .stores > .store, .store, .mini, .admin-item, .statbox, .review { animation: none; }
   .store:hover,
   .store:focus-within,
   .store:hover .cover,

@@ -19,6 +19,7 @@ const {
   normEmail,
   makeId,
   sanitizeStr,
+  safeDecode,
   checkRateLimit,
   clientIp,
   readJsonBody,
@@ -51,7 +52,7 @@ const SERVICE_CREDIT_PACKAGES = [
 
 const MARINDUQUE_TOWNS = ['Boac', 'Mogpog', 'Gasan', 'Buenavista', 'Torrijos', 'Santa Cruz'];
 
-const VERIFICATION_DISCLOSURE = 'Moryo Market Verified confirms platform identity and document review only. It is not a government license, accreditation, or statutory endorsement.';
+const VERIFICATION_DISCLOSURE = 'MorionMarket Verified confirms platform identity and document review only. It is not a government license, accreditation, or statutory endorsement.';
 
 const MAX_SERVICE_IMAGES = 8;
 const MAX_PORTFOLIO_PER_SERVICE = 8;
@@ -492,7 +493,7 @@ function publicProviderShape(provider) {
     credentials: Array.isArray(provider.credentials) ? provider.credentials : [],
     yearsExperience: Number(provider.yearsExperience) || 0,
     isVerified,
-    badgeLabel: isVerified ? 'Moryo Market Verified' : '',
+    badgeLabel: isVerified ? 'MorionMarket Verified' : '',
     verificationDisclosure: VERIFICATION_DISCLOSURE,
     verifiedAt: isVerified ? provider.verifiedAt : null,
     featured: !!provider.featured,
@@ -516,7 +517,7 @@ function publicServiceShape(srv, providerMap, catMap) {
     providerMunicipality: provider ? provider.municipality : '',
     providerProvince: provider ? (provider.province || 'Marinduque') : 'Marinduque',
     providerVerified: isProviderVerified,
-    badgeLabel: isProviderVerified ? 'Moryo Market Verified' : '',
+    badgeLabel: isProviderVerified ? 'MorionMarket Verified' : '',
     categoryId: srv.categoryId,
     categoryName: cat ? cat.name : 'General Service',
     categoryIco: cat ? cat.ico : '🔧',
@@ -666,7 +667,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     if (method === 'GET' && urlPath.startsWith('/api/services/private-doc/')) {
       const user = await resolveSessionUser(req, res);
       if (!user) return sendJson(res, 401, { error: 'Authentication required to inspect verification documents.' });
-      const docId = decodeURIComponent(urlPath.slice('/api/services/private-doc/'.length));
+      const docId = safeDecode(urlPath.slice('/api/services/private-doc/'.length));
       const doc = sdb.privateDocs.find(d => d.id === docId);
       if (!doc) return sendJson(res, 404, { error: 'Document not found.' });
       if (!user.isAdmin && normEmail(doc.ownerEmail) !== user.email) {
@@ -870,7 +871,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath.startsWith('/api/services/items/')) {
-      const id = decodeURIComponent(urlPath.slice('/api/services/items/'.length));
+      const id = safeDecode(urlPath.slice('/api/services/items/'.length));
       const srv = sdb.services.find(s => s.id === id);
       if (!srv) return sendJson(res, 404, { error: 'Service listing not found.' });
       const provider = sdb.providers.find(p => p.id === srv.providerId);
@@ -920,7 +921,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'GET' && urlPath.startsWith('/api/services/providers/')) {
-      const id = decodeURIComponent(urlPath.slice('/api/services/providers/'.length));
+      const id = safeDecode(urlPath.slice('/api/services/providers/'.length));
       const provider = sdb.providers.find(p => p.id === id);
       if (!provider || !isApprovedProvider(provider)) {
         return sendJson(res, 404, { error: 'Verified service provider not found.' });
@@ -1281,7 +1282,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         provider: {
           ...provider,
           isVerified: provider.status === 'approved',
-          badgeLabel: provider.status === 'approved' ? 'Moryo Market Verified' : ''
+          badgeLabel: provider.status === 'approved' ? 'MorionMarket Verified' : ''
         },
         credits,
         creditTransactions,
@@ -1711,7 +1712,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
       const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
-      const srvId = decodeURIComponent(urlPath.slice('/api/services/provider/services/'.length));
+      const srvId = safeDecode(urlPath.slice('/api/services/provider/services/'.length));
       const srv = sdb.services.find(s => s.id === srvId && (user.isAdmin || s.providerId === provider.id));
       if (!srv) return sendJson(res, 404, { error: 'Service listing not found.' });
 
@@ -1933,7 +1934,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
-      const itemId = decodeURIComponent(urlPath.slice('/api/services/provider/portfolio/'.length));
+      const itemId = safeDecode(urlPath.slice('/api/services/provider/portfolio/'.length));
       const idx = sdb.portfolios.findIndex(p => p.id === itemId && (user.isAdmin || p.providerId === provider.id));
       if (idx < 0) return sendJson(res, 404, { error: 'Portfolio item not found.' });
       sdb.portfolios.splice(idx, 1);
@@ -1946,7 +1947,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
-      const inqId = decodeURIComponent(urlPath.split('/')[5]);
+      const inqId = safeDecode(urlPath.split('/')[5]);
       const inq = sdb.inquiries.find(i => i.id === inqId && i.providerId === provider.id);
       if (!inq) return sendJson(res, 404, { error: 'Inquiry not found.' });
       const body = await readJsonBody(req, 16 * 1024);
@@ -1973,7 +1974,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       if (!user) return sendJson(res, 401, { error: 'Please sign in first.' });
       const provider = user.isAdmin ? ensureAdminProvider(user) : getProviderByEmail(user.email);
       if (!provider) return sendJson(res, 404, { error: 'Provider profile not found.' });
-      const qId = decodeURIComponent(urlPath.split('/')[5]);
+      const qId = safeDecode(urlPath.split('/')[5]);
       const quote = sdb.quotes.find(q => q.id === qId && q.providerId === provider.id);
       if (!quote) return sendJson(res, 404, { error: 'Quote request not found.' });
       const body = await readJsonBody(req, 16 * 1024);
@@ -2077,7 +2078,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/services/admin/providers/')) {
-        const provId = decodeURIComponent(urlPath.slice('/api/services/admin/providers/'.length));
+        const provId = safeDecode(urlPath.slice('/api/services/admin/providers/'.length));
         const provider = sdb.providers.find(p => p.id === provId);
         if (!provider) return sendJson(res, 404, { error: 'Provider application not found.' });
         const body = await readJsonBody(req, 16 * 1024);
@@ -2103,7 +2104,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
 
         const transitions = {
           start_review: { status: 'under_review', title: 'Verification application under review', msg: 'An admin is currently reviewing your service provider application.' },
-          approve: { status: 'approved', title: 'You are now a Moryo Market Verified Service Provider!', msg: 'Your free verification is approved. You can now add services using ₱10 listing credits.' },
+          approve: { status: 'approved', title: 'You are now a MorionMarket Verified Service Provider!', msg: 'Your free verification is approved. You can now add services using ₱10 listing credits.' },
           request_info: { status: 'additional_info_required', title: 'Additional information requested', msg: `Please update your application: ${reason}` },
           reject: { status: 'rejected', title: 'Service provider application rejected', msg: `Reason: ${reason}. You may revise and reapply for free.` },
           suspend: { status: 'suspended', title: 'Service provider account suspended', msg: `Reason: ${reason}. Your verified badge and public listings are temporarily hidden.` },
@@ -2137,7 +2138,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/services/admin/services/')) {
-        const srvId = decodeURIComponent(urlPath.slice('/api/services/admin/services/'.length));
+        const srvId = safeDecode(urlPath.slice('/api/services/admin/services/'.length));
         const srv = sdb.services.find(s => s.id === srvId);
         if (!srv) return sendJson(res, 404, { error: 'Service listing not found.' });
         const provider = sdb.providers.find(p => p.id === srv.providerId);
@@ -2381,7 +2382,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/services/admin/credit-requests/')) {
-        const reqId = decodeURIComponent(urlPath.slice('/api/services/admin/credit-requests/'.length));
+        const reqId = safeDecode(urlPath.slice('/api/services/admin/credit-requests/'.length));
         const cr = sdb.creditRequests.find(r => r.id === reqId);
         if (!cr) return sendJson(res, 404, { error: 'Credit request not found.' });
         const body = await readJsonBody(req, 16 * 1024);
@@ -2501,7 +2502,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'DELETE' && urlPath.startsWith('/api/services/admin/categories/')) {
-        const catId = decodeURIComponent(urlPath.slice('/api/services/admin/categories/'.length));
+        const catId = safeDecode(urlPath.slice('/api/services/admin/categories/'.length));
         const idx = sdb.categories.findIndex(c => c.id === catId);
         if (idx < 0) return sendJson(res, 404, { error: 'Category not found.' });
         const cat = sdb.categories[idx];
@@ -2519,7 +2520,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       if (method === 'POST' && urlPath.startsWith('/api/services/admin/reports/')) {
-        const rptId = decodeURIComponent(urlPath.slice('/api/services/admin/reports/'.length));
+        const rptId = safeDecode(urlPath.slice('/api/services/admin/reports/'.length));
         const rpt = sdb.reports.find(r => r.id === rptId);
         if (!rpt) return sendJson(res, 404, { error: 'Report not found.' });
         const body = await readJsonBody(req, 16 * 1024);

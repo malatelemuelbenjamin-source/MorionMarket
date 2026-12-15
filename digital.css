@@ -73,6 +73,8 @@
   display: flex;
   flex-direction: column;
   box-shadow: 0 2px 8px rgba(74, 36, 16, .05);
+  animation: dpCardFadeIn .46s cubic-bezier(.22, 1, .36, 1) backwards;
+  animation-delay: calc(var(--d, 0) * 40ms);
   transition: transform .28s cubic-bezier(.22, 1, .36, 1), box-shadow .28s cubic-bezier(.22, 1, .36, 1), border-color .28s ease;
 }
 .dp-card:hover {
@@ -177,11 +179,19 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 14px;
-  transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+  box-shadow: 0 2px 8px rgba(74, 36, 16, .05);
+  animation: dpCardFadeIn .46s cubic-bezier(.22, 1, .36, 1) backwards;
+  animation-delay: calc(var(--d, 0) * 40ms);
+  transition: transform .26s cubic-bezier(.22, 1, .36, 1), box-shadow .26s cubic-bezier(.22, 1, .36, 1), border-color .26s ease;
 }
-.dp-seller-card:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--sh);
+@keyframes dpCardFadeIn {
+  from { opacity: 0; transform: translateY(12px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.dp-seller-card:hover,
+.dp-seller-card:focus-within {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 30px -10px rgba(74, 36, 16, .18), 0 4px 12px -4px rgba(176, 32, 47, .1);
   border-color: rgba(176, 32, 47, .28);
 }
 .dp-avatar {
@@ -215,20 +225,6 @@
   border-radius: 16px;
   border: 1px solid var(--line);
   background: #fdf1e2;
-}
-.dp-previews {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
-  margin-top: 8px;
-}
-.dp-previews img {
-  width: 100%;
-  height: 74px;
-  object-fit: cover;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  cursor: zoom-in;
 }
 
 .dp-pkg-grid {
@@ -1206,7 +1202,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dp-card, .dp-card:hover, .dp-card:hover .dp-thumb img, .dp-seller-card:hover,
+  .dp-card, .dp-card:hover, .dp-card:hover .dp-thumb img,
+  .dp-seller-card, .dp-seller-card:hover, .dp-seller-card:focus-within,
   .dp-dir-card, .dp-dir-card:hover, .dp-mini-prod, .dp-mini-prod:hover,
   .dp-kpi, .dp-kpi:hover, .dp-kpi:focus-within,
   .dp-pipe-item, .dp-pipe-item:hover, .dp-pipe-item:focus-within,

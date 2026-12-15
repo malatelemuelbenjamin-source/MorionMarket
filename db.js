@@ -65,11 +65,13 @@ window.MMDB = (function () {
     return o;
   }
 
-  function mapStore(r, products, reviews) {
+  function mapStore(r, products, reviews, questions) {
     return {
       id: r.id, name: r.name, cat: r.cat, town: r.town, barangay: r.barangay || '',
       tagline: r.tagline || '', phone: r.phone || '', photo: r.photo || '',
       featured: !!r.featured, hidden: !!r.hidden, paused: !!r.paused,
+      openTime: normalizeHhmm(r.open_time, '07:00'),
+      closeTime: normalizeHhmm(r.close_time, '19:00'),
       verified: !!r.verified, verify: publicVerify(r.verify),
       photos: Array.isArray(r.photos) ? r.photos : [],
       rating: Number(r.rating) || 0, ownerEmail: r.owner_email || '',
@@ -78,6 +80,11 @@ window.MMDB = (function () {
         .map(p => [p.name, Number(p.price), p.photo || '']),
       reviews: reviews.filter(v => v.store_id === r.id).map(v => ({
         by: v.by_name, stars: v.stars, text: v.text, date: v.created_at
+      })),
+      questions: (questions || []).filter(q => q.store_id === r.id).map(q => ({
+        id: q.id, by: q.asked_by, email: q.asker_email || '', question: q.question,
+        reply: q.reply || '', repliedBy: q.replied_by || '', repliedAt: q.replied_at || '',
+        createdAt: q.created_at || ''
       }))
     };
   }
@@ -95,6 +102,11 @@ window.MMDB = (function () {
         get('store_requests'), get('riders'), get('drivers'),
         get('deliveries'), get('rides'), get('favorites'), get('profiles')
       ]);
+    let questions = [];
+    try {
+      const qRes = await client.from('store_questions').select('*');
+      if (!qRes.error && Array.isArray(qRes.data)) questions = qRes.data;
+    } catch (e) { /* store_questions table may not exist yet */ }
 
     if (settings && settings[0] && settings[0].data) {
       const site = { ...state.site, ...settings[0].data };
@@ -106,7 +118,7 @@ window.MMDB = (function () {
       }
       state.site = site;
     }
-    state.stores = stores.map(s => mapStore(s, products, reviews));
+    state.stores = stores.map(s => mapStore(s, products, reviews, questions));
     state.requests = requests.map(r => ({
       id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
       cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
@@ -259,13 +271,18 @@ window.MMDB = (function () {
       const storeIds = s.stores.map(x => x.id);
       await client.from('site_settings').upsert({ id: 1, data: s.site });
 
-      await client.from('stores').upsert(s.stores.map(x => ({
+      const storeRowsWithHours = s.stores.map(x => ({
         id: x.id, name: x.name, cat: x.cat, town: x.town, barangay: x.barangay,
         tagline: x.tagline, phone: x.phone || '', photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
-        paused: !!x.paused, rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null,
+        paused: !!x.paused, open_time: normalizeHhmm(x.openTime, '07:00'), close_time: normalizeHhmm(x.closeTime, '19:00'),
+        rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null,
         verified: !!x.verified, verify: publicVerify(x.verify),
         photos: Array.isArray(x.photos) ? x.photos : []
-      })));
+      }));
+      const storeUp = await client.from('stores').upsert(storeRowsWithHours);
+      if (storeUp.error && /open_time|close_time/i.test(storeUp.error.message || '')) {
+        await client.from('stores').upsert(storeRowsWithHours.map(({ open_time, close_time, ...rest }) => rest));
+      }
       if (storeIds.length) {
         await client.from('stores').delete().not('id', 'in', idList(storeIds));
       } else if (admin) {
@@ -441,6 +458,42 @@ window.MMDB = (function () {
         return false;
       }
       return true;
+    },
+
+    async askQuestion(storeId, qObj) {
+      if (!online || !client || !storeId || !qObj) return false;
+      try {
+        const { error } = await client.from('store_questions').insert({
+          id: qObj.id,
+          store_id: storeId,
+          asked_by: qObj.by,
+          asker_email: qObj.email || '',
+          question: qObj.question,
+          reply: qObj.reply || '',
+          replied_by: qObj.repliedBy || '',
+          replied_at: qObj.repliedAt || '',
+          created_at: qObj.createdAt || new Date().toISOString().slice(0, 10)
+        });
+        return !error;
+      } catch (e) { return false; }
+    },
+
+    async replyQuestion(qId, reply, repliedBy, repliedAt) {
+      if (!online || !client || !qId) return false;
+      try {
+        const { error } = await client.from('store_questions')
+          .update({ reply, replied_by: repliedBy || '', replied_at: repliedAt || '' })
+          .eq('id', qId);
+        return !error;
+      } catch (e) { return false; }
+    },
+
+    async deleteQuestion(qId) {
+      if (!online || !client || !qId) return false;
+      try {
+        const { error } = await client.from('store_questions').delete().eq('id', qId);
+        return !error;
+      } catch (e) { return false; }
     }
   };
 })();

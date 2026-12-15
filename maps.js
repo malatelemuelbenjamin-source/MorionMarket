@@ -43,7 +43,7 @@ function storePopup(s) {
   return `<div class="mpop"><b>${esc(s.name)}</b>
     <small>${esc(catOf(s.cat).name)} · ${esc(s.barangay)}, ${esc(s.town)}</small>
     ${isVerified(s) ? '<small class="mpok">✔ Verified seller</small>' : ''}
-    <a class="btn sm" href="#/store/${s.id}">Open store</a></div>`;
+    <a class="btn sm" href="#/store/${encodeURIComponent(s.id)}">Open store</a></div>`;
 }
 
 function mountMaps() {

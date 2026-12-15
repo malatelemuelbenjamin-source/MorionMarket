@@ -69,7 +69,7 @@ function viewSeller() {
       </div>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
         <span class="badge ${store.paused ? 'pending' : 'live'}">${store.paused ? 'paused' : 'live'}</span>
-        <a class="btn sm line" href="#/store/${store.id}">View public page</a>
+        <a class="btn sm line" href="#/store/${encodeURIComponent(store.id)}">View public page</a>
       </div>
     </div>
 
@@ -88,10 +88,14 @@ function viewSeller() {
 
       <div class="panel">
         <h2>Store settings</h2>
-        <form id="sellerSettings" data-store="${store.id}">
+        <form id="sellerSettings" data-store="${esc(store.id)}">
           <label class="field"><span>Short line buyers see</span><input name="tagline" value="${esc(store.tagline)}" maxlength="120"></label>
           <label class="field"><span>Contact number</span><input name="phone" value="${esc(store.phone || '')}" placeholder="0917 000 0000"></label>
-          <p class="formnote">Buyers see this number in the store page and in the message window.</p>
+          <div class="grid2">
+            <label class="field"><span>Opening time</span><input type="time" name="openTime" value="${esc(normalizeHhmm(store.openTime, '07:00'))}"></label>
+            <label class="field"><span>Closing time</span><input type="time" name="closeTime" value="${esc(normalizeHhmm(store.closeTime, '19:00'))}"></label>
+          </div>
+          <p class="formnote">Philippine time (PHT). Buyers see live Open Now / Closed status on your store card and quick view. Set both to the same time for 24-hour stores.</p>
           <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
           <input type="hidden" name="photo" id="sellerPhoto" value="${esc(store.photo)}">
           <div class="upload-row">
@@ -116,7 +120,7 @@ function viewSeller() {
         <tbody>${jobs.map(d => `<tr>
           <td>${esc(d.buyerName)}</td><td>${esc(d.address)}, ${esc(d.town)}</td>
           <td>${peso(d.total)}</td><td>${esc((state.riders.find(r => normEmail(r.email) === normEmail(d.riderEmail)) || {}).name || '—')}</td>
-          <td><span class="badge ${d.status === 'delivered' ? 'approved' : 'pending'}">${STATUS_LABEL[d.status] || d.status}</span></td>
+          <td><span class="badge ${d.status === 'delivered' ? 'approved' : 'pending'}">${esc(STATUS_LABEL[d.status] || d.status)}</span></td>
         </tr>`).join('')}</tbody></table>`
         : '<p style="color:var(--muted)">No order yet. Share your store page to get the first one.</p>'}
     </div>
@@ -215,8 +219,8 @@ function viewRider() {
       <h2 style="margin:.2em 0">${esc(active.storeName)} → ${esc(active.buyerName)}</h2>
       <p style="color:var(--muted);margin-top:0">${esc(active.address)}, ${esc(active.town)} · fee <b>${peso(active.fee)}</b> · total to collect <b>${peso(active.total)}</b></p>
       <div class="split-actions">
-        <button class="btn" data-ridernext="${active.id}">${active.status === 'accepted' ? 'Mark picked up' : 'Mark delivered'}</button>
-        <button class="btn line" data-contact="${active.storeId}">Contact store</button>
+        <button class="btn" data-ridernext="${esc(active.id)}">${active.status === 'accepted' ? 'Mark picked up' : 'Mark delivered'}</button>
+        <button class="btn line" data-contact="${esc(active.storeId)}">Contact store</button>
       </div>
     </div>` : ''}
 
@@ -335,7 +339,7 @@ function viewDrive() {
       <h2 style="margin:.2em 0">${esc(active.from)} → ${esc(active.to)}</h2>
       <p style="color:var(--muted);margin-top:0">${esc(active.buyerName)} · ${esc(active.phone)} · fare <b>${peso(active.fare)}</b></p>
       <div class="split-actions">
-        <button class="btn" data-ridenext="${active.id}">${active.status === 'accepted' ? 'Start the trip' : 'Finish the trip'}</button>
+        <button class="btn" data-ridenext="${esc(active.id)}">${active.status === 'accepted' ? 'Start the trip' : 'Finish the trip'}</button>
       </div>
     </div>` : ''}
 
@@ -563,6 +567,8 @@ function portalMounted() {
       const fd = new FormData(seller);
       s.tagline = String(fd.get('tagline')).trim() || s.tagline;
       s.phone = String(fd.get('phone') || '').trim();
+      s.openTime = normalizeHhmm(fd.get('openTime'), s.openTime || '07:00');
+      s.closeTime = normalizeHhmm(fd.get('closeTime'), s.closeTime || '19:00');
       s.photo = String(fd.get('photo') || '');
       s.paused = !!fd.get('paused');
       save(); render();

@@ -13,8 +13,14 @@
   }
 
   function stagger() {
-    const blocks = view.querySelectorAll('.panel, .store, .mini, .admin-item, .statbox, .review, .dp-kpi, .dp-pipe-item');
+    const blocks = view.querySelectorAll('.panel, .mini, .admin-item, .statbox, .review, .dp-kpi, .dp-pipe-item');
     blocks.forEach((el, i) => el.style.setProperty('--d', String(Math.min(i, 8))));
+
+    const grids = view.querySelectorAll('.stores, .dp-grid, .dp-seller-grid, .sv-grid, .sv-prov-grid');
+    grids.forEach(grid => {
+      const cards = grid.querySelectorAll(':scope > .store, :scope > .dp-card, :scope > .dp-seller-card, :scope > .sv-card, :scope > .sv-prov-card');
+      cards.forEach((card, i) => card.style.setProperty('--d', String(Math.min(i, 10))));
+    });
   }
 
   enter();

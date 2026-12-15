@@ -134,7 +134,7 @@ function admRequests() {
       ${list.length ? list.map(r => `<div class="admin-item">
         <span class="thumb">${catOf(r.cat).ico}</span>
         <div class="info">
-          <b>${esc(r.store)}</b> <span class="badge ${r.status}">${r.status}</span>
+          <b>${esc(r.store)}</b> <span class="badge ${esc(r.status)}">${esc(r.status)}</span>
           <p>${esc(r.owner)} · ${esc(r.email)} · ${esc(r.phone)}</p>
           <p>${esc(catOf(r.cat).name)} · ${esc(r.barangay)}, ${esc(r.town)} · sent ${esc(r.date)}</p>
           ${r.reason ? `<p>Reason: ${esc(r.reason)}</p>` : ''}
@@ -433,15 +433,20 @@ function storeForm(s) {
         <label class="field"><span>Barangay</span><input name="barangay" value="${esc(s ? s.barangay : '')}" required></label>
       </div>
       <label class="field"><span>Short line</span><input name="tagline" value="${esc(s ? s.tagline : '')}" required></label>
-      <label class="field"><span>Contact number</span><input name="phone" value="${esc(s ? s.phone || '' : '')}" placeholder="0917 000 0000"></label>
+      <div class="grid2">
+        <label class="field"><span>Contact number</span><input name="phone" value="${esc(s ? s.phone || '' : '')}" placeholder="0917 000 0000"></label>
+        <div></div>
+        <label class="field"><span>Opening time (PHT)</span><input type="time" name="openTime" value="${esc(normalizeHhmm(s && s.openTime, '07:00'))}"></label>
+        <label class="field"><span>Closing time (PHT)</span><input type="time" name="closeTime" value="${esc(normalizeHhmm(s && s.closeTime, '19:00'))}"></label>
+      </div>
       <label class="field"><span>Products — one per line, name | price</span>
         <textarea name="products" placeholder="Pork belly (1 kg) | 260">${esc((s && s.products ? s.products : []).map(p => `${p[0]} | ${p[1]}`).join('\n'))}</textarea></label>
       <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
       <input type="hidden" name="photo" id="photoInput" value="${esc(src)}">
       <button type="button" class="btn sm line" id="storePhotoUp" style="margin-bottom:8px">📷 Upload a cover photo</button>
       <div class="photo-grid">
-        ${PHOTOS.map(p => `<button type="button" class="photo ${src === p.src ? 'on' : ''}" data-pick="${p.src}">
-          <img src="${p.src}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
+        ${PHOTOS.map(p => `<button type="button" class="photo ${src === p.src ? 'on' : ''}" data-pick="${esc(p.src)}">
+          <img src="${esc(p.src)}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`).join('')}
         <button type="button" class="photo ${src ? '' : 'on'}" data-pick="">
           <span style="display:grid;place-items:center;height:70px;font-size:26px">🎭</span><span>Emoji cover</span></button>
       </div>
@@ -496,6 +501,8 @@ function openStoreForm(id) {
       barangay: String(fd.get('barangay')).trim(),
       tagline: String(fd.get('tagline')).trim(),
       phone: String(fd.get('phone') || '').trim(),
+      openTime: normalizeHhmm(fd.get('openTime'), '07:00'),
+      closeTime: normalizeHhmm(fd.get('closeTime'), '19:00'),
       photo: String(fd.get('photo') || ''),
       featured: !!fd.get('featured'),
       hidden: !!fd.get('hidden'),
@@ -503,7 +510,7 @@ function openStoreForm(id) {
     };
     if (existing) { Object.assign(existing, data); toast('Store updated.', 'ok'); }
     else {
-      state.stores.push({ id: uid('s'), rating: 4.5, reviews: [], ...data });
+      state.stores.push({ id: uid('s'), rating: 4.5, reviews: [], questions: [], ...data });
       toast('Store added.', 'ok');
     }
     save(); closeModal(); paintAdmin(); renderHeader();
@@ -560,7 +567,8 @@ function approveRequest(id) {
     state.stores.push({
       id: uid('s'), name: r.store, cat: r.cat, town: r.town, barangay: r.barangay,
       tagline: r.tagline, phone: r.phone || '', photo: '', featured: false, hidden: false, paused: false,
-      rating: 5, ownerEmail: r.email, products: [], reviews: []
+      openTime: '07:00', closeTime: '19:00',
+      rating: 5, ownerEmail: r.email, products: [], reviews: [], questions: []
     });
   } else if (r.phone) {
     const store = state.stores.find(s => s.name.toLowerCase() === r.store.toLowerCase());
@@ -669,7 +677,13 @@ document.addEventListener('click', e => {
     }, 'Remove');
   } else if (act === 'delreview') {
     const s = state.stores.find(x => x.id === btn.dataset.store);
-    if (s) { s.reviews.splice(Number(btn.dataset.i), 1); save(); paintAdmin(); }
+    if (s) {
+      openConfirmModal('Remove review?', 'Remove this customer review from the store?', () => {
+        s.reviews.splice(Number(btn.dataset.i), 1);
+        save(); paintAdmin();
+        toast('Review removed.');
+      }, 'Remove');
+    }
   } else if (act === 'approveapp') {
     const list = btn.dataset.kind === 'rider' ? state.riders : state.drivers;
     const rec = list.find(r => normEmail(r.email) === normEmail(btn.dataset.email));

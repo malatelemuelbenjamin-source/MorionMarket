@@ -1,5 +1,5 @@
 // MorionMarket Service Worker — network-first shell updates with offline fallback, without touching live API or APK downloads.
-const CACHE_NAME = 'mm-shell-v7';
+const CACHE_NAME = 'mm-shell-v12';
 
 const SHELL_URLS = [
   '/',
@@ -10,30 +10,30 @@ const SHELL_URLS = [
   '/icons/pwa-512x512.png',
   '/icons/pwa-maskable-512x512.png',
   '/icons/apple-touch-icon.png',
-  '/styles.css?v=7',
+  '/styles.css?v=10',
   '/trust.css?v=1',
   '/shop.css?v=3',
-  '/design.css?v=4',
+  '/design.css?v=7',
   '/phone.css?v=1',
-  '/digital.css?v=5',
-  '/services.css?v=3',
+  '/digital.css?v=8',
+  '/services.css?v=5',
   '/jobs.css?v=1',
   '/config.js?v=1',
-  '/data.js?v=15',
-  '/db.js?v=15',
+  '/data.js?v=17',
+  '/db.js?v=16',
   '/verify.js?v=9',
-  '/maps.js?v=1',
-  '/products.js?v=5',
-  '/digital.js?v=9',
-  '/services.js?v=10',
-  '/jobs.js?v=8',
-  '/jobs-admin.js?v=9',
-  '/app.js?v=25',
-  '/portals.js?v=10',
-  '/admin.js?v=19',
+  '/maps.js?v=2',
+  '/products.js?v=6',
+  '/digital.js?v=10',
+  '/services.js?v=11',
+  '/jobs.js?v=9',
+  '/jobs-admin.js?v=10',
+  '/app.js?v=28',
+  '/portals.js?v=12',
+  '/admin.js?v=21',
   '/phone.js?v=1',
-  '/motion.js?v=4',
-  '/pwa.js?v=4'
+  '/motion.js?v=5',
+  '/pwa.js?v=5'
 ];
 
 self.addEventListener('install', event => {

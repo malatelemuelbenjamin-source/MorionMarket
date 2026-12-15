@@ -2548,26 +2548,31 @@ window.MMJobs = (function () {
     const sub2 = parts[2] || '';
     const sp = params instanceof URLSearchParams ? params : new URLSearchParams(params || '');
 
+    const decSeg = v => {
+      const s = String(v == null ? '' : v);
+      try { return decodeURIComponent(s); } catch (e) { return s; }
+    };
+
     queueMicrotask(() => {
       const root = document.getElementById('jbRoot');
       if (!root || seq !== routeRenderSeq) return;
       if (!sub1) return mountHome(root, seq, sp);
       if (sub1 === 'browse' || sub1 === 'search') return mountBrowseJobs(root, seq, sp);
-      if ((sub1 === 'item' || sub1 === 'view') && sub2) return mountJobDetail(root, seq, decodeURIComponent(sub2));
+      if ((sub1 === 'item' || sub1 === 'view') && sub2) return mountJobDetail(root, seq, decSeg(sub2));
       if (sub1 === 'employer') {
         const low2 = sub2.toLowerCase();
         if (!sub2 || ['overview', 'new', 'posts', 'applicants', 'profile', 'credits'].includes(low2)) {
           return mountEmployer(root, seq, low2 || 'overview', sp);
         }
-        return mountPublicEmployer(root, seq, decodeURIComponent(sub2));
+        return mountPublicEmployer(root, seq, decSeg(sub2));
       }
       if (sub1 === 'seeker') {
         return mountSeeker(root, seq, (sub2 || 'overview').toLowerCase(), sp);
       }
-      if (sub1 === 'application' && sub2) return mountApplicationDetail(root, seq, decodeURIComponent(sub2));
+      if (sub1 === 'application' && sub2) return mountApplicationDetail(root, seq, decSeg(sub2));
       if (sub1 === 'ads') return mountBrowseAds(root, seq, sp);
       if (sub1 === 'post-ad') return mountPostAd(root, seq, sp);
-      if (sub1 === 'ad' && sub2) return mountAdDetail(root, seq, decodeURIComponent(sub2));
+      if (sub1 === 'ad' && sub2) return mountAdDetail(root, seq, decSeg(sub2));
       if (sub1 === 'my-ads') return mountMyAds(root, seq);
       return mountHome(root, seq, sp);
     });

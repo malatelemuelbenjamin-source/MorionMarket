@@ -1993,7 +1993,12 @@ const MMDigital = (function () {
   function attachSellerApplyForm() {
     $('#dpSellerApplyForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      const fd = new FormData(e.target);
+      const form = e.target;
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn && btn.disabled) return;
+      const prevTxt = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Submitting…'; }
+      const fd = new FormData(form);
       try {
         const body = {
           fullName: String(fd.get('fullName')),
@@ -2012,7 +2017,10 @@ const MMDigital = (function () {
         await api('/api/digital/seller/apply', { method: 'POST', body });
         toast('Seller application submitted! Admin will review it shortly.', 'ok');
         mountSellerDashboard();
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = prevTxt; }
+        toast(err.message, 'bad');
+      }
     });
   }
 
@@ -2409,13 +2417,21 @@ const MMDigital = (function () {
         el.textContent = f ? `${f.name} (${formatBytesClient(f.size)})` : 'No file chosen';
       });
 
-      $$('[data-submit-mode]', addForm).forEach(btn => btn.addEventListener('click', () => { submitMode = btn.dataset.submitMode; }));
+      let addBusy = false;
+      $$('[data-submit-mode]', addForm).forEach(btn => btn.addEventListener('click', () => { if (!addBusy) submitMode = btn.dataset.submitMode; }));
       addForm.addEventListener('submit', async e => {
         e.preventDefault();
+        if (addBusy) return;
         const fd = new FormData(addForm);
         const thumbFile = $('#dpProdThumb')?.files?.[0];
         const mainFile = $('#dpProdFile')?.files?.[0];
         if (!thumbFile || !mainFile) { toast('Thumbnail and downloadable file are required.', 'bad'); return; }
+        addBusy = true;
+        const modeBtns = $$('[data-submit-mode]', addForm);
+        const savedLabels = modeBtns.map(b => b.textContent);
+        modeBtns.forEach(b => { b.disabled = true; });
+        const activeBtn = modeBtns.find(b => b.dataset.submitMode === submitMode);
+        if (activeBtn) activeBtn.textContent = submitMode === 'submit' ? 'Publishing…' : 'Saving…';
         try {
           const previewImages = await getMockupPayload();
           const res = await api('/api/digital/seller/products', {
@@ -2445,7 +2461,14 @@ const MMDigital = (function () {
           }
           sellerTab = 'status';
           go('#/digital/seller/status');
-        } catch (err) { toast(err.message, 'bad'); }
+        } catch (err) {
+          toast(err.message, 'bad');
+        } finally {
+          addBusy = false;
+          modeBtns.forEach((b, i) => {
+            if (b.isConnected) { b.disabled = false; b.textContent = savedLabels[i]; }
+          });
+        }
       });
     }
 
@@ -2458,7 +2481,12 @@ const MMDigital = (function () {
     }));
     $('#dpSellerProfileForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      const fd = new FormData(e.target);
+      const form = e.target;
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn && btn.disabled) return;
+      const prevTxt = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      const fd = new FormData(form);
       try {
         const payload = {
           storeName: String(fd.get('storeName')),
@@ -2473,7 +2501,10 @@ const MMDigital = (function () {
         await api('/api/digital/seller/profile', { method: 'PATCH', body: payload });
         toast('Store profile updated.', 'ok');
         mountSellerDashboard('profile');
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = prevTxt; }
+        toast(err.message, 'bad');
+      }
     });
     $('#dpSellerReadAll')?.addEventListener('click', async () => {
       await api('/api/digital/notifications/read', { method: 'POST', body: {} });
@@ -2564,7 +2595,12 @@ const MMDigital = (function () {
     $('#dpEditCancel')?.addEventListener('click', closeModal);
     $('#dpEditProdForm')?.addEventListener('submit', async e => {
       e.preventDefault();
-      const fd = new FormData(e.target);
+      const form = e.target;
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn && btn.disabled) return;
+      const prevTxt = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      const fd = new FormData(form);
       try {
         const nextPreviews = [];
         for (const it of editItems.slice(0, 8)) {
@@ -2588,7 +2624,10 @@ const MMDigital = (function () {
         closeModal();
         toast('Product updated.', 'ok');
         mountSellerDashboard();
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = prevTxt; }
+        toast(err.message, 'bad');
+      }
     });
   }
 

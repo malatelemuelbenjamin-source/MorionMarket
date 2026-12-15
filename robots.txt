@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 Disallow: /api/
 
-Sitemap: https://ais-pre-omwkjobikbhm7jrujvv5lz-981582999054.asia-southeast1.run.app/sitemap.xml
+Sitemap: https://ais-pre-7x6vu2mflmlsfaeihg22c7-268239919586.asia-northeast1.run.app/sitemap.xml

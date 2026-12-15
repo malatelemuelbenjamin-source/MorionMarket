@@ -12,7 +12,7 @@
   let buildLogs = [];
   let buildBusy = false;
 
-  const DEFAULT_SHARED_URL = 'https://ais-pre-omwkjobikbhm7jrujvv5lz-981582999054.asia-southeast1.run.app';
+  const DEFAULT_SHARED_URL = 'https://ais-pre-7x6vu2mflmlsfaeihg22c7-268239919586.asia-northeast1.run.app';
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 
   function isStandalone() {
