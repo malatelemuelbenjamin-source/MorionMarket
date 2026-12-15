@@ -481,6 +481,34 @@ function clientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+function forwardedClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) return fwd.split(',')[0].trim();
+  return '';
+}
+
+// Live requests carry the client IP in x-forwarded-for, so auth attempts are limited per IP.
+// A local reverse proxy such as the preview proxy sends no such header, and every visitor
+// then shares one socket IP. For those requests, limit auth attempts per account instead.
+function localAuthKey(scope, account) {
+  const who = String(account || '').trim().toLowerCase().slice(0, 160) || 'unknown';
+  return 'auth_local:' + scope + ':' + who;
+}
+
+// Reads the email claim from a Supabase access token only to pick a rate-limit bucket.
+// The token signature is still verified later by verifySupabaseJwt.
+function jwtEmailHint(token) {
+  try {
+    const part = String(token || '').split('.')[1];
+    if (!part) return '';
+    const json = Buffer.from(part.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+    const payload = JSON.parse(json);
+    return typeof payload.email === 'string' ? normEmail(payload.email) : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 /* ---------- request body & cookie parsing ---------- */
 function readJsonBody(req, maxBytes = 38 * 1024 * 1024) {
   // Support serverless runtimes that pre-parse req.body before invoking the handler.
@@ -1243,8 +1271,10 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/digital/auth/supabase-exchange') {
-      if (!checkRateLimit('auth:' + ip, 30, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
+      const fwdIp = forwardedClientIp(req);
+      if (fwdIp && !checkRateLimit('auth:' + fwdIp, 30, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
       const body = await readJsonBody(req, 64 * 1024);
+      if (!fwdIp && !checkRateLimit(localAuthKey('exchange', jwtEmailHint(body.accessToken)), 30, 60000)) return sendJson(res, 429, { error: 'Too many requests.' });
       const verified = await verifySupabaseJwt(body.accessToken);
       if (!verified) return sendJson(res, 401, { error: 'Could not verify Supabase session.' });
       const token = signToken({ email: verified.email, name: verified.name, authMode: 'supabase' }, SESSION_SECRET, 7 * 86400 * 1000);
@@ -1256,11 +1286,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/digital/auth/claim-admin') {
-      if (!checkRateLimit('auth:' + ip, 15, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
+      const fwdIp = forwardedClientIp(req);
+      if (fwdIp && !checkRateLimit('auth:' + fwdIp, 15, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       if (adminHasCredential()) {
         return sendJson(res, 409, { error: 'Admin password is already configured.' });
       }
       const body = await readJsonBody(req, 16 * 1024);
+      if (!fwdIp && !checkRateLimit(localAuthKey('claim', 'admin'), 15, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const password = String(body.password || '');
       if (password.length < 4) return sendJson(res, 400, { error: 'Admin password must be at least 4 characters.' });
       const { salt, hash } = hashPassword(password);
@@ -1277,9 +1309,11 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/digital/auth/register') {
-      if (!checkRateLimit('auth:' + ip, 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
+      const fwdIp = forwardedClientIp(req);
+      if (fwdIp && !checkRateLimit('auth:' + fwdIp, 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const body = await readJsonBody(req, 32 * 1024);
       const email = normEmail(body.email);
+      if (!fwdIp && !checkRateLimit(localAuthKey('register', email), 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const password = String(body.password || '');
       const name = sanitizeStr(body.name || email.split('@')[0], 120);
       if (!email || !email.includes('@') || password.length < 4) {
@@ -1298,11 +1332,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     }
 
     if (method === 'POST' && urlPath === '/api/digital/auth/login') {
-      if (!checkRateLimit('auth:' + ip, 25, 60000)) return sendJson(res, 429, { error: 'Too many login attempts.' });
+      const fwdIp = forwardedClientIp(req);
+      if (fwdIp && !checkRateLimit('auth:' + fwdIp, 25, 60000)) return sendJson(res, 429, { error: 'Too many login attempts.' });
       const body = await readJsonBody(req, 32 * 1024);
       const email = normEmail(body.email);
       const password = String(body.password || '');
       const name = sanitizeStr(body.name || '', 120);
+      if (!fwdIp && !checkRateLimit(localAuthKey('login', email), 25, 60000)) return sendJson(res, 429, { error: 'Too many login attempts.' });
       if (!email || !password) return sendJson(res, 400, { error: 'Email and password are required.' });
 
       if (isAdminEmail(email)) {
