@@ -260,8 +260,31 @@ window.MMJobs = (function () {
     return headers;
   }
 
+  // True when this browser holds a real server session or Supabase session.
+  // Guests get false, so protected pages show the sign-in gate with no 401 call.
+  async function hasAuthSession() {
+    const dig = getDigital();
+    const known = () => !!(
+      (dig && typeof dig.getUser === 'function' && dig.getUser())
+      || (dig && typeof dig.getToken === 'function' && dig.getToken())
+      || readStoredSessionTok()
+    );
+    if (known()) return true;
+    if (dig && typeof dig.syncSession === 'function') {
+      try { await dig.syncSession(); } catch (e) { /* allow graceful fallback */ }
+      if (known()) return true;
+    }
+    if (await getSupabaseJwt(false)) return true;
+    return false;
+  }
+
   async function api(endpoint, opts) {
     const options = opts || {};
+    if (options.requireAuth && !(await hasAuthSession())) {
+      const err = new Error('Please sign in to continue.');
+      err.status = 401;
+      throw err;
+    }
     const doFetch = async forceSync => {
       const dig = getDigital();
       if (forceSync && dig && typeof dig.syncSession === 'function') {

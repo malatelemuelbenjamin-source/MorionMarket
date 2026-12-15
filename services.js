@@ -1660,6 +1660,11 @@ const MMServices = (function () {
     if (!host) return;
     await ensureSessionReady();
     if (!isActiveRoute(routeSeq)) return;
+    if (!hasActiveClientAuth()) {
+      host.innerHTML = signInBridgeCard('My Service Inquiries & Quotes', 'Sign in to view inquiries and quotation requests you sent to verified local service providers.');
+      wireBridgeButton();
+      return;
+    }
     try {
       const data = await api('/api/services/my');
       if (!isActiveRoute(routeSeq)) return;
@@ -1724,6 +1729,11 @@ const MMServices = (function () {
     if (sub && PROVIDER_SUBVIEWS.has(sub)) providerTab = sub;
     await ensureSessionReady();
     if (!isActiveRoute(routeSeq)) return;
+    if (!hasActiveClientAuth()) {
+      host.innerHTML = signInBridgeCard('Service Provider Registration & Dashboard', 'Sign in once to manage your verified service listings.');
+      wireBridgeButton();
+      return;
+    }
     try {
       providerDash = await api('/api/services/provider/dashboard');
       if (!isActiveRoute(routeSeq)) return;

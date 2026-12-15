@@ -1719,6 +1719,11 @@ const MMDigital = (function () {
 
     await syncSession();
     if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
+    if (!sessionUser) {
+      host.innerHTML = sessionBridgePrompt('Digital Seller Studio', 'Sign in to register as a verified digital creator or manage your digital products and listing credits.');
+      attachBridgeHandlers();
+      return;
+    }
     try {
       const data = await api('/api/digital/seller/dashboard');
       if (seq != null && (seq !== routeSeq || !$('#dpPage'))) return;
