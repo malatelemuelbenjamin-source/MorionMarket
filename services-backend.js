@@ -24,7 +24,6 @@ const {
   readJsonBody,
   sendJson,
   verifyMutationOrigin,
-  getSessionUser,
   resolveSessionUser,
   decodeBase64Payload,
   validateSafeBuffer,

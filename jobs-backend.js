@@ -839,7 +839,7 @@ function enrichedCategories(group) {
     .map(c => ({ ...c, listingCount: counts.get(c.id) || 0 }));
 }
 
-function validateJobPayload(body, isDraft, isAdminDirect) {
+function validateJobPayload(body, isDraft, isAdminDirect, fallbackEmail) {
   const title = sanitizeStr(body.title, 120);
   const rawCompany = sanitizeStr(body.companyName, 120);
   const companyName = rawCompany || (isAdminDirect ? 'MorionMarket Official' : '');
@@ -869,7 +869,7 @@ function validateJobPayload(body, isDraft, isAdminDirect) {
   const fallbackDeadline = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
   const rawDeadline = sanitizeStr(body.deadline, 20);
   const deadline = rawDeadline || (isAdminDirect ? fallbackDeadline : '');
-  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? ADMIN_EMAIL : '');
+  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? (fallbackEmail || ADMIN_EMAIL) : '');
   const instructions = sanitizeStr(body.instructions, 1200)
     || (isAdminDirect ? 'Click Apply Now on MorionMarket or reach out through the listed contact details.' : '');
   const urgent = !!body.urgent;
@@ -911,12 +911,12 @@ function validateJobPayload(body, isDraft, isAdminDirect) {
   };
 }
 
-function validateAdPayload(body, isDraft, isAdminDirect) {
+function validateAdPayload(body, isDraft, isAdminDirect, fallbackEmail) {
   const title = sanitizeStr(body.title, 120);
   const categoryId = sanitizeStr(body.categoryId, 80);
   const description = sanitizeStr(body.description, 3500);
   const businessName = sanitizeStr(body.businessName, 120) || (isAdminDirect ? 'MorionMarket Official' : '');
-  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? ADMIN_EMAIL : '');
+  const contactInfo = sanitizeStr(body.contactInfo, 220) || (isAdminDirect ? (fallbackEmail || ADMIN_EMAIL) : '');
   const province = sanitizeStr(body.province || DEFAULT_PROVINCE, 80) || DEFAULT_PROVINCE;
   const municipality = sanitizeStr(body.municipality, 80) || (isAdminDirect ? 'Boac' : '');
   const barangay = sanitizeStr(body.barangay, 80);
@@ -1646,7 +1646,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
       const body = await readJsonBody(req, 8 * 1024 * 1024);
       const isDraft = body.mode === 'draft';
-      const fields = validateJobPayload(body, isDraft, !!user.isAdmin);
+      const fields = validateJobPayload(body, isDraft, !!user.isAdmin, user.email);
 
       // Idempotency protection: prevent duplicate job posts or duplicate ₱10 fees on double-submit/refresh.
       if (!body.id && fields.submissionKey) {
@@ -1894,7 +1894,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       if (emp && emp.suspended && !user.isAdmin) return sendJson(res, 403, { error: 'Your account is currently suspended from posting.' });
       const body = await readJsonBody(req, 18 * 1024 * 1024);
       const isDraft = body.mode === 'draft';
-      const fields = validateAdPayload(body, isDraft, !!user.isAdmin);
+      const fields = validateAdPayload(body, isDraft, !!user.isAdmin, user.email);
 
       if (!body.id && fields.submissionKey) {
         const dup = jdb.ads.find(a => normEmail(a.ownerEmail) === user.email && a.submissionKey === fields.submissionKey);

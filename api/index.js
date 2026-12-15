@@ -37,9 +37,14 @@ function resolveRequestUrl(req, forcedPrefix) {
     return { blocked: true };
   }
 
+  const mmRoute = urlObj.searchParams.get('__mm_route');
   const prefix = forcedPrefix || urlObj.searchParams.get('__mm_prefix');
   let urlPath;
-  if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs' || prefix === 'app') {
+  if (mmRoute === 'apk') {
+    urlPath = '/downloads/morionmarket.apk';
+  } else if (mmRoute === 'assetlinks') {
+    urlPath = '/.well-known/assetlinks.json';
+  } else if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs' || prefix === 'app') {
     const fromRewrite = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
     const fromQuery = req.query && req.query.path
       ? (Array.isArray(req.query.path) ? req.query.path : [req.query.path]).filter(Boolean)
@@ -60,6 +65,7 @@ function resolveRequestUrl(req, forcedPrefix) {
   } else {
     urlPath = safeDecode(urlObj.pathname);
   }
+  urlObj.searchParams.delete('__mm_route');
   urlObj.searchParams.delete('__mm_block');
 
   if (urlPath.length > 1) urlPath = urlPath.replace(/\/+$/, '');

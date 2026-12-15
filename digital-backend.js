@@ -1696,7 +1696,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const orders = db.orders.filter(o => o.sellerId === seller.id);
       const reviews = db.reviews.filter(r => r.sellerId === seller.id).map(sanitizeReview);
       const ratingBreakdown = computeRatingBreakdown(reviews);
-      const notifications = db.notifications.filter(n => n.recipientEmail === seller.email);
+      const notifications = db.notifications.filter(n => n.recipientEmail === seller.email || (user.isAdmin && (n.audience === 'admin' || isAdminEmail(n.recipientEmail))));
       const totalRevenue = orders.filter(o => o.status === 'completed').reduce((a, o) => a + (Number(o.amount) || 0), 0);
       const totalDownloads = products.reduce((a, p) => a + (p.downloads || 0), 0);
       return sendJson(res, 200, {
@@ -1741,7 +1741,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       }));
       const creditTransactions = db.creditTransactions.filter(t => t.sellerId === seller.id).slice(0, 40);
       const creditRequests = db.creditRequests.filter(r => r.sellerId === seller.id).slice(0, 20);
-      const notifications = db.notifications.filter(n => n.recipientEmail === seller.email);
+      const notifications = db.notifications.filter(n => n.recipientEmail === seller.email || (user.isAdmin && (n.audience === 'admin' || isAdminEmail(n.recipientEmail))));
       const pendingOrders = db.orders.filter(o => o.sellerId === seller.id && o.status === 'pending_confirmation').length;
       return sendJson(res, 200, {
         serverTime: nowIso(),

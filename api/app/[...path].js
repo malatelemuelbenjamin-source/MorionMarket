@@ -1,5 +1,8 @@
 const apiHandler = require('../index');
 
-module.exports = function appCatchAllHandler(req, res) {
+function appCatchAllHandler(req, res) {
   return apiHandler(req, res, 'app');
-};
+}
+
+appCatchAllHandler.config = apiHandler.config;
+module.exports = appCatchAllHandler;

@@ -601,10 +601,10 @@ async function handleAppApi(req, res, urlPath, urlObj) {
         const body = await shared.readJsonBody(req, MAX_UPLOAD_JSON_BYTES);
         const rawB64 = body.fileBase64 || body.apkData || '';
         const decoded = shared.decodeBase64Payload(rawB64);
-        if (!decoded || !decoded.buffer) {
+        if (!decoded || !decoded.buf || !decoded.buf.length) {
           return shared.sendJson(res, 400, { error: 'Missing APK file payload.' });
         }
-        apkBuf = decoded.buffer;
+        apkBuf = decoded.buf;
         version = shared.sanitizeStr(body.version || '1.0.0', 40) || '1.0.0';
         notes = shared.sanitizeStr(body.notes || '', 300);
         fileName = shared.sanitizeStr(body.fileName || 'MorionMarket.apk', 80) || 'MorionMarket.apk';

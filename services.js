@@ -137,7 +137,7 @@ const MMServices = (function () {
       const t = MMDigital.getToken();
       if (t) return t;
     }
-    try { return sessionStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
+    try { return sessionStorage.getItem('mm_dig_sess_tok') || localStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
   }
 
   function hasActiveClientAuth() {
@@ -432,6 +432,24 @@ const MMServices = (function () {
 
   function signInBridgeCard(heading, desc) {
     const localU = typeof currentUser === 'function' ? currentUser() : null;
+    if (localU && typeof isAdmin === 'function' && isAdmin()) {
+      return `<section class="wrap sv-wrap">
+        <div class="panel" style="max-width:480px;margin:12px auto">
+          <h2 style="margin:0 0 6px">${esc(heading)}</h2>
+          <p style="color:var(--muted);margin:0 0 12px">Recognized administrator: <b>${esc(localU.email)}</b>. Enter your admin password once to unlock Verified Services.</p>
+          <form id="svAdminQuickUnlock">
+            <div class="sv-field" style="margin-bottom:12px">
+              <label for="svAdminQuickPass">Admin Password</label>
+              <input id="svAdminQuickPass" type="password" minlength="4" required placeholder="Enter admin password" autocomplete="current-password">
+            </div>
+            <div class="split-actions">
+              <button class="btn" type="submit" id="svAdminQuickBtn">Unlock Verified Services</button>
+              <a class="btn line" href="#/services">Back to Services</a>
+            </div>
+          </form>
+        </div>
+      </section>`;
+    }
     if (localU) {
       return `<section class="wrap sv-wrap">
         <div class="panel" style="max-width:540px;margin:12px auto">
@@ -457,6 +475,29 @@ const MMServices = (function () {
   }
 
   function wireBridgeButton() {
+    const qf = document.getElementById('svAdminQuickUnlock');
+    if (qf) {
+      qf.addEventListener('submit', async ev => {
+        ev.preventDefault();
+        const localU = typeof currentUser === 'function' ? currentUser() : null;
+        const pass = document.getElementById('svAdminQuickPass')?.value || '';
+        const qbtn = document.getElementById('svAdminQuickBtn');
+        if (!localU || !pass) return;
+        if (qbtn) { qbtn.disabled = true; qbtn.textContent = 'Unlocking…'; }
+        const dig = typeof MMDigital === 'object' ? MMDigital : (window.MMDigital || null);
+        const res = dig && typeof dig.onAuthSuccess === 'function'
+          ? await dig.onAuthSuccess('in', localU.email, pass, localU.name || 'Lemuel Benjamin Malate')
+          : { ok: false, error: 'Auth service unavailable.' };
+        if (res && res.ok) {
+          toast('Admin access unlocked across all portals.', 'ok');
+          if (document.getElementById('svAdminRoot')) mountAdminServices();
+          else if (typeof render === 'function') render();
+        } else {
+          if (qbtn) { qbtn.disabled = false; qbtn.textContent = 'Unlock Verified Services'; }
+          toast((res && res.error) || 'Incorrect admin password.', 'bad');
+        }
+      });
+    }
     const btn = document.getElementById('svBridgeSignin');
     if (btn) btn.addEventListener('click', () => {
       if (typeof openAuth === 'function') openAuth('in', 'Sign in to continue to Verified Services Portal.');
@@ -967,7 +1008,7 @@ const MMServices = (function () {
           return;
         }
         if (e.target.id === 'svRetryHome') {
-          mountHome();
+          mountHome(null, routeRenderSeq);
         }
       });
     }
@@ -1367,7 +1408,7 @@ const MMServices = (function () {
               }
             });
             toast('Review published!', 'ok');
-            mountServiceDetail(id);
+            mountServiceDetail(id, routeRenderSeq);
           } catch (err) {
             if (err.status === 401 && typeof openAuth === 'function') { openAuth('in', 'Sign in to leave a review.'); return; }
             toast(err.message, 'bad');
@@ -1845,7 +1886,7 @@ const MMServices = (function () {
         });
         toast('Application submitted for free admin verification!', 'ok');
         if (typeof MMDigital === 'object') MMDigital.refreshNotificationCount();
-        mountProviderDashboard('overview');
+        mountProviderDashboard('overview', routeRenderSeq);
       } catch (err) {
         toast(err.message, 'bad');
         btn.disabled = false;
@@ -2060,7 +2101,7 @@ const MMServices = (function () {
           method: 'PATCH', body: { action: 'submit' }
         });
         toast(res.service && res.service.status === 'published' ? 'Service published live immediately!' : 'Submitted for admin approval!', 'ok');
-        mountProviderDashboard('approvals');
+        mountProviderDashboard('approvals', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     }));
     body.querySelectorAll('[data-sv-arch]').forEach(b => b.addEventListener('click', async () => {
@@ -2071,7 +2112,7 @@ const MMServices = (function () {
           method: 'PATCH', body: { action: 'archive' }
         });
         toast('Service archived.', 'ok');
-        mountProviderDashboard('services');
+        mountProviderDashboard('services', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     }));
   }
@@ -2213,7 +2254,7 @@ const MMServices = (function () {
         editingServiceId = null;
         const publishedLive = !!(res && res.service && res.service.status === 'published');
         toast(submitForReview ? (publishedLive ? 'Service published live immediately!' : 'Service submitted for admin approval!') : 'Service saved!', 'ok');
-        mountProviderDashboard(submitForReview && !publishedLive ? 'approvals' : 'services');
+        mountProviderDashboard(submitForReview && !publishedLive ? 'approvals' : 'services', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     };
 
@@ -2365,7 +2406,12 @@ const MMServices = (function () {
       const f = e.target.files?.[0];
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
-      pendingPhoto = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      try {
+        pendingPhoto = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      } catch (err) {
+        toast(err.message || 'Could not read image.', 'bad');
+        e.target.value = '';
+      }
     });
     document.getElementById('svPortForm').addEventListener('submit', async e => {
       e.preventDefault();
@@ -2382,14 +2428,14 @@ const MMServices = (function () {
           }
         });
         toast('Portfolio project added!', 'ok');
-        mountProviderDashboard('portfolio');
+        mountProviderDashboard('portfolio', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     });
     body.querySelectorAll('[data-del-port]').forEach(b => b.addEventListener('click', async () => {
       try {
         await api('/api/services/provider/portfolio/' + encodeURIComponent(b.dataset.delPort), { method: 'DELETE' });
         toast('Portfolio item removed.', 'ok');
-        mountProviderDashboard('portfolio');
+        mountProviderDashboard('portfolio', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     }));
   }
@@ -2424,7 +2470,7 @@ const MMServices = (function () {
           method: 'POST', body: { reply: msg, status: 'replied' }
         });
         toast('Reply sent!', 'ok');
-        mountProviderDashboard('inquiries');
+        mountProviderDashboard('inquiries', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     }));
     body.querySelectorAll('[data-close-inq]').forEach(b => b.addEventListener('click', async () => {
@@ -2433,7 +2479,7 @@ const MMServices = (function () {
           method: 'POST', body: { status: 'closed' }
         });
         toast('Inquiry marked closed.', 'ok');
-        mountProviderDashboard('inquiries');
+        mountProviderDashboard('inquiries', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     }));
   }
@@ -2497,7 +2543,7 @@ const MMServices = (function () {
           });
           closeModal();
           toast('Quotation updated and customer notified.', 'ok');
-          mountProviderDashboard('quotes');
+          mountProviderDashboard('quotes', routeRenderSeq);
         } catch (err) { toast(err.message, 'bad'); }
       });
     }));
@@ -2570,11 +2616,25 @@ const MMServices = (function () {
     bindPrivateDocButtons(body);
     document.getElementById('svPELogo').addEventListener('change', async e => {
       const f = e.target.files?.[0];
-      if (f) logoUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      if (!f) return;
+      if (f.size > 5 * 1024 * 1024) { toast('Logo image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
+      try {
+        logoUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      } catch (err) {
+        toast(err.message || 'Could not read logo image.', 'bad');
+        e.target.value = '';
+      }
     });
     document.getElementById('svPEBanner').addEventListener('change', async e => {
       const f = e.target.files?.[0];
-      if (f) bannerUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      if (!f) return;
+      if (f.size > 5 * 1024 * 1024) { toast('Banner image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
+      try {
+        bannerUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+      } catch (err) {
+        toast(err.message || 'Could not read banner image.', 'bad');
+        e.target.value = '';
+      }
     });
     document.getElementById('svProfEditForm').addEventListener('submit', async e => {
       e.preventDefault();
@@ -2599,7 +2659,7 @@ const MMServices = (function () {
           }
         });
         toast('Business profile saved!', 'ok');
-        mountProviderDashboard('profile');
+        mountProviderDashboard('profile', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
     });
   }

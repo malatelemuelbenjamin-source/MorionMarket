@@ -268,6 +268,8 @@ window.MMDB = (function () {
       })));
       if (storeIds.length) {
         await client.from('stores').delete().not('id', 'in', idList(storeIds));
+      } else if (admin) {
+        await client.from('stores').delete().neq('id', '__none__');
       }
 
       if (storeIds.length) {
@@ -296,6 +298,8 @@ window.MMDB = (function () {
       })));
       if (s.requests.length) {
         await client.from('store_requests').delete().not('id', 'in', idList(s.requests.map(r => r.id)));
+      } else if (admin) {
+        await client.from('store_requests').delete().neq('id', '__none__');
       }
 
       await client.from('riders').upsert(s.riders.map(r => ({
@@ -355,6 +359,8 @@ window.MMDB = (function () {
       })));
       if (s.deliveries.length) {
         await client.from('deliveries').delete().not('id', 'in', idList(s.deliveries.map(d => d.id)));
+      } else if (admin) {
+        await client.from('deliveries').delete().neq('id', '__none__');
       }
 
       await client.from('rides').upsert(s.rides.map(r => ({
@@ -364,6 +370,8 @@ window.MMDB = (function () {
       })));
       if (s.rides.length) {
         await client.from('rides').delete().not('id', 'in', idList(s.rides.map(r => r.id)));
+      } else if (admin) {
+        await client.from('rides').delete().neq('id', '__none__');
       }
 
       if (me) {

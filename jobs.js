@@ -177,7 +177,7 @@ window.MMJobs = (function () {
   }
 
   function readStoredSessionTok() {
-    try { return sessionStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
+    try { return sessionStorage.getItem('mm_dig_sess_tok') || localStorage.getItem('mm_dig_sess_tok') || ''; } catch (e) { return ''; }
   }
 
   function readStoredSupabaseJwt() {
@@ -491,7 +491,10 @@ window.MMJobs = (function () {
           btn.textContent = out.saved ? '♥ Saved' : '♡ Save';
           say(out.saved ? 'Job saved to your dashboard.' : 'Removed from saved jobs.');
         } catch (err) {
-          if (err.status === 401 && typeof openAuth === 'function') openAuth();
+          if (err.status === 401 && typeof openAuth === 'function') {
+            openAuth('in', 'Sign in to save job listings.');
+            return;
+          }
           say(err.message);
         }
       });
@@ -543,7 +546,11 @@ window.MMJobs = (function () {
         closeModal();
         say('Report submitted. Thank you for helping keep MorionMarket safe.');
       } catch (err) {
-        if (err.status === 401 && typeof openAuth === 'function') openAuth();
+        if (err.status === 401 && typeof openAuth === 'function') {
+          closeModal();
+          openAuth('in', 'Sign in to submit a report.');
+          return;
+        }
         say(err.message);
       }
     });
@@ -1035,8 +1042,9 @@ window.MMJobs = (function () {
     root.querySelector('#jbOpenApply')?.addEventListener('click', () => {
       const u = typeof currentUser === 'function' ? currentUser() : null;
       if (!u) {
-        if (typeof openAuth === 'function') openAuth();
-        return say('Please sign in first to submit your application.');
+        if (typeof openAuth === 'function') openAuth('in', 'Please sign in first to submit your application.');
+        else say('Please sign in first to submit your application.');
+        return;
       }
       openModal(`
         <h2 style="margin-top:0">Apply: ${safeEsc(job.title)}</h2>
@@ -1189,7 +1197,7 @@ window.MMJobs = (function () {
     if (seq !== routeRenderSeq) return;
 
     const ownerAdmin = !!(data.user && data.user.isAdmin) || (typeof isAdmin === 'function' && isAdmin());
-    const section = (!data.employer && sub !== 'profile' && sub !== 'credits' && !(ownerAdmin && (sub === 'new' || sub === 'posts'))) ? 'profile' : (sub || 'overview');
+    const section = (!data.employer && sub !== 'profile' && sub !== 'credits' && !ownerAdmin) ? 'profile' : (sub || 'overview');
     const fee = Number(data.listingFeePhp ?? 10);
 
     let bodyHtml = '';

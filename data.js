@@ -115,9 +115,7 @@ function seed() {
     },
     stores,
     requests: [],
-    users: [
-      { email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' }
-    ],
+    users: ADMIN_EMAILS.map(em => ({ email: em, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' })),
     favorites: [],
     riders: [],
     drivers: [],
@@ -162,9 +160,12 @@ function load() {
       if (r.verified == null) r.verified = false;
     }));
     merged.users = Array.isArray(merged.users) ? merged.users.slice() : [];
-    const ownerUser = merged.users.find(u => normEmail(u.email) === normEmail(ADMIN_EMAIL));
-    if (ownerUser) ownerUser.role = 'admin';
-    else merged.users.unshift({ email: ADMIN_EMAIL, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    ADMIN_EMAILS.slice().reverse().forEach(em => {
+      const target = normEmail(em);
+      const ownerUser = merged.users.find(u => normEmail(u.email) === target);
+      if (ownerUser) ownerUser.role = 'admin';
+      else merged.users.unshift({ email: target, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' });
+    });
     return merged;
   } catch (e) {
     return seed();

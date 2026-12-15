@@ -44,7 +44,7 @@
       if (t) return t;
     }
     try {
-      const s = sessionStorage.getItem('mm_dig_sess_tok');
+      const s = sessionStorage.getItem('mm_dig_sess_tok') || localStorage.getItem('mm_dig_sess_tok');
       if (s) return s;
     } catch (e) { /* ignore */ }
     return '';

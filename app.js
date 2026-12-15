@@ -969,11 +969,18 @@ document.addEventListener('click', e => {
     e.preventDefault();
     state.session = null;
     saveLocal();
-    if (typeof MMDigital === 'object') MMDigital.onSignOut();
-    if (window.MMDB && MMDB.online) MMDB.signOut();
     toast('Signed out.');
     go('#/');
     render();
+    (async () => {
+      if (window.MMDB && MMDB.online) {
+        try { await MMDB.signOut(); } catch (err) { /* ignore */ }
+      }
+      if (typeof MMDigital === 'object' && typeof MMDigital.onSignOut === 'function') {
+        try { await MMDigital.onSignOut(); } catch (err) { /* ignore */ }
+      }
+      renderHeader();
+    })();
     return;
   }
   if (t.closest('#dpNotifBtn')) {

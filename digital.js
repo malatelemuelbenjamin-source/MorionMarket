@@ -3,12 +3,19 @@
 
 const MMDigital = (function () {
   const TOK_KEY = 'mm_dig_sess_tok';
-  const loadTok = () => { try { return sessionStorage.getItem(TOK_KEY) || ''; } catch (e) { return ''; } };
+  const loadTok = () => {
+    try { return sessionStorage.getItem(TOK_KEY) || localStorage.getItem(TOK_KEY) || ''; } catch (e) { return ''; }
+  };
   const saveTok = t => {
     sessionToken = t || '';
     try {
-      if (sessionToken) sessionStorage.setItem(TOK_KEY, sessionToken);
-      else sessionStorage.removeItem(TOK_KEY);
+      if (sessionToken) {
+        sessionStorage.setItem(TOK_KEY, sessionToken);
+        localStorage.setItem(TOK_KEY, sessionToken);
+      } else {
+        sessionStorage.removeItem(TOK_KEY);
+        localStorage.removeItem(TOK_KEY);
+      }
     } catch (e) { /* ignore */ }
   };
   let sessionToken = loadTok();
@@ -429,6 +436,18 @@ const MMDigital = (function () {
   function sessionBridgePrompt(title, message) {
     const u = currentUser();
     if (!u) return portalGate(title, message, 'Sign in to access the Digital Products Portal.');
+    if (typeof isAdmin === 'function' && isAdmin()) {
+      return `<section class="block wrap"><div class="panel" style="max-width:480px;margin:0 auto">
+        <h2 style="margin-top:0">${esc(title)}</h2>
+        <p style="color:var(--muted)">Recognized administrator: <b>${esc(u.email)}</b>. Enter your admin password once to unlock Digital Portal controls.</p>
+        <form id="dpAdminQuickUnlock">
+          <label class="field"><span>Admin Password</span><input id="dpAdminQuickPass" type="password" minlength="4" required placeholder="Enter admin password" autocomplete="current-password"></label>
+          <div class="split-actions">
+            <button class="btn" type="submit" id="dpAdminQuickBtn">Unlock Portal</button>
+          </div>
+        </form>
+      </div></section>`;
+    }
     return portalGate(title, 'Signed in as ' + u.email + '. Sign in once at the main Sign-In dialog to sync your session across all portals.', 'Sign in / Sync session');
   }
 
@@ -1124,7 +1143,8 @@ const MMDigital = (function () {
     }
   }
 
-  function openReportModal(product) {
+  async function openReportModal(product) {
+    if (!sessionUser) await syncSession();
     if (!sessionUser) { openAuth('in', 'Sign in to report a listing.'); return; }
     openModal(`<div class="modal-body">
       <h3>Report listing: ${esc(product.name)}</h3>
@@ -3157,6 +3177,27 @@ const MMDigital = (function () {
   }
 
   function attachBridgeHandlers() {
+    const quickForm = $('#dpAdminQuickUnlock');
+    if (quickForm && !quickForm.dataset.dpBound) {
+      quickForm.dataset.dpBound = '1';
+      quickForm.addEventListener('submit', async ev => {
+        ev.preventDefault();
+        const u = currentUser();
+        const pass = $('#dpAdminQuickPass')?.value || '';
+        const qbtn = $('#dpAdminQuickBtn');
+        if (!u || !pass) return;
+        if (qbtn) { qbtn.disabled = true; qbtn.textContent = 'Unlocking…'; }
+        const res = await onAuthSuccess('in', u.email, pass, u.name || 'Lemuel Benjamin Malate');
+        if (res && res.ok) {
+          toast('Admin access unlocked across all portals.', 'ok');
+          if ($('#dpAdminRoot')) mountAdminDigital();
+          else render();
+        } else {
+          if (qbtn) { qbtn.disabled = false; qbtn.textContent = 'Unlock Portal'; }
+          toast((res && res.error) || 'Incorrect admin password.', 'bad');
+        }
+      });
+    }
     const btn = $('#portalSignin');
     if (btn && !btn.dataset.dpBound) {
       btn.dataset.dpBound = '1';

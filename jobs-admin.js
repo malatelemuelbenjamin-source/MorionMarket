@@ -37,18 +37,51 @@ window.MMJobsAdmin = (function () {
         return;
       }
       if (err.status === 401) {
+        const localU = typeof currentUser === 'function' ? currentUser() : null;
+        const clientAdmin = !!(localU && typeof isAdmin === 'function' && isAdmin());
+        if (clientAdmin) {
+          host.innerHTML = `<div class="panel" style="max-width:480px">
+            <h3 style="margin-top:0">Unlock Post &amp; Jobs Admin</h3>
+            <p class="jb-hint" style="margin-top:0">Recognized administrator: <strong>${safeEsc(localU.email)}</strong>. Enter your admin password once to start posting, approving, and declining directly.</p>
+            <form id="jbaQuickUnlockForm" class="jb-list" style="margin-top:10px">
+              <div class="jb-field">
+                <label for="jbaUnlockPass">Admin Password</label>
+                <input id="jbaUnlockPass" type="password" minlength="4" required placeholder="Enter admin password" autocomplete="current-password">
+              </div>
+              <div class="split-actions">
+                <button class="btn" type="submit" id="jbaUnlockBtn">Unlock Admin Access</button>
+              </div>
+            </form>
+          </div>`;
+          host.querySelector('#jbaQuickUnlockForm')?.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const pass = host.querySelector('#jbaUnlockPass')?.value || '';
+            const btn = host.querySelector('#jbaUnlockBtn');
+            if (btn) { btn.disabled = true; btn.textContent = 'Unlocking...'; }
+            const dig = typeof MMDigital === 'object' ? MMDigital : (window.MMDigital || null);
+            const res = dig && typeof dig.onAuthSuccess === 'function'
+              ? await dig.onAuthSuccess('in', localU.email, pass, localU.name || 'Lemuel Benjamin Malate')
+              : { ok: false, error: 'Auth service unavailable.' };
+            if (res && res.ok) {
+              say('Admin access unlocked across all portals.');
+              mount(seq);
+            } else {
+              if (btn) { btn.disabled = false; btn.textContent = 'Unlock Admin Access'; }
+              say((res && res.error) || 'Incorrect admin password.');
+            }
+          });
+          return;
+        }
         host.innerHTML = `<div class="panel" style="max-width:480px">
-          <h3 style="margin-top:0">Sign In Required</h3>
-          <p class="jb-hint" style="margin-top:0">Sign in once using your MorionMarket owner account to unlock Post &amp; Jobs approvals, direct publishing, and portal management.</p>
+          <h3 style="margin-top:0">Owner Sign In Required</h3>
+          <p class="jb-hint" style="margin-top:0">Sign in with your administrator email (<code>lemuebenjamin.malate@gmail.com</code>) to approve, decline, and publish jobs &amp; ads immediately.</p>
           <div class="split-actions" style="margin-top:12px">
-            <button class="btn" type="button" id="jbaOpenSignIn">Sign In</button>
-            <button class="btn line" type="button" id="jbaRetry">Retry</button>
+            <button class="btn" type="button" id="jbaOpenSignIn">Sign In as Admin</button>
           </div>
         </div>`;
         host.querySelector('#jbaOpenSignIn')?.addEventListener('click', () => {
           if (typeof openAuth === 'function') openAuth('in', () => mount(seq));
         });
-        host.querySelector('#jbaRetry')?.addEventListener('click', () => mount(seq));
         return;
       }
       host.innerHTML = `<div class="panel">
