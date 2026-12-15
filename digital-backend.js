@@ -588,6 +588,12 @@ function verifyMutationOrigin(req) {
   const hasCookie = !!(req.headers.cookie && req.headers.cookie.includes('mm_dig_sess='));
   const hasBearer = !!(req.headers.authorization && req.headers.authorization.startsWith('Bearer '));
   if (hasBearer && !hasCookie) return true;
+  // The browser marks requests that start on our own page. A reverse proxy can
+  // rewrite Host, so Origin and Host may differ on a valid same-origin call.
+  const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (fetchSite === 'same-origin' || fetchSite === 'none') return true;
+  // A custom header needs a CORS preflight from another site, and this API has no CORS.
+  if (req.headers['x-requested-with'] === 'MorionMarket') return true;
   const origin = req.headers.origin;
   const host = req.headers['x-forwarded-host'] || req.headers.host;
   if (origin && host) {
@@ -597,7 +603,6 @@ function verifyMutationOrigin(req) {
       return false;
     }
   }
-  if (req.headers['x-requested-with'] === 'MorionMarket') return true;
   if (!origin || !host) return !hasCookie;
   return true;
 }
