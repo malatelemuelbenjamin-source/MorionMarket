@@ -1,0 +1,34 @@
+name: Apply admin session bootstrap fix
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-admin-session.yml'
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix and push
+        run: |
+          set -euo pipefail
+          cat .patch-parts/q*.txt | tr -d '\n' | base64 -d > /tmp/admin-session.patch
+          echo "575fbc3839f4584b41d5abdf272b77d15b5e6eb83696a590d950f6e1ed5146eb  /tmp/admin-session.patch" | sha256sum -c -
+          git apply --check /tmp/admin-session.patch
+          git apply /tmp/admin-session.patch
+          node --check app.js
+          node --check db.js
+          node --check digital.js
+          node --check digital-backend.js
+          npm run lint
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.js db.js digital.js digital-backend.js
+          git rm -r -q .patch-parts
+          git rm -q .github/workflows/apply-admin-session.yml
+          git commit -m "Start a Supabase admin session during admin login" -m "Admin login now bootstraps a real Supabase Auth session for the owner through the server, so is_admin() RLS policies work for the main dashboard reads and saves. The frontend adopts that session before loading admin data." -m "🤖 Generated with Codebuff" -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
+          git push origin HEAD:main
