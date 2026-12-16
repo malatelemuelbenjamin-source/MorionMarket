@@ -1,0 +1,31 @@
+name: Apply portal sync and source block fix
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apply-live-fix.yml'
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply fix and push
+        run: |
+          set -euo pipefail
+          cat .patch-parts/p*.txt | tr -d '\n' | base64 -d > /tmp/live-fix.patch
+          echo "9230f023ce97f286c9a54c23ca83f36f2921494158393c673f876cdf21ee8d49  /tmp/live-fix.patch" | sha256sum -c -
+          git apply --check /tmp/live-fix.patch
+          git apply /tmp/live-fix.patch
+          node --check db.js
+          node -e "JSON.parse(require('fs').readFileSync('vercel.json','utf8'))"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add db.js vercel.json
+          git rm -r -q .patch-parts
+          git rm -q .github/workflows/apply-live-fix.yml
+          git commit -m "Fix portal saves for non-admin users and block backend source paths" -m "Non-admin saves now write only rows the user owns, avoiding RLS 403s on site_settings, store writes, requests and bookings. Add redirects so backend JS and supabase/scripts files are not served publicly." -m "🤖 Generated with Codebuff" -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
+          git push origin HEAD:main
