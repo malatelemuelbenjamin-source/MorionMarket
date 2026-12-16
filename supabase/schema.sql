@@ -1382,6 +1382,36 @@ create policy "job reports access" on public.job_reports for all using (reporter
 drop policy if exists "job audit admin" on public.job_audit_logs;
 create policy "job audit admin" on public.job_audit_logs for select using (public.is_admin());
 
+-- ============================================================
+-- SCHEMA DRIFT CHECK HELPER
+-- Used only by scripts/check-supabase-schema.js via the service role.
+-- Returns the live public table names, RLS flags and policy names.
+-- ============================================================
+create or replace function public.schema_inventory()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public, pg_catalog
+as $$
+  select jsonb_build_object(
+    'tables', coalesce((
+      select jsonb_agg(jsonb_build_object('name', tablename, 'rls', rowsecurity) order by tablename)
+      from pg_tables
+      where schemaname = 'public'
+    ), '[]'::jsonb),
+    'policies', coalesce((
+      select jsonb_agg(jsonb_build_object('table', tablename, 'name', policyname) order by tablename, policyname)
+      from pg_policies
+      where schemaname = 'public'
+    ), '[]'::jsonb)
+  );
+$$;
+
+revoke all on function public.schema_inventory() from public;
+revoke all on function public.schema_inventory() from anon, authenticated;
+grant execute on function public.schema_inventory() to service_role;
+
 
 
 

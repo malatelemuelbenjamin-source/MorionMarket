@@ -12,6 +12,7 @@
     "start": "node server.js",
     "preview": "node server.js",
     "build": "node -e \"console.log('MorionMarket is a static site. Nothing to build.')\"",
+    "check:schema": "node scripts/check-supabase-schema.js",
     "lint": "node -e \"const fs=require('fs'),p=require('path'),cp=require('child_process'),walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const fp=p.join(d,e.name);if(e.isDirectory()){if(['node_modules','.git','.mm_data','dist','android','public'].includes(e.name))continue;walk(fp);}else if(e.isFile()&&e.name.endsWith('.js'))cp.execFileSync(process.execPath,['--check',fp],{stdio:'inherit'});}};walk('.');\""
   }
 }
