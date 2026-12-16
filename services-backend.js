@@ -151,7 +151,10 @@ function loadSrvDb() {
   ensureDirs();
   if (!fs.existsSync(SRV_DB_FILE)) {
     const fresh = emptyServicesDb();
-    saveSrvDb(fresh);
+    // Seed only the local disk cache. Never queue a remote save here: on a
+    // cold serverless instance the remote snapshot has not been loaded yet,
+    // so saving now would overwrite live portal data with an empty database.
+    try { writeSrvDbDiskOnly(fresh); } catch (e) { /* ignore */ }
     return fresh;
   }
   try {

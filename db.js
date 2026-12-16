@@ -228,6 +228,23 @@ window.MMDB = (function () {
     const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
     if (error) return { ok: false, error: error.message };
     const em = normEmail(data.user.email);
+    // Keep a profile row for every signed-in buyer so their name and account
+    // show correctly on other devices and in the admin People list. Accounts
+    // created while email confirmation is on never reached signUp's upsert.
+    if (!isAdminEmail(em) && data.user && data.user.id) {
+      try {
+        const { data: existingProfile } = await client.from('profiles').select('id').eq('id', data.user.id).maybeSingle();
+        if (!existingProfile) {
+          const metaName = String((data.user.user_metadata && data.user.user_metadata.name) || '').trim();
+          await client.from('profiles').insert({
+            id: data.user.id,
+            email: em,
+            name: metaName || em.split('@')[0],
+            role: 'buyer'
+          });
+        }
+      } catch (e) { /* profile creation is best-effort */ }
+    }
     state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
     await refresh();
     return { ok: true };

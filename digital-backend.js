@@ -350,7 +350,10 @@ function loadDb() {
     } catch (e2) { /* ignore */ }
   }
   const fresh = emptyDb();
-  saveDb(fresh);
+  // Seed only the local disk cache. Never queue a remote save here: on a
+  // cold serverless instance the remote snapshot has not been loaded yet,
+  // so saving now would overwrite live portal data with an empty database.
+  try { writeDbDiskOnly(fresh); } catch (e) { /* ignore */ }
   return fresh;
 }
 
