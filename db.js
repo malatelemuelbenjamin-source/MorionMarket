@@ -268,10 +268,11 @@ window.MMDB = (function () {
     try {
       const me = s.session && normEmail(s.session.email);
       const admin = isAdminEmail(me);
-      const storeIds = s.stores.map(x => x.id);
-      await client.from('site_settings').upsert({ id: 1, data: s.site });
+      if (admin) await client.from('site_settings').upsert({ id: 1, data: s.site });
 
-      const storeRowsWithHours = s.stores.map(x => ({
+      const writableStores = admin ? s.stores : s.stores.filter(x => normEmail(x.ownerEmail) === me);
+      const storeIds = writableStores.map(x => x.id);
+      const storeRowsWithHours = writableStores.map(x => ({
         id: x.id, name: x.name, cat: x.cat, town: x.town, barangay: x.barangay,
         tagline: x.tagline, phone: x.phone || '', photo: x.photo || '', featured: !!x.featured, hidden: !!x.hidden,
         paused: !!x.paused, open_time: normalizeHhmm(x.openTime, '07:00'), close_time: normalizeHhmm(x.closeTime, '19:00'),
@@ -279,58 +280,98 @@ window.MMDB = (function () {
         verified: !!x.verified, verify: publicVerify(x.verify),
         photos: Array.isArray(x.photos) ? x.photos : []
       }));
-      const storeUp = await client.from('stores').upsert(storeRowsWithHours);
-      if (storeUp.error && /open_time|close_time/i.test(storeUp.error.message || '')) {
-        await client.from('stores').upsert(storeRowsWithHours.map(({ open_time, close_time, ...rest }) => rest));
+      if (storeRowsWithHours.length) {
+        const storeUp = await client.from('stores').upsert(storeRowsWithHours);
+        if (storeUp.error && /open_time|close_time/i.test(storeUp.error.message || '')) {
+          await client.from('stores').upsert(storeRowsWithHours.map(({ open_time, close_time, ...rest }) => rest));
+        }
       }
-      if (storeIds.length) {
-        await client.from('stores').delete().not('id', 'in', idList(storeIds));
-      } else if (admin) {
-        await client.from('stores').delete().neq('id', '__none__');
+      if (admin) {
+        if (storeIds.length) {
+          await client.from('stores').delete().not('id', 'in', idList(storeIds));
+        } else {
+          await client.from('stores').delete().neq('id', '__none__');
+        }
       }
 
       if (storeIds.length) {
         await client.from('products').delete().in('store_id', storeIds);
+      }
+      if (admin && storeIds.length) {
         await client.from('reviews').delete().in('store_id', storeIds);
       }
       const products = [];
-      const reviews = [];
-      s.stores.forEach(x => {
-        (x.products || []).forEach((p, i) => products.push({
-          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: i,
+      writableStores.forEach(x => {
+        (x.products || []).forEach((p, j) => products.push({
+          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: j,
           photo: p[2] || ''
-        }));
-        (x.reviews || []).forEach(v => reviews.push({
-          store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
-          created_at: v.date || new Date().toISOString().slice(0, 10)
         }));
       });
       if (products.length) await client.from('products').insert(products);
-      if (reviews.length) await client.from('reviews').insert(reviews);
-
-      await client.from('store_requests').upsert(s.requests.map(r => ({
-        id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
-        cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
-        status: r.status, reason: r.reason || '', created_at: r.date
-      })));
-      if (s.requests.length) {
-        await client.from('store_requests').delete().not('id', 'in', idList(s.requests.map(r => r.id)));
-      } else if (admin) {
-        await client.from('store_requests').delete().neq('id', '__none__');
+      if (admin) {
+        const reviews = [];
+        s.stores.forEach(x => {
+          (x.reviews || []).forEach(v => reviews.push({
+            store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
+            created_at: v.date || new Date().toISOString().slice(0, 10)
+          }));
+        });
+        if (reviews.length) await client.from('reviews').insert(reviews);
+      } else {
+        const reviewStoreIds = s.stores.map(x => x.id);
+        const reviews = [];
+        s.stores.forEach(x => {
+          (x.reviews || []).forEach(v => reviews.push({
+            store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
+            created_at: v.date || new Date().toISOString().slice(0, 10)
+          }));
+        });
+        if (reviewStoreIds.length && reviews.length) {
+          const reviewSig = r => [r.store_id, r.by_name, Number(r.stars), r.text || '', String(r.created_at || '').slice(0, 10)].join('|');
+          const { data: existingReviews } = await client.from('reviews')
+            .select('store_id,by_name,stars,text,created_at').in('store_id', reviewStoreIds);
+          const seen = new Set((existingReviews || []).map(reviewSig));
+          const fresh = reviews.filter(r => !seen.has(reviewSig(r)));
+          if (fresh.length) await client.from('reviews').insert(fresh);
+        }
       }
 
-      await client.from('riders').upsert(s.riders.map(r => ({
-        email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
-        plate: r.plate, status: r.status, reason: r.reason || '',
-        rating: Number(r.rating) || 0, joined: r.joined,
-        verified: !!r.verified, verify: publicVerify(r.verify)
-      })));
-      await client.from('drivers').upsert(s.drivers.map(r => ({
-        email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
-        plate: r.plate, status: r.status, reason: r.reason || '',
-        rating: Number(r.rating) || 0, joined: r.joined,
-        verified: !!r.verified, verify: publicVerify(r.verify)
-      })));
+      const writableRequests = admin ? s.requests : s.requests.filter(r => normEmail(r.email) === me);
+      if (writableRequests.length) {
+        const requestRows = writableRequests.map(r => ({
+          id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
+          cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
+          status: r.status, reason: r.reason || '', created_at: r.date
+        }));
+        if (admin) await client.from('store_requests').upsert(requestRows);
+        else await client.from('store_requests').upsert(requestRows, { onConflict: 'id', ignoreDuplicates: true });
+      }
+      if (admin) {
+        if (writableRequests.length) {
+          await client.from('store_requests').delete().not('id', 'in', idList(writableRequests.map(r => r.id)));
+        } else {
+          await client.from('store_requests').delete().neq('id', '__none__');
+        }
+      }
+
+      const writableRiders = admin ? s.riders : s.riders.filter(r => normEmail(r.email) === me);
+      if (writableRiders.length) {
+        await client.from('riders').upsert(writableRiders.map(r => ({
+          email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+          plate: r.plate, status: r.status, reason: r.reason || '',
+          rating: Number(r.rating) || 0, joined: r.joined,
+          verified: !!r.verified, verify: publicVerify(r.verify)
+        })));
+      }
+      const writableDrivers = admin ? s.drivers : s.drivers.filter(r => normEmail(r.email) === me);
+      if (writableDrivers.length) {
+        await client.from('drivers').upsert(writableDrivers.map(r => ({
+          email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+          plate: r.plate, status: r.status, reason: r.reason || '',
+          rating: Number(r.rating) || 0, joined: r.joined,
+          verified: !!r.verified, verify: publicVerify(r.verify)
+        })));
+      }
 
       // The files go to their own table, one row per file.
       // A seller or rider can write only their own rows. The admin can write all.
@@ -368,27 +409,37 @@ window.MMDB = (function () {
         }
       }
 
-      await client.from('deliveries').upsert(s.deliveries.map(d => ({
-        id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
-        buyer_name: d.buyerName, phone: d.phone, town: d.town, address: d.address,
-        note: d.note || '', fee: Number(d.fee) || 0, total: Number(d.total) || 0,
-        status: d.status, rider_email: d.riderEmail || '', created_at: d.date
-      })));
-      if (s.deliveries.length) {
-        await client.from('deliveries').delete().not('id', 'in', idList(s.deliveries.map(d => d.id)));
-      } else if (admin) {
-        await client.from('deliveries').delete().neq('id', '__none__');
+      const writableDeliveries = admin ? s.deliveries : s.deliveries.filter(d => d.status === 'requested' || normEmail(d.riderEmail) === me);
+      if (writableDeliveries.length) {
+        await client.from('deliveries').upsert(writableDeliveries.map(d => ({
+          id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
+          buyer_name: d.buyerName, phone: d.phone, town: d.town, address: d.address,
+          note: d.note || '', fee: Number(d.fee) || 0, total: Number(d.total) || 0,
+          status: d.status, rider_email: d.riderEmail || '', created_at: d.date
+        })));
+      }
+      if (admin) {
+        if (writableDeliveries.length) {
+          await client.from('deliveries').delete().not('id', 'in', idList(writableDeliveries.map(d => d.id)));
+        } else {
+          await client.from('deliveries').delete().neq('id', '__none__');
+        }
       }
 
-      await client.from('rides').upsert(s.rides.map(r => ({
-        id: r.id, buyer_email: r.buyerEmail || '', buyer_name: r.buyerName, phone: r.phone,
-        from_town: r.from, to_town: r.to, vehicle: r.vehicle, fare: Number(r.fare) || 0,
-        status: r.status, driver_email: r.driverEmail || '', created_at: r.date
-      })));
-      if (s.rides.length) {
-        await client.from('rides').delete().not('id', 'in', idList(s.rides.map(r => r.id)));
-      } else if (admin) {
-        await client.from('rides').delete().neq('id', '__none__');
+      const writableRides = admin ? s.rides : s.rides.filter(r => r.status === 'requested' || normEmail(r.driverEmail) === me);
+      if (writableRides.length) {
+        await client.from('rides').upsert(writableRides.map(r => ({
+          id: r.id, buyer_email: r.buyerEmail || '', buyer_name: r.buyerName, phone: r.phone,
+          from_town: r.from, to_town: r.to, vehicle: r.vehicle, fare: Number(r.fare) || 0,
+          status: r.status, driver_email: r.driverEmail || '', created_at: r.date
+        })));
+      }
+      if (admin) {
+        if (writableRides.length) {
+          await client.from('rides').delete().not('id', 'in', idList(writableRides.map(r => r.id)));
+        } else {
+          await client.from('rides').delete().neq('id', '__none__');
+        }
       }
 
       if (me) {
