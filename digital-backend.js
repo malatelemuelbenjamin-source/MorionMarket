@@ -509,6 +509,27 @@ function jwtEmailHint(token) {
   }
 }
 
+// Reads the account email from a request only to pick a rate-limit bucket.
+// The local cookie uses the signed session token. A Supabase token is decoded as a hint.
+function requestAccountHint(req) {
+  const local = getSessionUser(req);
+  if (local && local.email) return local.email;
+  const auth = String(req.headers.authorization || '').trim();
+  const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  const supaHdr = String(req.headers['x-supabase-auth'] || '').trim();
+  return jwtEmailHint(bearer) || jwtEmailHint(supaHdr) || 'anon';
+}
+
+// Chooses a rate-limit bucket per client. Live requests carry the client IP in
+// x-forwarded-for, so they keep per-IP buckets. A local reverse proxy such as the
+// preview proxy sends no such header and every visitor shares one socket IP.
+// For those requests, use the account email so each signed-in user has their own bucket.
+function clientRateKey(req, scope, sep) {
+  const fwdIp = forwardedClientIp(req);
+  if (fwdIp) return scope + sep + fwdIp;
+  return scope + '_local' + sep + requestAccountHint(req);
+}
+
 /* ---------- request body & cookie parsing ---------- */
 function readJsonBody(req, maxBytes = 38 * 1024 * 1024) {
   // Support serverless runtimes that pre-parse req.body before invoking the handler.
@@ -1180,7 +1201,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
   // Protected download stream (token + session + access verification)
   if (method === 'GET' && urlPath === '/api/digital/download/file') {
-    if (!checkRateLimit('dl:' + ip, 40, 60000)) {
+    if (!checkRateLimit(clientRateKey(req, 'dl', ':'), 40, 60000)) {
       return sendJson(res, 429, { error: 'Too many download requests. Please wait a moment.' });
     }
     const user = await resolveSessionUser(req, res);
@@ -2623,6 +2644,7 @@ const shared = {
   safeDecode,
   checkRateLimit,
   clientIp,
+  clientRateKey,
   readJsonBody,
   sendJson,
   verifyMutationOrigin,

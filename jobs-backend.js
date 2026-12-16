@@ -23,6 +23,7 @@ const {
   sanitizeStr,
   checkRateLimit,
   clientIp,
+  clientRateKey,
   readJsonBody,
   sendJson,
   verifyMutationOrigin,
@@ -1008,7 +1009,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
     if (method !== 'GET' && !verifyMutationOrigin(req)) {
       return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     }
-    if (method !== 'GET' && !checkRateLimit(`jobs_mut_${ip}`, 90, 60 * 1000)) {
+    if (method !== 'GET' && !checkRateLimit(clientRateKey(req, 'jobs_mut', '_'), 90, 60 * 1000)) {
       return sendJson(res, 429, { error: 'Too many requests. Please wait a moment and try again.' });
     }
 
