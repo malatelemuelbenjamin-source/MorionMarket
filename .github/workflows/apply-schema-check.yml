@@ -16,7 +16,8 @@ jobs:
       - name: Apply patch and push
         run: |
           set -euo pipefail
-          cat .patch-parts/p*.txt | tr -d '\n' | base64 -d > /tmp/schema-check.patch
+          cat .patch-parts/p*.txt .patch-parts/p080 .patch-parts/p081 .patch-parts/p14a 2>/dev/null | tr -d '\n' > /tmp/all.b64
+          base64 -d /tmp/all.b64 > /tmp/schema-check.patch
           echo "8c552726d7d75f218970638bf1e5a3078dbef92ceed636c088ad3fce899dd571  /tmp/schema-check.patch" | sha256sum -c -
           git apply --check /tmp/schema-check.patch
           git apply /tmp/schema-check.patch
