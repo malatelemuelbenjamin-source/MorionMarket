@@ -210,6 +210,19 @@ window.MMDB = (function () {
   }
 
   /* ---------- auth ---------- */
+  async function adoptSession(tokens) {
+    if (!online || !client) return { ok: false, error: 'Supabase is not ready.' };
+    const access_token = tokens && tokens.access_token;
+    const refresh_token = tokens && tokens.refresh_token;
+    if (!access_token || !refresh_token) return { ok: false, error: 'No Supabase admin session tokens.' };
+    const { data, error } = await client.auth.setSession({ access_token, refresh_token });
+    if (error) return { ok: false, error: error.message || 'Could not start the Supabase admin session.' };
+    const em = normEmail(data && data.user && data.user.email);
+    if (em) state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
+    await refresh();
+    return { ok: true };
+  }
+
   async function signIn(email, pass) {
     if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
     const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
@@ -458,7 +471,7 @@ window.MMDB = (function () {
   }
 
   return {
-    hasKeys, init, refresh, signIn, signUp, signOut, queuePush,
+    hasKeys, init, refresh, signIn, signUp, signOut, adoptSession, queuePush,
     get online() { return online; },
     get client() { return client; },
     // A shop photo goes to Storage. The database keeps only the public URL.

@@ -296,8 +296,15 @@ const MMDigital = (function () {
         saveTok(res.token || '');
         sessionUser = res.user || null;
         adminClaimed = true;
+        let supabaseAdopted = false;
+        if (res.supabaseSession && window.MMDB && typeof window.MMDB.adoptSession === 'function') {
+          try {
+            const adopted = await window.MMDB.adoptSession(res.supabaseSession);
+            supabaseAdopted = !!(adopted && adopted.ok);
+          } catch (e) { /* dashboard refresh still works without it */ }
+        }
         refreshNotificationCount();
-        return { ok: true };
+        return { ok: true, supabaseAdopted, supabaseSession: res.supabaseSession || null };
       }
       const at = await getSupabaseJwt(false);
       let supaEmail = at ? decodeJwtEmail(at) : '';
@@ -324,8 +331,15 @@ const MMDigital = (function () {
         saveTok(res.token || '');
         sessionUser = res.user || null;
         adminClaimed = true;
+        let supabaseAdopted = false;
+        if (res.supabaseSession && window.MMDB && typeof window.MMDB.adoptSession === 'function') {
+          try {
+            const adopted = await window.MMDB.adoptSession(res.supabaseSession);
+            supabaseAdopted = !!(adopted && adopted.ok);
+          } catch (e) { /* dashboard refresh still works without it */ }
+        }
         refreshNotificationCount();
-        return { ok: true };
+        return { ok: true, supabaseAdopted, supabaseSession: res.supabaseSession || null };
       }
       const endpoint = mode === 'up' ? '/api/digital/auth/register' : '/api/digital/auth/login';
       const payload = mode === 'up'

@@ -959,9 +959,13 @@ function openAuth(tab, noteOrCb) {
       } else if (window.MMDB && MMDB.online) {
         // Clear any stale non-admin Supabase browser session cleanly without wiping local admin state.
         try {
-          const curSess = MMDB.client && MMDB.client.auth ? await MMDB.client.auth.getSession() : null;
-          const supaEm = String(curSess && curSess.data && curSess.data.session && curSess.data.session.user && curSess.data.session.user.email || '').trim().toLowerCase();
+          let curSess = MMDB.client && MMDB.client.auth ? await MMDB.client.auth.getSession() : null;
+          let supaEm = String(curSess && curSess.data && curSess.data.session && curSess.data.session.user && curSess.data.session.user.email || '').trim().toLowerCase();
           if (supaEm && supaEm !== email) await MMDB.signOut({ keepLocal: true });
+          if (supaEm !== email && digAuth && digAuth.supabaseSession && typeof MMDB.adoptSession === 'function') {
+            const adopted = await MMDB.adoptSession(digAuth.supabaseSession);
+            if (!adopted || !adopted.ok) toast('Admin session is local only. Sign in again if requests do not load.', 'bad');
+          }
         } catch (e) { /* ignore */ }
       }
 

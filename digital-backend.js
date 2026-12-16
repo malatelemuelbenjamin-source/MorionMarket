@@ -1172,6 +1172,49 @@ function adminHasCredential() {
   return !!(process.env.ADMIN_PASSCODE || (db.adminCredential && db.adminCredential.hash));
 }
 
+// Start a real Supabase Auth session for the owner so RLS admin policies work
+// on the main dashboard (requests, riders, verification files, site settings).
+async function createAdminSupabaseSession() {
+  if (!hasRemoteStore()) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const linkRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+      method: 'POST',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ type: 'magiclink', email: ADMIN_EMAIL }),
+      signal: ctrl.signal
+    });
+    const linkData = await linkRes.json().catch(() => ({}));
+    const tokenHash = String(linkData.hashed_token || (linkData.properties && linkData.properties.hashed_token) || '').trim();
+    if (!linkRes.ok || !tokenHash) {
+      console.warn('[MorionMarket] Admin Supabase link failed:', linkRes.status);
+      return null;
+    }
+    const verifyRes = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ type: 'magiclink', token_hash: tokenHash }),
+      signal: ctrl.signal
+    });
+    const session = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || !session.access_token || !session.refresh_token) {
+      console.warn('[MorionMarket] Admin Supabase verify failed:', verifyRes.status);
+      return null;
+    }
+    return { access_token: session.access_token, refresh_token: session.refresh_token };
+  } catch (err) {
+    console.warn('[MorionMarket] Admin Supabase session skipped');
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* ---------- main API router ---------- */
 async function handleDigitalApi(req, res, urlPath, urlObj) {
   const method = req.method.toUpperCase();
@@ -1321,11 +1364,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       db.adminCredential = { salt, hash, claimedAt: nowIso() };
       addAudit(claimEmail, 'admin_claim', 'auth', claimEmail, 'Initial admin password claimed', {});
       saveDb(db);
+      const supabaseSession = await createAdminSupabaseSession();
       const token = signToken({ email: claimEmail, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
       setSessionCookie(req, res, token);
       return sendJson(res, 200, {
         token,
-        user: { email: claimEmail, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
+        user: { email: claimEmail, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' },
+        supabaseSession
       });
     }
 
@@ -1387,11 +1432,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
             needsAdminClaim: true
           });
         }
+        const supabaseSession = await createAdminSupabaseSession();
         const token = signToken({ email, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
         setSessionCookie(req, res, token);
         return sendJson(res, 200, {
           token,
-          user: { email, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' }
+          user: { email, name: 'Lemuel Benjamin Malate', isAdmin: true, authMode: 'local' },
+          supabaseSession
         });
       }
 
