@@ -80,6 +80,7 @@ function backfillStorefronts() {
     if (!s) return;
     const before = JSON.stringify([s.slug, s.storefront]);
     initStorefrontForStore(s);
+    if (typeof qrEnsure === 'function') qrEnsure(s);
     if (JSON.stringify([s.slug, s.storefront]) !== before) changed = true;
   });
   if (changed) save();
@@ -250,7 +251,19 @@ function viewStorefront(slug, params) {
     </div></section>`;
   }
   initStorefrontForStore(store);
+  if (typeof qrEnsure === 'function') qrEnsure(store);
   const sf = store.storefront;
+  const isQr = !!(params && params.get('src') === 'qr');
+  // QR scans must never bypass visibility or publication rules. A revoked or
+  // tampered QR code never exposes storefront content.
+  if (isQr) {
+    const token = params.get('k') || '';
+    const qr = sf.qr || {};
+    const qrOk = qr.status === 'active' && !!qr.token && token === qr.token;
+    if (!qrOk && typeof qrUnavailablePage === 'function') {
+      return qrUnavailablePage(store, qr);
+    }
+  }
   const status = sfStatus(store);
   const canManage = canEditStore(store);
   const preview = !!(params && params.get('preview') === '1' && canManage);
@@ -282,6 +295,9 @@ function viewStorefront(slug, params) {
     ? `<div class="sf-preview-note">👁️ Preview mode — this storefront is <b>${esc(SF_LABEL[status] || status)}</b>. Only you and the admin can see it${sf.suspendedReason ? ` · Reason: ${esc(sf.suspendedReason)}` : ''}. <a href="#/seller">Back to Storefront Management</a></div>`
     : preview ? `<div class="sf-preview-note">👁️ Preview mode. <a href="#/seller">Back to Storefront Management</a></div>` : '';
   const publicUrl = sfUrl(store);
+  const qrNote = isQr
+    ? `<div class="qr-scan-note">📱 You opened this storefront by scanning its MorionMarket QR code. Prices and availability come straight from the seller.</div>`
+    : '';
 
   return `<section class="sf-page">
     <div class="wrap sf-topbar">
@@ -293,6 +309,7 @@ function viewStorefront(slug, params) {
       </div>
     </div>
     ${previewNote}
+    ${qrNote}
     <div class="sf-hero" ${coverStyle}>
       ${cover ? '' : `<span class="sf-hero-fallback">${c.ico}</span>`}
       <div class="wrap sf-hero-inner">
@@ -368,6 +385,9 @@ function viewStorefront(slug, params) {
 
 function mountStorefront(store, params) {
   if (!store) return;
+  if (params && params.get('src') === 'qr' && typeof qrRecordVisit === 'function') {
+    qrRecordVisit(store, params.get('k'));
+  }
   const preview = !!(params && params.get('preview') === '1' && canEditStore(store));
   if (preview || sfView.storeId !== store.id) {
     sfView = { q: '', section: 'all', limit: 12, storeId: store.id };
@@ -886,6 +906,7 @@ document.addEventListener('click', async e => {
       sf.status = 'published';
       if (!sf.publishedAt) sf.publishedAt = new Date().toISOString();
       sf.updatedAt = new Date().toISOString();
+      if (typeof qrEnsure === 'function') qrEnsure(store);
       save(); render();
       toast('Storefront published. Your public link is live.', 'ok');
     } else if (act.dataset.sfAction === 'unpublish') {
@@ -1027,6 +1048,7 @@ function openSfReportModal(storeId) {
           <option>Prohibited or illegal items</option>
           <option>Wrong contact or location details</option>
           <option>Impersonation or scam concern</option>
+          <option>QR code problem (wrong store, spam or tampered)</option>
           <option>Other concern</option>
         </select></label>
       <label class="field"><span>Details (optional)</span>

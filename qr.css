@@ -1,0 +1,35 @@
+/* MorionMarket — Phase 2 Smart QR & NFC */
+.qr-panel { margin-top: 16px; }
+.qr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 12px 0; }
+@media (max-width: 900px) { .qr-grid { grid-template-columns: 1fr; } }
+.qr-left, .qr-right { min-width: 0; }
+.qr-preview-wrap { background: #fff; border: 1px solid var(--line, #e6d9d0); border-radius: 14px; padding: 10px; display: flex; justify-content: center; }
+.qr-preview-canvas { width: 100%; max-width: 360px; height: auto; border-radius: 8px; }
+.qr-urlbox { margin: 10px 0 6px; padding: 8px 10px; background: #fdf7f2; border: 1px solid #e6d9d0; border-radius: 10px; }
+.qr-urlbox small { display: block; font-size: 11px; color: var(--muted, #6b5a52); margin-bottom: 2px; }
+.qr-urlbox .sf-url { word-break: break-all; font-size: 12.5px; }
+.qr-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.qr-design { border: 1px solid #e6d9d0; border-radius: 12px; padding: 12px; background: #fff; }
+.qr-design h3 { margin: 0 0 8px; font-size: 16px; }
+.qr-checks { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; font-size: 13.5px; }
+.qr-checks input { width: auto; margin-right: 6px; }
+.qr-warn { color: #8a1f2b; background: #fdecea; border: 1px solid #f5b7b1; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin: 8px 0; }
+.qr-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 8px 0; }
+@media (max-width: 720px) { .qr-stats { grid-template-columns: repeat(2, 1fr); } }
+.qr-stat { background: #fdf7f2; border: 1px solid #e6d9d0; border-radius: 10px; padding: 8px 6px; text-align: center; }
+.qr-stat b { display: block; font-size: 18px; color: var(--brand, #b0202f); }
+.qr-stat small { display: block; font-size: 11px; color: var(--muted, #6b5a52); }
+.qr-trend { display: flex; align-items: flex-end; gap: 4px; height: 72px; margin: 8px 0; padding: 4px 2px; border-bottom: 1px solid #e6d9d0; }
+.qr-bar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.qr-bar-fill { width: 100%; min-height: 2px; background: var(--brand, #b0202f); border-radius: 3px 3px 0 0; }
+.qr-bar small { font-size: 9px; color: var(--muted, #6b5a52); margin-top: 2px; }
+.qr-nfc { border-top: 1px dashed #e6d9d0; margin-top: 14px; padding-top: 12px; }
+.qr-nfc-help { margin-top: 8px; }
+.qr-nfc-help summary { cursor: pointer; font-weight: 600; }
+.qr-analytics { border-top: 1px dashed #e6d9d0; margin-top: 14px; padding-top: 12px; }
+.qr-admin-modal .qr-preview-wrap { margin: 8px 0; }
+.qr-unavailable { text-align: center; }
+.qr-unavailable .sf-big { font-size: 56px; margin: 0 0 8px; }
+.sf-missing .sf-big { font-size: 56px; margin: 0 0 8px; }
+.qr-scan-note { background: #eaf3ff; border: 1px solid #b7cff5; color: #1f4e8c; border-radius: 10px; padding: 8px 12px; margin: 8px 0 0; font-size: 13.5px; }
+/* admin qr filters reuse sf-adm-filters */

@@ -116,6 +116,11 @@ window.MMDB = (function () {
       const rRes = await client.from('storefront_reports').select('*');
       if (!rRes.error && Array.isArray(rRes.data)) sfReports = rRes.data;
     } catch (e) { /* storefront_reports table may not exist yet */ }
+    let qrScans = [];
+    try {
+      const qRes = await client.from('storefront_qr_scans').select('id,store_id,slug,scanned_at,visitor_hash,device,source');
+      if (!qRes.error && Array.isArray(qRes.data)) qrScans = qRes.data;
+    } catch (e) { /* storefront_qr_scans table may not exist yet */ }
     let sfDocs = [];
     try {
       const dRes = await client.from('storefront_docs').select('store_id,slug,storefront');
@@ -154,6 +159,11 @@ window.MMDB = (function () {
       id: r.id, storeId: r.store_id, reporterEmail: r.reporter_email || '',
       reason: r.reason || '', details: r.details || '', status: r.status || 'open',
       createdAt: r.created_at || '', resolvedBy: r.resolved_by || '', resolvedAt: r.resolved_at || ''
+    }));
+    state.qrScans = qrScans.map(r => ({
+      id: r.id, storeId: r.store_id, slug: r.slug || '',
+      scannedAt: r.scanned_at || '', visitorHash: r.visitor_hash || '',
+      device: r.device || '', source: r.source || 'qr'
     }));
     state.requests = requests.map(r => ({
       id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
@@ -651,6 +661,21 @@ window.MMDB = (function () {
       if (!online || !client || !qId) return false;
       try {
         const { error } = await client.from('store_questions').delete().eq('id', qId);
+        return !error;
+      } catch (e) { return false; }
+    },
+    async recordQrScan(row) {
+      if (!online || !client || !row || !row.storeId) return false;
+      try {
+        const { error } = await client.from('storefront_qr_scans').insert({
+          id: row.id,
+          store_id: row.storeId,
+          slug: row.slug || '',
+          scanned_at: row.scannedAt || new Date().toISOString(),
+          visitor_hash: row.visitorHash || '',
+          device: row.device || '',
+          source: row.source || 'qr'
+        });
         return !error;
       } catch (e) { return false; }
     }

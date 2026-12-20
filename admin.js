@@ -22,6 +22,7 @@ function viewAdmin() {
       <button class="tab" data-tab="verify">Verification <span id="verCount"></span></button>
       <button class="tab" data-tab="stores">Stores</button>
       <button class="tab" data-tab="storefronts">Storefronts <span id="sfTabCount"></span></button>
+      <button class="tab" data-tab="qrcodes">QR &amp; NFC <span id="qrTabCount"></span></button>
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
       <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
@@ -56,11 +57,18 @@ function paintAdmin() {
     const openSf = typeof sfOpenReports === 'function' ? sfOpenReports().length : 0;
     sfc.textContent = openSf ? '⚑ ' + openSf : '';
   }
+  const qrc = $('#qrTabCount');
+  if (qrc) {
+    const openQr = typeof qrAbuseReports === 'function' ? qrAbuseReports().filter(r => r.status === 'open').length : 0;
+    const revoked = (state.stores || []).filter(s => s.storefront && s.storefront.qr && s.storefront.qr.status === 'revoked').length;
+    qrc.textContent = openQr ? '⚑ ' + openQr : (revoked ? revoked + ' revoked' : '');
+  }
   panel.innerHTML = adminTab === 'overview' ? admOverview()
     : adminTab === 'requests' ? admRequests()
     : adminTab === 'verify' ? admVerify()
     : adminTab === 'stores' ? admStores()
     : adminTab === 'storefronts' ? (typeof admStorefronts === 'function' ? admStorefronts() : '<div class="panel">Storefront module unavailable.</div>')
+    : adminTab === 'qrcodes' ? (typeof admQrCodes === 'function' ? admQrCodes() : '<div class="panel">QR module unavailable.</div>')
     : adminTab === 'ops' ? admOps()
     : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
     : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')

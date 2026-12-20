@@ -84,6 +84,7 @@ function viewSeller() {
     ${verifyCard('store', store)}
 
     ${typeof renderSellerStorefrontPanel === 'function' ? renderSellerStorefrontPanel(store) : ''}
+    ${typeof renderSellerQrPanel === 'function' ? renderSellerQrPanel(store) : ''}
 
     <div class="admin-grid">
       ${productsPanel(store)}
