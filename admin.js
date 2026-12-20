@@ -21,6 +21,7 @@ function viewAdmin() {
       <button class="tab" data-tab="requests">Requests <span id="reqCount">${state.requests.filter(r => r.status === 'pending').length}</span></button>
       <button class="tab" data-tab="verify">Verification <span id="verCount"></span></button>
       <button class="tab" data-tab="stores">Stores</button>
+      <button class="tab" data-tab="storefronts">Storefronts <span id="sfTabCount"></span></button>
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
       <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
@@ -50,10 +51,16 @@ function paintAdmin() {
   if (rc) rc.textContent = state.requests.filter(r => r.status === 'pending').length;
   const vc = $('#verCount');
   if (vc) vc.textContent = pendingVerifyCount();
+  const sfc = $('#sfTabCount');
+  if (sfc) {
+    const openSf = typeof sfOpenReports === 'function' ? sfOpenReports().length : 0;
+    sfc.textContent = openSf ? '⚑ ' + openSf : '';
+  }
   panel.innerHTML = adminTab === 'overview' ? admOverview()
     : adminTab === 'requests' ? admRequests()
     : adminTab === 'verify' ? admVerify()
     : adminTab === 'stores' ? admStores()
+    : adminTab === 'storefronts' ? (typeof admStorefronts === 'function' ? admStorefronts() : '<div class="panel">Storefront module unavailable.</div>')
     : adminTab === 'ops' ? admOps()
     : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
     : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')
@@ -492,7 +499,7 @@ function openStoreForm(id) {
     const products = String(fd.get('products') || '').split('\n').map(line => line.split('|').map(x => x.trim()))
       .filter(a => a[0]).map(a => {
         const old = oldList.find(p => String(p[0]).toLowerCase() === a[0].toLowerCase());
-        return [a[0], Number(a[1]) || 0, old ? (old[2] || '') : ''];
+        return [a[0], Number(a[1]) || 0, old ? (old[2] || '') : '', old ? (old[3] || '') : '', old ? old[4] !== false : true, old ? (old[5] || '') : ''];
       });
     const data = {
       name: String(fd.get('name')).trim(),
@@ -510,7 +517,9 @@ function openStoreForm(id) {
     };
     if (existing) { Object.assign(existing, data); toast('Store updated.', 'ok'); }
     else {
-      state.stores.push({ id: uid('s'), rating: 4.5, reviews: [], questions: [], ...data });
+      const created = { id: uid('s'), rating: 4.5, reviews: [], questions: [], ...data };
+      if (typeof initStorefrontForStore === 'function') initStorefrontForStore(created);
+      state.stores.push(created);
       toast('Store added.', 'ok');
     }
     save(); closeModal(); paintAdmin(); renderHeader();
@@ -564,12 +573,14 @@ function approveRequest(id) {
   if (!r) return;
   const exists = state.stores.some(s => s.name.toLowerCase() === r.store.toLowerCase());
   if (!exists) {
-    state.stores.push({
+    const created = {
       id: uid('s'), name: r.store, cat: r.cat, town: r.town, barangay: r.barangay,
       tagline: r.tagline, phone: r.phone || '', photo: '', featured: false, hidden: false, paused: false,
       openTime: '07:00', closeTime: '19:00',
       rating: 5, ownerEmail: r.email, products: [], reviews: [], questions: []
-    });
+    };
+    if (typeof initStorefrontForStore === 'function') initStorefrontForStore(created);
+    state.stores.push(created);
   } else if (r.phone) {
     const store = state.stores.find(s => s.name.toLowerCase() === r.store.toLowerCase());
     if (store && !store.phone) store.phone = r.phone;
