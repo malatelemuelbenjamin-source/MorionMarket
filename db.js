@@ -75,9 +75,11 @@ window.MMDB = (function () {
       verified: !!r.verified, verify: publicVerify(r.verify),
       photos: Array.isArray(r.photos) ? r.photos : [],
       rating: Number(r.rating) || 0, ownerEmail: r.owner_email || '',
+      slug: typeof r.slug === 'string' ? r.slug : '',
+      storefront: r.storefront && typeof r.storefront === 'object' ? r.storefront : {},
       products: products.filter(p => p.store_id === r.id)
         .sort((a, b) => (a.position || 0) - (b.position || 0))
-        .map(p => [p.name, Number(p.price), p.photo || '']),
+        .map(p => [p.name, Number(p.price), p.photo || '', p.description || '', p.available !== false, p.section || '']),
       reviews: reviews.filter(v => v.store_id === r.id).map(v => ({
         by: v.by_name, stars: v.stars, text: v.text, date: v.created_at
       })),
@@ -91,14 +93,16 @@ window.MMDB = (function () {
 
   async function refresh() {
     if (!online) return false;
-    const get = async table => {
-      const { data, error } = await client.from(table).select('*');
+    const get = async (table, columns) => {
+      const { data, error } = await client.from(table).select(columns || '*');
       if (error) throw error;
       return data || [];
     };
+    // stores.storefront is read from the storefront_docs view (published, own, or admin only).
+    const storeCols = 'id,name,cat,town,barangay,tagline,phone,photo,featured,hidden,paused,open_time,close_time,rating,owner_email,verified,verify,photos,slug,created_at';
     const [settings, stores, products, reviews, requests, riders, drivers, deliveries, rides, favorites, profiles] =
       await Promise.all([
-        get('site_settings'), get('stores'), get('products'), get('reviews'),
+        get('site_settings'), get('stores', storeCols), get('products'), get('reviews'),
         get('store_requests'), get('riders'), get('drivers'),
         get('deliveries'), get('rides'), get('favorites'), get('profiles')
       ]);
@@ -107,6 +111,22 @@ window.MMDB = (function () {
       const qRes = await client.from('store_questions').select('*');
       if (!qRes.error && Array.isArray(qRes.data)) questions = qRes.data;
     } catch (e) { /* store_questions table may not exist yet */ }
+    let sfReports = [];
+    try {
+      const rRes = await client.from('storefront_reports').select('*');
+      if (!rRes.error && Array.isArray(rRes.data)) sfReports = rRes.data;
+    } catch (e) { /* storefront_reports table may not exist yet */ }
+    let sfDocs = [];
+    try {
+      const dRes = await client.from('storefront_docs').select('store_id,slug,storefront');
+      if (!dRes.error && Array.isArray(dRes.data)) sfDocs = dRes.data;
+      else {
+        // Before the read-protection migration: fall back to the raw column.
+        const alt = await client.from('stores').select('id,slug,storefront');
+        if (!alt.error && Array.isArray(alt.data)) sfDocs = alt.data.map(x => ({ store_id: x.id, slug: x.slug, storefront: x.storefront }));
+      }
+    } catch (e) { /* storefront_docs view may not exist yet */ }
+    const sfDocByStore = new Map(sfDocs.filter(d => d && d.store_id).map(d => [d.store_id, d]));
 
     if (settings && settings[0] && settings[0].data) {
       const site = { ...state.site, ...settings[0].data };
@@ -118,7 +138,23 @@ window.MMDB = (function () {
       }
       state.site = site;
     }
-    state.stores = stores.map(s => mapStore(s, products, reviews, questions));
+    state.stores = stores.map(s => {
+      const mapped = mapStore(s, products, reviews, questions);
+      const doc = sfDocByStore.get(s.id);
+      if (doc) {
+        mapped.storefront = doc.storefront && typeof doc.storefront === 'object' ? doc.storefront : {};
+        if (doc.slug) mapped.slug = doc.slug;
+      } else {
+        // The view withheld the document (unpublished/suspended storefront of another seller).
+        mapped.storefront = { status: s.hidden ? 'draft' : 'unpublished' };
+      }
+      return mapped;
+    });
+    state.storefrontReports = sfReports.map(r => ({
+      id: r.id, storeId: r.store_id, reporterEmail: r.reporter_email || '',
+      reason: r.reason || '', details: r.details || '', status: r.status || 'open',
+      createdAt: r.created_at || '', resolvedBy: r.resolved_by || '', resolvedAt: r.resolved_at || ''
+    }));
     state.requests = requests.map(r => ({
       id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
       cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
@@ -308,12 +344,33 @@ window.MMDB = (function () {
         paused: !!x.paused, open_time: normalizeHhmm(x.openTime, '07:00'), close_time: normalizeHhmm(x.closeTime, '19:00'),
         rating: Number(x.rating) || 0, owner_email: x.ownerEmail || null,
         verified: !!x.verified, verify: publicVerify(x.verify),
-        photos: Array.isArray(x.photos) ? x.photos : []
+        photos: Array.isArray(x.photos) ? x.photos : [],
+        slug: x.slug || ''
       }));
       if (storeRowsWithHours.length) {
-        const storeUp = await client.from('stores').upsert(storeRowsWithHours);
-        if (storeUp.error && /open_time|close_time/i.test(storeUp.error.message || '')) {
-          await client.from('stores').upsert(storeRowsWithHours.map(({ open_time, close_time, ...rest }) => rest));
+        // Safe before the migration: drop new columns/table if the live DB lacks them.
+        let rows = storeRowsWithHours;
+        let up = await client.from('stores').upsert(rows);
+        let msg = (up.error && up.error.message) || '';
+        if (msg && /open_time|close_time/i.test(msg)) {
+          rows = rows.map(({ open_time, close_time, ...rest }) => rest);
+          up = await client.from('stores').upsert(rows);
+          msg = (up.error && up.error.message) || '';
+        }
+        if (msg && /slug/i.test(msg)) {
+          rows = rows.map(({ slug, ...rest }) => rest);
+          await client.from('stores').upsert(rows);
+        }
+        // Storefront documents are written with a separate owner/admin-only update.
+        // Public and other-seller reads go through the gated storefront_docs view.
+        for (const x of writableStores) {
+          if (!x.storefront || typeof x.storefront !== 'object') continue;
+          try {
+            const sfUp = await client.from('stores').update({ storefront: x.storefront }).eq('id', x.id);
+            if (sfUp.error && !/storefront/i.test(sfUp.error.message || '')) {
+              console.warn('MorionMarket: storefront not saved', sfUp.error.message);
+            }
+          } catch (e) { /* live DB may not be migrated yet */ }
         }
       }
       if (admin) {
@@ -334,10 +391,16 @@ window.MMDB = (function () {
       writableStores.forEach(x => {
         (x.products || []).forEach((p, j) => products.push({
           store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: j,
-          photo: p[2] || ''
+          photo: p[2] || '', description: p[3] || '', available: p[4] !== false,
+          section: p[5] || ''
         }));
       });
-      if (products.length) await client.from('products').insert(products);
+      if (products.length) {
+        const pUp = await client.from('products').insert(products);
+        if (pUp.error && /description|available|section/i.test(pUp.error.message || '')) {
+          await client.from('products').insert(products.map(({ description, available, section, ...rest }) => rest));
+        }
+      }
       if (admin) {
         const reviews = [];
         s.stores.forEach(x => {
@@ -364,6 +427,21 @@ window.MMDB = (function () {
           const fresh = reviews.filter(r => !seen.has(reviewSig(r)));
           if (fresh.length) await client.from('reviews').insert(fresh);
         }
+      }
+
+      // Storefront reports: the reporter writes their own row, the admin updates status.
+      const reportRows = (s.storefrontReports || [])
+        .filter(r => r && r.id && (admin || (me && normEmail(r.reporterEmail) === me)))
+        .map(r => ({
+          id: r.id, store_id: r.storeId, reporter_email: r.reporterEmail || '',
+          reason: r.reason || '', details: r.details || '', status: r.status || 'open',
+          created_at: r.createdAt || '', resolved_by: r.resolvedBy || '', resolved_at: r.resolvedAt || ''
+        }));
+      if (reportRows.length) {
+        try {
+          const repUp = await client.from('storefront_reports').upsert(reportRows);
+          if (repUp.error) console.warn('MorionMarket: storefront reports not saved', repUp.error.message);
+        } catch (e) { /* table not migrated yet */ }
       }
 
       const writableRequests = admin ? s.requests : s.requests.filter(r => normEmail(r.email) === me);

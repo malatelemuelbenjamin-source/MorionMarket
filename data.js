@@ -121,6 +121,7 @@ function seed() {
     drivers: [],
     deliveries: [],
     rides: [],
+    storefrontReports: [],
     session: null
   };
 }
@@ -144,7 +145,8 @@ function load() {
       riders: saved.riders || base.riders,
       drivers: saved.drivers || base.drivers,
       deliveries: saved.deliveries || base.deliveries,
-      rides: saved.rides || base.rides
+      rides: saved.rides || base.rides,
+      storefrontReports: saved.storefrontReports || base.storefrontReports
     };
     // New rates: store ₱199, rider and COM Sakay ₱99. Move an old saved copy.
     if (!merged.site.riderPrice || Number(merged.site.riderPrice) === 100) merged.site.riderPrice = 99;
@@ -170,9 +172,11 @@ function load() {
         repliedAt: String(q.repliedAt || ''),
         createdAt: String(q.createdAt || new Date().toISOString().slice(0, 10))
       }));
-      // Products are [name, price, photo]. Older saved rows have no photo.
-      s.products = (s.products || []).map(p => [p[0], Number(p[1]) || 0, p[2] || '']);
+      // Products are [name, price, photo, description, available, section].
+      // Older saved rows have only the first three values.
+      s.products = (s.products || []).map(p => [p[0], Number(p[1]) || 0, p[2] || '', String(p[3] || ''), p[4] !== false, String(p[5] || '')]);
     });
+    merged.storefrontReports = Array.isArray(merged.storefrontReports) ? merged.storefrontReports : [];
     ['riders', 'drivers'].forEach(k => (merged[k] || []).forEach(r => {
       if (!r.verify) r.verify = { status: 'none', docs: {} };
       if (r.verified == null) r.verified = false;
