@@ -83,6 +83,8 @@ function viewSeller() {
 
     ${verifyCard('store', store)}
 
+    ${typeof renderSellerStorefrontPanel === 'function' ? renderSellerStorefrontPanel(store) : ''}
+
     <div class="admin-grid">
       ${productsPanel(store)}
 
@@ -96,10 +98,11 @@ function viewSeller() {
             <label class="field"><span>Closing time</span><input type="time" name="closeTime" value="${esc(normalizeHhmm(store.closeTime, '19:00'))}"></label>
           </div>
           <p class="formnote">Philippine time (PHT). Buyers see live Open Now / Closed status on your store card and quick view. Set both to the same time for 24-hour stores.</p>
-          <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Cover photo</p>
+          <p class="field" style="font-weight:600;font-size:12.5px;margin-bottom:4px">Store logo / main photo</p>
+          <p class="formnote" style="margin:0 0 4px">Shown as your logo on the storefront. The wide storefront cover image is in Storefront Management.</p>
           <input type="hidden" name="photo" id="sellerPhoto" value="${esc(store.photo)}">
           <div class="upload-row">
-            <button type="button" class="btn sm line" data-upload="cover" data-store="${esc(store.id)}">📷 Upload a photo of my store</button>
+            <button type="button" class="btn sm line" data-upload="cover" data-store="${esc(store.id)}">📷 Upload a logo / store photo</button>
             <button type="button" class="btn sm line" data-spick="">Use an emoji cover</button>
             <span class="formnote">Use your own photo. A photo from your phone is fine. We make it small.</span>
           </div>
