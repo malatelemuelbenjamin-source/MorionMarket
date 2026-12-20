@@ -125,6 +125,11 @@ function seed() {
   };
 }
 
+// Declared before load() because load() uses them during startup.
+const uid = p => p + Math.random().toString(36).slice(2, 8);
+const normEmail = email => String(email || '').trim().toLowerCase();
+const isAdminEmail = email => ADMIN_EMAILS.includes(normEmail(email));
+
 let state = load();
 
 function load() {
@@ -204,9 +209,6 @@ function safeDecode(val) {
 }
 const peso = n => '₱' + Number(n).toLocaleString('en-PH');
 const catOf = key => CATS.find(c => c.key === key) || CATS[CATS.length - 1];
-const uid = p => p + Math.random().toString(36).slice(2, 8);
-const normEmail = email => String(email || '').trim().toLowerCase();
-const isAdminEmail = email => ADMIN_EMAILS.includes(normEmail(email));
 const vehOf = key => VEHICLES.find(v => v.key === key) || VEHICLES[0];
 
 function currentUser() {
