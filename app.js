@@ -7,7 +7,7 @@ function renderHeader() {
   if (u) {
     const initials = (u.name || u.email).trim().slice(0, 1).toUpperCase();
     const role = roleOf(u);
-    const portalLink = role === 'seller' ? '<a href="#/seller">My store</a>'
+    const portalLink = role === 'seller' ? '<a href="#/seller">My store</a>' + (typeof sfHeaderLink === 'function' ? sfHeaderLink() : '')
       : role === 'rider' ? '<a href="#/rider">Rider jobs</a>'
       : role === 'driver' ? '<a href="#/drive">Sakay jobs</a>' : '';
     slot.innerHTML = portalLink + `<a href="#/account">Account</a><button type="button" class="dp-notif-btn" id="dpNotifBtn" aria-label="Notifications">🔔<span class="dp-notif-dot" id="dpNotifCount" hidden>0</span></button><span class="auth-chip">
@@ -52,6 +52,7 @@ function routeInfo() {
 function render() {
   if (window.__mmTimer) { clearInterval(window.__mmTimer); window.__mmTimer = null; }
   applyAccent();
+  if (typeof backfillStorefronts === 'function') backfillStorefronts();
   renderHeader();
   const { path, params, fromPathname } = routeInfo();
   if (fromPathname && path && typeof history.replaceState === 'function') {
@@ -65,6 +66,8 @@ function render() {
   if (path === '') view.innerHTML = viewHome();
   else if (head === 'stores') view.innerHTML = viewStores(params);
   else if (head === 'store' && parts[1]) view.innerHTML = viewStore(safeDecode(parts[1]));
+  else if (head === 'storefronts') view.innerHTML = typeof viewStorefronts === 'function' ? viewStorefronts(params) : notFound();
+  else if (head === 'storefront' && parts[1]) view.innerHTML = typeof viewStorefront === 'function' ? viewStorefront(safeDecode(parts[1]), params) : notFound();
   else if (head === 'account') view.innerHTML = viewAccount();
   else if (head === 'seller') view.innerHTML = viewSeller();
   else if (head === 'rider') view.innerHTML = viewRider();
@@ -93,6 +96,11 @@ function render() {
 
   window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   if (head === 'stores') paintStores(params);
+  if (head === 'storefronts' && typeof mountStorefronts === 'function') mountStorefronts();
+  if (head === 'storefront' && parts[1] && typeof mountStorefront === 'function') {
+    const sfStore = sfFindStore(safeDecode(parts[1]));
+    if (sfStore) mountStorefront(sfStore, params);
+  }
   if (head === 'admin' && isAdmin() && typeof adminMounted === 'function') adminMounted();
   if (['seller', 'rider', 'drive', 'sakay', 'deliver'].includes(head) && typeof portalMounted === 'function') portalMounted();
   if (path === '') startCountdown();
@@ -163,6 +171,7 @@ function storeCard(s) {
       <div class="store-actions">
         <button type="button" class="btn sm line" data-quick-store="${esc(s.id)}">Quick view</button>
         <a class="btn sm" href="#/store/${encodeURIComponent(s.id)}">View store</a>
+        ${typeof sfStatus === 'function' && sfStatus(s) === 'published' ? `<a class="btn sm line" href="#/storefront/${encodeURIComponent(ensureStoreSlug(s))}">Storefront</a>` : ''}
       </div>
     </div>
   </article>`;
@@ -406,6 +415,7 @@ function viewStores(params) {
     <div class="block-head">
       <h2>${deals ? 'Low-budget finds' : 'All stores'}</h2>
       <p>${deals ? 'Stores with an item under ₱100.' : 'Every store and stall of MorionMarket.'}</p>
+      <p style="margin-top:6px"><a class="btn sm line" href="#/storefronts">Browse digital storefronts →</a></p>
     </div>
     <form class="filters" id="filterForm">
       <input type="search" id="fq" placeholder="Search store, product or barangay…" value="${esc(q)}">
@@ -498,6 +508,7 @@ function viewStore(id) {
           <button class="btn" data-contact="${esc(s.id)}">Message seller</button>
           <button class="btn line" data-fav="${esc(s.id)}">${fav ? '♥ Saved' : '♡ Save store'}</button>
           <a class="btn line" href="#/deliver?store=${encodeURIComponent(s.id)}">Deliver with COM Rider</a>
+          ${typeof sfStatus === 'function' && sfStatus(s) === 'published' ? `<a class="btn line" href="#/storefront/${encodeURIComponent(ensureStoreSlug(s))}">View storefront</a>` : ''}
           ${canEditStore(s) ? `<button class="btn line" data-manage="${esc(s.id)}">Manage products</button>` : ''}
         </div>
       </div>
@@ -1116,6 +1127,7 @@ function openSell() {
         reviews: [],
         questions: []
       };
+      if (typeof initStorefrontForStore === 'function') initStorefrontForStore(store);
       state.stores.push(store);
       save();
       closeModal();
