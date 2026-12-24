@@ -6,6 +6,7 @@ const { handleDigitalApi } = require('../digital-backend');
 const { handleServicesApi } = require('../services-backend');
 const { handleJobsApi } = require('../jobs-backend');
 const { handleAppApi } = require('../app-backend');
+const { handleChatApi } = require('../chat-backend');
 
 function sendForbidden(res) {
   res.writeHead(403, {
@@ -44,7 +45,7 @@ function resolveRequestUrl(req, forcedPrefix) {
     urlPath = '/downloads/morionmarket.apk';
   } else if (mmRoute === 'assetlinks') {
     urlPath = '/.well-known/assetlinks.json';
-  } else if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs' || prefix === 'app') {
+  } else if (prefix === 'digital' || prefix === 'services' || prefix === 'jobs' || prefix === 'app' || prefix === 'chat') {
     const fromRewrite = urlObj.searchParams.getAll('__mm_path').filter(Boolean);
     const fromQuery = req.query && req.query.path
       ? (Array.isArray(req.query.path) ? req.query.path : [req.query.path]).filter(Boolean)
@@ -95,6 +96,9 @@ async function handler(req, res, forcedPrefix) {
   }
   if (urlPath.startsWith('/api/app/') || urlPath === '/downloads/morionmarket.apk' || urlPath === '/.well-known/assetlinks.json') {
     return handleAppApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath === '/api/chat' || urlPath.startsWith('/api/chat/')) {
+    return handleChatApi(req, res, urlPath, urlObj);
   }
 
   res.writeHead(404, {

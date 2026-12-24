@@ -123,12 +123,62 @@ function seed() {
     rides: [],
     storefrontReports: [],
     qrScans: [],
+    sukiCampaigns: [],
+    sukiAccounts: [],
+    sukiPointsTx: [],
+    sukiStampCards: [],
+    sukiStampTx: [],
+    sukiVouchers: [],
+    sukiVoucherClaims: [],
+    sukiRedemptions: [],
+    sukiAudit: [],
+    productReviews: [],
+    sellerReviews: [],
+    reviewReplies: [],
+    reviewReports: [],
+    customerFeedback: [],
+    reviewModLog: [],
+    promotions: [],
+    promoCodes: [],
+    couponRedemptions: [],
+    campaignEvents: [],
+    analyticsEvents: [],
+    businessAlerts: [],
+    reportRecords: [],
+    orderHistory: [],
+    orderNotes: [],
+    orderIssues: [],
+    orderMessages: [],
+    orderVerifications: [],
+    orderNotifications: [],
     session: null
   };
 }
 
 // Declared before load() because load() uses them during startup.
 const uid = p => p + Math.random().toString(36).slice(2, 8);
+const newUuid = () => {
+  // 1. Native (secure contexts).
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch (e) { /* fall through */ }
+  // 2. crypto.getRandomValues (works in more contexts than randomUUID).
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const b = new Uint8Array(16);
+      crypto.getRandomValues(b);
+      // Set version (4) and variant (10xx).
+      b[6] = (b[6] & 0x0f) | 0x40;
+      b[8] = (b[8] & 0x3f) | 0x80;
+      const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+      return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20, 32);
+    }
+  } catch (e) { /* fall through */ }
+  // 3. Math.random fallback: always valid RFC4122 v4 format.
+  let r = '';
+  for (let i = 0; i < 32; i++) r += Math.floor(Math.random() * 16).toString(16);
+  return r.slice(0, 8) + '-' + r.slice(8, 12) + '-4' + r.slice(13, 16) + '-' + (8 + Math.floor(Math.random() * 4)).toString(16) + r.slice(17, 20) + '-' + r.slice(20, 32);
+};
 const normEmail = email => String(email || '').trim().toLowerCase();
 const isAdminEmail = email => ADMIN_EMAILS.includes(normEmail(email));
 
@@ -148,7 +198,26 @@ function load() {
       deliveries: saved.deliveries || base.deliveries,
       rides: saved.rides || base.rides,
       storefrontReports: saved.storefrontReports || base.storefrontReports,
-      qrScans: Array.isArray(saved.qrScans) ? saved.qrScans : []
+      qrScans: Array.isArray(saved.qrScans) ? saved.qrScans : [],
+      sukiCampaigns: Array.isArray(saved.sukiCampaigns) ? saved.sukiCampaigns : [],
+      sukiAccounts: Array.isArray(saved.sukiAccounts) ? saved.sukiAccounts : [],
+      sukiPointsTx: Array.isArray(saved.sukiPointsTx) ? saved.sukiPointsTx : [],
+      sukiStampCards: Array.isArray(saved.sukiStampCards) ? saved.sukiStampCards : [],
+      sukiStampTx: Array.isArray(saved.sukiStampTx) ? saved.sukiStampTx : [],
+      sukiVouchers: Array.isArray(saved.sukiVouchers) ? saved.sukiVouchers : [],
+      sukiVoucherClaims: Array.isArray(saved.sukiVoucherClaims) ? saved.sukiVoucherClaims : [],
+      sukiRedemptions: Array.isArray(saved.sukiRedemptions) ? saved.sukiRedemptions : [],
+      sukiAudit: Array.isArray(saved.sukiAudit) ? saved.sukiAudit : [],
+      promotions: Array.isArray(saved.promotions) ? saved.promotions : [],
+      promoCodes: Array.isArray(saved.promoCodes) ? saved.promoCodes : [],
+      couponRedemptions: Array.isArray(saved.couponRedemptions) ? saved.couponRedemptions : [],
+      campaignEvents: Array.isArray(saved.campaignEvents) ? saved.campaignEvents : [],
+      orderHistory: Array.isArray(saved.orderHistory) ? saved.orderHistory : [],
+      orderNotes: Array.isArray(saved.orderNotes) ? saved.orderNotes : [],
+      orderIssues: Array.isArray(saved.orderIssues) ? saved.orderIssues : [],
+      orderMessages: Array.isArray(saved.orderMessages) ? saved.orderMessages : [],
+      orderVerifications: Array.isArray(saved.orderVerifications) ? saved.orderVerifications : [],
+      orderNotifications: Array.isArray(saved.orderNotifications) ? saved.orderNotifications : []
     };
     // New rates: store ₱199, rider and COM Sakay ₱99. Move an old saved copy.
     if (!merged.site.riderPrice || Number(merged.site.riderPrice) === 100) merged.site.riderPrice = 99;
@@ -180,6 +249,28 @@ function load() {
     });
     merged.storefrontReports = Array.isArray(merged.storefrontReports) ? merged.storefrontReports : [];
     merged.qrScans = Array.isArray(merged.qrScans) ? merged.qrScans : [];
+    merged.sukiCampaigns = Array.isArray(merged.sukiCampaigns) ? merged.sukiCampaigns : [];
+    merged.sukiAccounts = Array.isArray(merged.sukiAccounts) ? merged.sukiAccounts : [];
+    merged.sukiPointsTx = Array.isArray(merged.sukiPointsTx) ? merged.sukiPointsTx : [];
+    merged.sukiStampCards = Array.isArray(merged.sukiStampCards) ? merged.sukiStampCards : [];
+    merged.sukiStampTx = Array.isArray(merged.sukiStampTx) ? merged.sukiStampTx : [];
+    merged.sukiVouchers = Array.isArray(merged.sukiVouchers) ? merged.sukiVouchers : [];
+    merged.sukiVoucherClaims = Array.isArray(merged.sukiVoucherClaims) ? merged.sukiVoucherClaims : [];
+    merged.sukiRedemptions = Array.isArray(merged.sukiRedemptions) ? merged.sukiRedemptions : [];
+    merged.sukiAudit = Array.isArray(merged.sukiAudit) ? merged.sukiAudit : [];
+    merged.orderHistory = Array.isArray(merged.orderHistory) ? merged.orderHistory : [];
+    merged.orderNotes = Array.isArray(merged.orderNotes) ? merged.orderNotes : [];
+    merged.orderIssues = Array.isArray(merged.orderIssues) ? merged.orderIssues : [];
+    merged.orderMessages = Array.isArray(merged.orderMessages) ? merged.orderMessages : [];
+    merged.orderVerifications = Array.isArray(merged.orderVerifications) ? merged.orderVerifications : [];
+    merged.orderNotifications = Array.isArray(merged.orderNotifications) ? merged.orderNotifications : [];
+    (merged.deliveries || []).forEach(d => {
+      if (!d.orderStatus) d.orderStatus = d.status === 'delivered' ? 'completed' : d.status === 'picked' ? 'out_for_delivery' : d.status === 'accepted' ? 'confirmed' : 'placed';
+      if (!d.fulfillmentMethod) d.fulfillmentMethod = 'delivery';
+      if (!d.paymentStatus) d.paymentStatus = 'unpaid';
+      if (d.instructions == null) d.instructions = d.note || '';
+      if (d.refundStatus == null) d.refundStatus = 'none';
+    });
     ['riders', 'drivers'].forEach(k => (merged[k] || []).forEach(r => {
       if (!r.verify) r.verify = { status: 'none', docs: {} };
       if (r.verified == null) r.verified = false;
@@ -420,4 +511,11 @@ const STATUS_LABEL = {
 
 const RIDE_LABEL = {
   requested: 'Waiting for driver', accepted: 'Driver assigned', ongoing: 'On the way', done: 'Finished'
+};
+
+const ORDER_STATUS_LABEL = {
+  placed: 'Order placed', awaiting_confirmation: 'Awaiting confirmation', confirmed: 'Confirmed',
+  preparing: 'Preparing', ready_for_pickup: 'Ready for pickup', awaiting_handover: 'Awaiting handover',
+  out_for_delivery: 'Out for delivery', delivered: 'Delivered', completed: 'Completed',
+  cancelled: 'Cancelled', refund_processing: 'Refund processing', refunded: 'Refunded'
 };

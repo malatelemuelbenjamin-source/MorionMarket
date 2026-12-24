@@ -8,3 +8,17 @@ mm-*.png
 *.local
 package-lock.json
 .mm_data/
+backups/
+!.env.example
+
+# Local secret and key files (never commit)
+*.pem
+*.key
+*.p12
+service-account*.json
+*service-account*.json
+*service_account*.json
+*serviceAccount*.json
+*ServiceAccount*.json
+*firebase-adminsdk*.json
+.firebaserc

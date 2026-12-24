@@ -10,6 +10,7 @@ const { handleDigitalApi } = require('./digital-backend');
 const { handleServicesApi } = require('./services-backend');
 const { handleJobsApi } = require('./jobs-backend');
 const { handleAppApi } = require('./app-backend');
+const { handleChatApi } = require('./chat-backend');
 
 const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
@@ -21,6 +22,7 @@ const PRIVATE_PATHS = new Set([
   '/services-backend.js',
   '/jobs-backend.js',
   '/app-backend.js',
+  '/chat-backend.js',
   '/package.json',
   '/package-lock.json',
   '/vercel.json'
@@ -77,6 +79,9 @@ const server = http.createServer((req, res) => {
   }
   if (urlPath.startsWith('/api/app/') || urlPath === '/downloads/morionmarket.apk' || urlPath === '/.well-known/assetlinks.json') {
     return handleAppApi(req, res, urlPath, urlObj);
+  }
+  if (urlPath === '/api/chat' || urlPath.startsWith('/api/chat/')) {
+    return handleChatApi(req, res, urlPath, urlObj);
   }
 
   // Block hidden files, vault/data directories, serverless handlers, and backend scripts.

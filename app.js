@@ -10,7 +10,7 @@ function renderHeader() {
     const portalLink = role === 'seller' ? '<a href="#/seller">My store</a>' + (typeof sfHeaderLink === 'function' ? sfHeaderLink() : '')
       : role === 'rider' ? '<a href="#/rider">Rider jobs</a>'
       : role === 'driver' ? '<a href="#/drive">Sakay jobs</a>' : '';
-    slot.innerHTML = portalLink + `<a href="#/account">Account</a><button type="button" class="dp-notif-btn" id="dpNotifBtn" aria-label="Notifications">🔔<span class="dp-notif-dot" id="dpNotifCount" hidden>0</span></button><span class="auth-chip">
+    slot.innerHTML = portalLink + `<a href="#/messages" class="mm-nav-link">💬 Messages <span class="mm-badge" data-mm-badge hidden></span></a><a href="#/account">Account</a><button type="button" class="dp-notif-btn" id="dpNotifBtn" aria-label="Notifications">🔔<span class="dp-notif-dot" id="dpNotifCount" hidden>0</span></button><span class="auth-chip">
       <span class="avatar">${esc(initials)}</span>
       <span class="who">${esc((u.name || u.email).split(' ')[0])}<small>${esc(roleOf(u))}</small></span>
       ${isAdmin() ? '<a class="admin-pill" href="#/admin">Admin</a>' : ''}
@@ -27,6 +27,7 @@ function renderHeader() {
     promo.hidden = true;
   }
   $('#footGcash').textContent = state.site.gcash || 'ask the admin';
+  if (typeof MMMessages === 'object' && typeof MMMessages.refreshBadge === 'function') { try { MMMessages.refreshBadge(); } catch (e) { /* ignore */ } }
   const note = $('#footNote');
   if (note) {
     note.textContent = (window.MMDB && MMDB.online)
@@ -69,7 +70,21 @@ function render() {
   else if (head === 'storefronts') view.innerHTML = typeof viewStorefronts === 'function' ? viewStorefronts(params) : notFound();
   else if (head === 'storefront' && parts[1]) view.innerHTML = typeof viewStorefront === 'function' ? viewStorefront(safeDecode(parts[1]), params) : notFound();
   else if (head === 'account') view.innerHTML = viewAccount();
+  else if (head === 'rewards') view.innerHTML = (typeof MMSuki === 'object' ? MMSuki.customerCenter() : notFound());
+  else if (head === 'seller' && parts[1] === 'loyalty') view.innerHTML = (typeof MMSuki === 'object' ? MMSuki.sellerLoyalty() : notFound());
+  else if (head === 'seller' && parts[1] === 'promotions') view.innerHTML = (typeof MMPromotions === 'object' ? MMPromotions.sellerCenter(myStore() ? myStore().id : null) : notFound());
+  else if (head === 'seller' && parts[1] === 'analytics') view.innerHTML = (typeof MMAnalytics === 'object' ? MMAnalytics.sellerDashboard(myStore() ? myStore().id : null) : notFound());
+  else if (head === 'seller' && parts[1] === 'orders') view.innerHTML = (typeof MMOrders === 'object' ? MMOrders.sellerOrders(myStore() ? myStore().id : null) : notFound());
+  else if (head === 'seller' && parts[1] === 'messages') view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.sellerMessages() : notFound());
+  else if (head === 'messages' && parts[1]) view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.conversationView(safeDecode(parts[1])) : notFound());
+  else if (head === 'messages') view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.messagesCenter() : notFound());
+  else if (head === 'support' && parts[1] === 'new') view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.supportNew() : notFound());
+  else if (head === 'support' && parts[1]) view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.supportView(safeDecode(parts[1])) : notFound());
+  else if (head === 'support') view.innerHTML = (typeof MMMessages === 'object' ? MMMessages.supportCenter() : notFound());
+  else if (head === 'orders') view.innerHTML = (typeof MMOrders === 'object' ? MMOrders.customerOrders() : notFound());
+  else if (head === 'order' && parts[1]) view.innerHTML = (typeof MMOrders === 'object' ? MMOrders.orderDetail(safeDecode(parts[1])) : notFound());
   else if (head === 'seller') view.innerHTML = viewSeller();
+  else if (head === 'promotions') view.innerHTML = (typeof MMPromotions === 'object' ? MMPromotions.customerCenter(parts[1] ? safeDecode(parts[1]) : null) : notFound());
   else if (head === 'rider') view.innerHTML = viewRider();
   else if (head === 'drive') view.innerHTML = viewDrive();
   else if (head === 'sakay') view.innerHTML = viewSakay();
@@ -107,8 +122,13 @@ function render() {
   if (head === 'store' && parts[1]) {
     const storeId = safeDecode(parts[1]);
     attachReviewForm(storeId);
+    attachSellerReviewForm(storeId);
     attachQaHandlers(storeId);
   }
+  if (head === 'account') attachFeedbackForm();
+  if ((head === 'messages' || head === 'support' || (head === 'seller' && parts[1] === 'messages')) && typeof MMMessages === 'object' && typeof MMMessages.mount === 'function') MMMessages.mount();
+  if ((head === 'promotions' || (head === 'seller' && parts[1] === 'promotions')) && typeof MMPromotions !== 'undefined' && typeof MMPromotions.mount === 'function') MMPromotions.mount();
+  if ((head === 'seller' && parts[1] === 'analytics') && typeof MMAnalytics !== 'undefined' && typeof MMAnalytics.mount === 'function') MMAnalytics.mount();
   if (typeof mountMaps === 'function') mountMaps();
 }
 
@@ -528,6 +548,12 @@ function viewStore(id) {
       </div>
     </div>
 
+    ${(() => {
+      const ap = (typeof MMPromotions === 'object') ? MMPromotions.activePromotions(s.id) : [];
+      if (!ap.length) return '';
+      return `<div class="panel" style="margin-bottom:12px;background:#fff7ea"><h3 style="margin:0 0 6px">Active promotions</h3>${ap.map(p => `<div style="padding:4px 0"><b>${esc(p.name)}</b> — ${p.discountType === 'percentage' ? p.discountValue + '%' : '₱' + p.discountValue} off${p.endAt ? ' (ends ' + new Date(p.endAt).toLocaleDateString() + ')' : ''}</div>`).join('')}</div>`;
+    })()}
+
     <div class="two" style="margin-top:16px">
       <div class="panel">
         <div class="block-head row" style="margin-bottom:6px">
@@ -566,6 +592,28 @@ function viewStore(id) {
           <button class="btn sm" type="submit">Post review</button>
         </form>
       </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h2>Seller reviews (verified)</h2>
+      ${(() => {
+        const revs = (typeof MMReviews === 'object') ? MMReviews.sellerReviews(s.id).filter(r => r.status === 'published') : [];
+        const avg = (typeof MMReviews === 'object') ? MMReviews.avgStars(revs) : 0;
+        return `<p style="color:var(--muted);font-size:13px">${revs.length} review${revs.length === 1 ? '' : 's'} · ${avg ? avg.toFixed(1) + '★' : 'No rating yet'}</p>
+        ${revs.length ? revs.slice(0,10).map(r => `<div class="review" style="margin-top:8px">
+          <div class="rhead"><span class="rav">${esc(String(r.customerName || '?').slice(0,1).toUpperCase())}</span>
+            <div><div class="who2">${esc(r.customerName || r.customerEmail)}</div><div class="stars">${stars(r.stars)} ${r.verifiedPurchase ? '<span class="badge approved" style="font-size:10px">Verified</span>' : ''}</div></div></div>
+          <p>${esc(r.text)}</p>
+          ${MMReviews.replies('seller', r.id).map(rp => `<div style="margin-left:12px;padding:4px 8px;background:var(--bg2,#f5f5f5);border-radius:6px;font-size:12px"><b>Seller:</b> ${esc(rp.text)}</div>`).join('')}
+          ${canEditStore(s) ? `<details style="margin-top:4px"><summary style="cursor:pointer;font-size:11px">Reply</summary><form data-sellerreply="${esc(r.id)}" style="margin-top:4px;display:grid;gap:4px"><textarea name="text" class="input" rows="2" required></textarea><button class="btn sm" type="submit">Send reply</button></form></details>` : ''}
+        </div>`).join('') : '<p style="color:var(--muted)">No seller reviews yet.</p>'}`;
+      })()}
+      ${currentUser() ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-size:13px">Write a seller review</summary>
+        <form id="sellerReviewForm" data-store="${esc(s.id)}" style="margin-top:8px;display:grid;gap:6px">
+          <select name="stars" class="input" style="max-width:120px"><option value="5">5 ★</option><option value="4">4 ★</option><option value="3">3 ★</option><option value="2">2 ★</option><option value="1">1 ★</option></select>
+          <textarea name="text" class="input" placeholder="Your review of this seller" required rows="3"></textarea>
+          <button class="btn sm" type="submit">Submit</button>
+        </form></details>` : ''}
     </div>
 
     ${renderStoreQaPanel(s)}
@@ -741,6 +789,41 @@ function attachQaHandlers(id) {
   }));
 }
 
+function attachFeedbackForm() {
+  const form = $('#feedbackForm');
+  if (!form) return;
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const u = currentUser();
+    if (!u) return;
+    const fd = new FormData(form);
+    const text = String(fd.get('text') || '').trim();
+    if (!text) { toast('Please write your feedback.', 'bad'); return; }
+    if (typeof MMReviews === 'object') {
+      MMReviews.submitFeedback({ customerEmail: u.email, customerName: u.name || u.email, category: fd.get('category'), subject: fd.get('subject'), text });
+    }
+    toast('Thank you for your feedback.', 'ok');
+    form.reset();
+  });
+}
+
+function attachSellerReviewForm(id) {
+  const form = $('#sellerReviewForm');
+  if (!form) return;
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const u = currentUser();
+    if (!u) return;
+    const fd = new FormData(form);
+    const r = (typeof MMReviews === 'object') ? MMReviews.submitSellerReview({
+      storeId: id, customerEmail: u.email, customerName: u.name || u.email,
+      stars: Number(fd.get('stars')), text: fd.get('text')
+    }) : null;
+    if (r) { toast('Review submitted', 'ok'); render(); }
+    else toast('Could not submit (maybe already reviewed)', 'bad');
+  });
+}
+
 function attachReviewForm(id) {
   const form = $('#reviewForm');
   if (!form) return;
@@ -780,8 +863,52 @@ function viewAccount() {
         <p style="margin:0;color:var(--muted)">${esc(u.email)} · ${esc(roleOf(u))}</p></div>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
         ${isAdmin() ? '<a class="btn sm" href="#/admin">Admin dashboard</a>' : ''}
+        <a class="btn line sm" href="#/promotions">Promotions</a>
         <button class="btn line sm" data-signout>Sign out</button>
       </div>
+    </div>
+
+    <div class="panel">
+      <h2>Messages &amp; Customer Support</h2>
+      <p style="color:var(--muted)">Chat with sellers about products, storefronts and orders, and follow your support tickets.</p>
+      <div class="split-actions">
+        <a class="btn sm" href="#/messages">💬 Messaging Center <span class="mm-badge" data-mm-badge hidden></span></a>
+        <a class="btn sm line" href="#/support">Customer Support Center</a>
+        <a class="btn sm line" href="#/support/new">New support request</a>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Suki Rewards</h2>
+      <p style="color:var(--muted)">View your points, stamp cards and vouchers.</p>
+      <a class="btn sm sun" href="#/rewards">Open Suki Rewards Center</a>
+    </div>
+
+    <div class="panel">
+      <h2>My feedback history</h2>
+      <div class="rowlist">
+        ${(() => {
+          const mine = (state.customerFeedback || []).filter(f => normEmail(f.customerEmail) === normEmail(u.email));
+          if (!mine.length) return '<p style="color:var(--muted)">No feedback sent yet.</p>';
+          return mine.slice().reverse().map(f => `<div class="mini">
+            <span class="thumb">💬</span>
+            <div><b>${esc(f.subject || f.category)}</b><small>${esc(f.text.slice(0, 80))}${f.text.length > 80 ? '…' : ''} · ${esc(f.status)}</small>
+              ${f.adminResponse ? `<small style="color:var(--muted)">Admin: ${esc(f.adminResponse)}</small>` : ''}
+            </div>
+            <div class="spacer"><small>${new Date(f.createdAt).toLocaleDateString()}</small></div>
+          </div>`).join('');
+        })()}
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Send feedback</h2>
+      <form id="feedbackForm" style="display:grid;gap:8px">
+        <select name="category" class="input"><option value="general_suggestion">General suggestion</option><option value="product_quality">Product quality</option><option value="seller_communication">Seller communication</option><option value="order_fulfillment">Order fulfillment</option><option value="storefront_experience">Storefront experience</option><option value="marketplace_usability">Marketplace usability</option><option value="customer_support">Customer support</option></select>
+        <input name="subject" class="input" placeholder="Subject (optional)">
+        <textarea name="text" class="input" placeholder="Your feedback" required rows="3"></textarea>
+        <button class="btn sm" type="submit">Submit feedback</button>
+      </form>
     </div>
 
     <div class="panel">
@@ -814,6 +941,7 @@ function viewAccount() {
     <div class="panel">
       <div class="block-head row" style="margin-bottom:10px">
         <div><h2 style="margin:0">My deliveries</h2><p>COM Rider jobs for your orders.</p></div>
+        <a class="btn sm sun" href="#/orders">Order Center</a>
         <a class="btn sm line" href="#/deliver">Order a delivery</a>
       </div>
       <div class="rowlist">
@@ -1163,7 +1291,11 @@ function openContact(id) {
     <p class="formnote" style="margin-top:12px">${s.phone
       ? 'Tap the number to call or send a text. Pay the store in cash or by GCash.'
       : 'This store has not added a contact number yet. The owner can add it in the seller settings.'}</p>
-    <div class="modal-actions"><button class="btn" type="button" id="contactOk">Got it</button></div>
+    <div class="modal-actions">
+      ${typeof MMMessages === 'object' ? `<button class="btn" type="button" data-mm-store-chat="${esc(s.id)}">💬 Chat with seller</button>` : ''}
+      ${s.phone ? `<a class="btn line" href="tel:${esc(String(s.phone).replace(/\s/g, ''))}">Call or text</a>` : ''}
+      <button class="btn ${s.phone || typeof MMMessages === 'object' ? 'line' : ''}" type="button" id="contactOk">Close</button>
+    </div>
   </div>`);
   $('#contactOk').addEventListener('click', closeModal);
 }
@@ -1373,6 +1505,9 @@ window.addEventListener('popstate', render);
   window.__mmBooted = true;
   renderHeader();
   render();
+  if (typeof MMMessages === 'object' && typeof MMMessages.init === 'function') {
+    try { MMMessages.init().catch(err => console.warn('Messaging init:', err && err.message ? err.message : err)); } catch (err) { /* ignore */ }
+  }
   if (!window.__mmHoursTimer) {
     window.__mmHoursTimer = setInterval(refreshLiveStoreHours, 30000);
   }

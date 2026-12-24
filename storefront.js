@@ -339,6 +339,11 @@ function viewStorefront(slug, params) {
     <div class="wrap sf-body">
       ${sf.announcement ? `<div class="sf-announce" role="note"><b>📢 Announcement</b><span>${esc(sf.announcement)}</span></div>` : ''}
       ${sf.promo ? `<div class="sf-promo" role="note"><b>🏷️ Promotion</b><span>${esc(sf.promo)}</span></div>` : ''}
+      ${(() => {
+        const ap = (typeof MMPromotions === 'object') ? MMPromotions.activePromotions(store.id) : [];
+        if (!ap.length) return '';
+        return `<div class="sf-promo" role="note"><b>🎯 Active promotions</b><span>${ap.map(p => `${esc(p.name)} — ${p.discountType === 'percentage' ? p.discountValue + '% off' : '₱' + p.discountValue + ' off'}`).join(' · ')}</span></div>`;
+      })()}
 
       <div class="sf-layout">
         <main class="sf-main">
@@ -369,6 +374,18 @@ function viewStorefront(slug, params) {
             <p class="formnote">Prices and availability come straight from the seller's MorionMarket product list, so what you see is current.</p>
             <button type="button" class="btn sm line" data-sf-report-open="${esc(store.id)}">🚩 Report this storefront</button>
           </div>
+          ${(() => {
+            const sid = store.id;
+            const camps = (typeof MMSuki === 'object') ? MMSuki.allCampaigns().filter(c => c.storeId === sid && c.status === 'active') : [];
+            const vchs = (typeof MMSuki === 'object') ? MMSuki.allVouchers().filter(v => v.storeId === sid && v.status === 'active') : [];
+            if (!camps.length && !vchs.length) return '';
+            return `<div class="panel sf-loyalty">
+              <h3>Suki Rewards</h3>
+              ${camps.map(c => `<p style="margin:0 0 4px"><b>${esc(c.name)}</b><br><small style="color:var(--muted)">${esc(c.description || '')}</small></p>`).join('')}
+              ${vchs.length ? `<div style="margin-top:6px">${vchs.map(v => `<span class="badge">${esc(v.title)}</span>`).join(' ')}</div>` : ''}
+              <p class="formnote">Sign in to earn points and claim rewards.</p>
+            </div>`;
+          })()}
           <div class="panel sf-trust">
             <h3>Trust &amp; verification</h3>
             ${isVerified(store)
@@ -388,6 +405,16 @@ function mountStorefront(store, params) {
   if (params && params.get('src') === 'qr' && typeof qrRecordVisit === 'function') {
     qrRecordVisit(store, params.get('k'));
   }
+  // Phase 6: record a storefront view event (dedup per session per store).
+  try {
+    if (typeof MMAnalytics === 'object' && typeof MMAnalytics.recordEvent === 'function') {
+      const key = 'mm_sf_view_' + store.id;
+      if (!sessionStorage.getItem(key)) {
+        sessionStorage.setItem(key, '1');
+        MMAnalytics.recordEvent(store.id, 'storefront_view', { source: (params && params.get('src')) || 'direct' });
+      }
+    }
+  } catch (e) {}
   const preview = !!(params && params.get('preview') === '1' && canEditStore(store));
   if (preview || sfView.storeId !== store.id) {
     sfView = { q: '', section: 'all', limit: 12, storeId: store.id };
@@ -436,6 +463,7 @@ function openSfProduct(storeId, i) {
         ${isVerified(store) ? verifyBadge(store, 'Verified seller') : ''}
       </div>
       ${p[3] ? `<p style="margin:.4em 0">${esc(p[3])}</p>` : '<p class="formnote">No description added for this product.</p>'}
+      <div id="sfProdReviews" style="margin-top:12px"></div>
       <div class="modal-actions" style="margin-top:12px">
         <button class="btn line" type="button" id="sfProdFull">Open store page</button>
         ${soldOut
@@ -446,6 +474,44 @@ function openSfProduct(storeId, i) {
   </div>`);
   $('#sfProdFull')?.addEventListener('click', () => { closeModal(); go('#/store/' + encodeURIComponent(store.id)); });
   $('#sfOrderBtn')?.addEventListener('click', () => { closeModal(); go('#/deliver?store=' + encodeURIComponent(store.id) + '&product=' + i); });
+  // Product reviews
+  const productId = p[6] || null;
+  const revBox = $('#sfProdReviews');
+  if (revBox && typeof MMReviews === 'object') {
+    const rlist = MMReviews.productReviews(productId);
+    const avg = MMReviews.avgStars(rlist.filter(r => r.status === 'published'));
+    const pub = rlist.filter(r => r.status === 'published');
+    revBox.innerHTML = `<div class="panel" style="padding:10px">
+      <h4 style="margin:0 0 6px">Reviews ${pub.length ? '(' + pub.length + ' · ' + avg.toFixed(1) + '★)' : ''}</h4>
+      ${pub.length ? pub.slice(0,5).map(r => `<div style="border-bottom:1px solid var(--line);padding:6px 0">
+        <div><b>${esc(r.customerName || r.customerEmail)}</b> · ${'★'.repeat(r.stars)}${'☆'.repeat(5-r.stars)} ${r.verifiedPurchase ? '<span class="badge approved" style="font-size:10px">Verified</span>' : ''}</div>
+        ${r.title ? `<div style="font-weight:600;font-size:13px">${esc(r.title)}</div>` : ''}
+        <div style="font-size:13px">${esc(r.text)}</div>
+        <div style="font-size:11px;color:var(--muted)">${new Date(r.createdAt).toLocaleDateString()} ${currentUser() ? '<button class="btn sm line" style="font-size:10px;padding:1px 6px" data-reportreview="product:' + esc(r.id) + '">Report</button>' : ''}</div>
+        ${MMReviews.replies('product', r.id).map(rp => `<div style="margin-left:12px;padding:4px 8px;background:var(--bg2,#f5f5f5);border-radius:6px;margin-top:4px;font-size:12px"><b>Seller:</b> ${esc(rp.text)}</div>`).join('')}
+        ${canEditStore(store) ? `<details style="margin-top:4px"><summary style="cursor:pointer;font-size:11px">Reply</summary><form data-sellerreply="${esc(r.id)}" style="margin-top:4px;display:grid;gap:4px"><textarea name="text" class="input" rows="2" required></textarea><button class="btn sm" type="submit">Send reply</button></form></details>` : ''}
+      </div>`).join('') : '<p style="color:var(--muted);font-size:13px">No reviews yet.</p>'}
+      ${!productId ? '<p style="font-size:12px;color:var(--muted);margin-top:6px">Reviews are not available for this product yet.</p>' : currentUser() ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">Write a review</summary>
+        <form id="sfProdReviewForm" style="margin-top:8px;display:grid;gap:6px">
+          <select name="stars" class="input" style="max-width:120px"><option value="5">5 ★</option><option value="4">4 ★</option><option value="3">3 ★</option><option value="2">2 ★</option><option value="1">1 ★</option></select>
+          <input name="title" class="input" placeholder="Title (optional)">
+          <textarea name="text" class="input" placeholder="Your review" required rows="3"></textarea>
+          <button class="btn sm" type="submit">Submit review</button>
+        </form></details>` : '<p style="font-size:12px;color:var(--muted);margin-top:6px">Sign in to write a review.</p>'}
+    </div>`;
+    const form = $('#sfProdReviewForm');
+    if (form) form.addEventListener('submit', e => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const u = currentUser();
+      const r = MMReviews.submitProductReview({
+        productId, storeId: store.id, customerEmail: u.email, customerName: u.name || u.email,
+        stars: Number(fd.get('stars')), title: fd.get('title'), text: fd.get('text')
+      });
+      if (r) { toast('Review submitted', 'ok'); closeModal(); openSfProduct(store.id, i); }
+      else toast('Could not submit review (maybe already reviewed)', 'bad');
+    });
+  }
 }
 
 /* ---------- storefront directory ---------- */

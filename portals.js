@@ -23,6 +23,37 @@ function statBox(label, value, small) {
   return `<div class="statbox"><b>${value}</b><small>${esc(label)}${small ? ' · ' + esc(small) : ''}</small></div>`;
 }
 
+// Phase 4: seller reply + report delegation
+document.addEventListener('submit', e => {
+  const form = e.target.closest && e.target.closest('[data-sellerreply]');
+  if (!form) return;
+  e.preventDefault();
+  const u = currentUser();
+  if (!u) return;
+  const reviewId = form.dataset.sellerreply;
+  const fd = new FormData(form);
+  const text = String(fd.get('text') || '').trim();
+  if (!text) return;
+  const store = myStore();
+  if (typeof MMReviews === 'object') MMReviews.replyToReview('seller', reviewId, u.email, store ? store.id : null, text);
+  toast('Reply posted.', 'ok');
+  render();
+});
+document.addEventListener('click', e => {
+  const btn = e.target.closest && e.target.closest('[data-reportreview]');
+  if (!btn) return;
+  const u = currentUser();
+  if (!u) { toast('Sign in to report.', 'bad'); return; }
+  const val = btn.dataset.reportreview;
+  const parts = val.split(':');
+  const type = parts[0] === 'product' ? 'product' : 'seller';
+  const reviewId = parts[1];
+  const reason = prompt('Reason (spam/abuse/fake/inappropriate/other):', 'inappropriate');
+  if (!reason) return;
+  if (typeof MMReviews === 'object') MMReviews.reportReview(type, reviewId, u.email, reason, '');
+  toast('Report submitted.', 'ok');
+});
+
 /* ================= SELLER ================= */
 function viewSeller() {
   const u = currentUser();
@@ -80,11 +111,48 @@ function viewSeller() {
       ${statBox('orders open', open)}
       ${statBox('sales', peso(sales))}
     </div>
+    <div style="margin-bottom:12px"><a class="btn line" href="#/seller/messages">💬 Messages <span class="mm-badge" data-mm-badge hidden></span></a> <a class="btn line" href="#/seller/orders">Order Management</a> <a class="btn line" href="#/seller/promotions">Promotion Center</a> <a class="btn line" href="#/promotions">Customer Promotions</a> <a class="btn line" href="#/seller/analytics">Business Analytics</a></div>
+
+    <div class="panel" style="margin-bottom:12px">
+      <h3 style="margin:0 0 6px">Reputation</h3>
+      ${(() => {
+        const rep = (typeof MMReviews === 'object') ? MMReviews.sellerReputation(store.id) : null;
+        if (!rep) return '<p style="color:var(--muted)">Reviews module unavailable.</p>';
+        return `<p style="margin:0 0 6px">Average: <b>${rep.avgStars}★</b> · ${rep.totalReviews} review${rep.totalReviews === 1 ? '' : 's'} · ${rep.verifiedPct}% verified</p>
+        <div style="font-size:12px;color:var(--muted)">5★:${rep.counts[5]} 4★:${rep.counts[4]} 3★:${rep.counts[3]} 2★:${rep.counts[2]} 1★:${rep.counts[1]}</div>`;
+      })()}
+    </div>
+
+    <div class="panel" style="margin-bottom:12px">
+      <h3 style="margin:0 0 6px">Suki Rewards</h3>
+      <p style="color:var(--muted);margin:0 0 8px">Manage loyalty campaigns, points, stamp cards and vouchers.</p>
+      <a class="btn sm sun" href="#/seller/loyalty">Open Loyalty Manager</a>
+    </div>
 
     ${verifyCard('store', store)}
 
     ${typeof renderSellerStorefrontPanel === 'function' ? renderSellerStorefrontPanel(store) : ''}
     ${typeof renderSellerQrPanel === 'function' ? renderSellerQrPanel(store) : ''}
+
+    <div class="panel" style="margin-bottom:12px">
+      <h3 style="margin:0 0 6px">Reviews for your store</h3>
+      ${(() => {
+        const revs = (typeof MMReviews === 'object') ? MMReviews.sellerReviews(store.id).filter(r => r.status === 'published') : [];
+        if (!revs.length) return '<p style="color:var(--muted);font-size:13px">No seller reviews yet.</p>';
+        return revs.slice(0,20).map(r => `<div style="border-bottom:1px solid var(--line);padding:8px 0">
+          <div><b>${esc(r.customerName || r.customerEmail)}</b> · ${'★'.repeat(r.stars)}${'☆'.repeat(5-r.stars)}</div>
+          <div style="font-size:13px">${esc(r.text)}</div>
+          ${MMReviews.replies('seller', r.id).map(rp => `<div style="margin-left:12px;padding:4px 8px;background:var(--bg2,#f5f5f5);border-radius:6px;margin-top:4px;font-size:12px"><b>You:</b> ${esc(rp.text)}</div>`).join('')}
+          <details style="margin-top:4px"><summary style="cursor:pointer;font-size:12px">Reply</summary>
+            <form data-sellerreply="${esc(r.id)}" style="margin-top:4px;display:grid;gap:4px">
+              <textarea name="text" class="input" rows="2" required></textarea>
+              <button class="btn sm" type="submit">Send reply</button>
+            </form>
+          </details>
+          <button class="btn sm line" data-reportreview="seller:${esc(r.id)}" style="margin-top:4px">Report</button>
+        </div>`).join('');
+      })()}
+    </div>
 
     <div class="admin-grid">
       ${productsPanel(store)}
@@ -450,13 +518,19 @@ function viewDeliver(params) {
         ${!stores.length ? `<div class="vnote pend" style="margin-bottom:12px">🏪 <b>No live store yet.</b> Delivery requests require at least one live store on MorionMarket. <a href="#/stores" style="font-weight:600">Browse stores</a> or <button type="button" class="link" data-sell="1">create a storefront</button>.</div>` : ''}
         <form id="deliverBook">
           <label class="field"><span>Store</span><select name="storeId" ${!stores.length ? 'disabled' : ''}>${stores.length ? stores.map(s => `<option value="${esc(s.id)}" ${s.id === (s0 && s0.id) ? 'selected' : ''}>${esc(s.name)} · ${esc(s.town)}</option>`).join('') : '<option value="">No live store available yet</option>'}</select></label>
+          <label class="field"><span>Fulfillment</span><select name="fulfillmentMethod">
+            <option value="delivery">Delivery by COM Rider</option>
+            <option value="pickup">Pickup at the store</option>
+          </select></label>
           <div class="grid2">
             <label class="field"><span>Your name</span><input name="name" required value="${esc(u ? u.name : '')}" placeholder="Juan Dela Cruz"></label>
             <label class="field"><span>Mobile number</span><input name="phone" required placeholder="0917 000 0000"></label>
             <label class="field"><span>Drop-off town</span><select name="town">${TOWNS.map(t => `<option>${esc(t)}</option>`).join('')}</select></label>
             <label class="field"><span>Order total (₱)</span><input name="total" type="number" min="0" value="0"></label>
+            <label class="field"><span>Promo code</span><input name="promoCode" placeholder="e.g. SAVE10"></label>
           </div>
-          <label class="field"><span>Full address</span><input name="address" required placeholder="Purok, barangay, landmark"></label>
+          <div class="product" style="margin-bottom:12px;background:#eef7ee" id="promoDiscountBox" hidden><span>Discount</span><b id="promoDiscount">₱0</b></div>
+          <label class="field"><span>Full address (needed for delivery)</span><input name="address" placeholder="Purok, barangay, landmark"></label>
           <label class="field"><span>Note for the store</span><input name="note" placeholder="e.g. 1 kg pork belly"></label>
           <div class="product" style="margin-bottom:12px;background:#fff7ea"><span>Rider fee</span><b id="deliverFee">₱25</b></div>
           <button class="btn" type="submit" ${!stores.length ? 'disabled' : ''}>Request a rider</button>
@@ -506,9 +580,32 @@ function deliverUpdateFee() {
   const form = $('#deliverBook');
   if (!form) return;
   const s = state.stores.find(x => x.id === form.storeId.value);
-  const fee = s ? deliveryFee(s.town, form.town.value) : 25;
+  const pickup = !!(form.fulfillmentMethod && form.fulfillmentMethod.value === 'pickup');
+  const fee = pickup ? 0 : (s ? deliveryFee(s.town, form.town.value) : 25);
   $('#deliverFee').textContent = peso(fee);
+  const btn = form.querySelector('button[type=submit]');
+  if (btn) btn.textContent = pickup ? 'Place pickup order' : 'Request a rider';
   if (typeof mountMaps === 'function') mountMaps();
+}
+
+function deliverUpdatePromo() {
+  const form = $('#deliverBook');
+  if (!form) return;
+  const box = document.getElementById('promoDiscountBox');
+  const amt = document.getElementById('promoDiscount');
+  if (!box || !amt) return;
+  const s = state.stores.find(x => x.id === form.storeId.value);
+  const code = String(form.promoCode.value || '').trim();
+  const total = Number(form.total.value) || 0;
+  const u = (typeof currentUser === 'function') ? currentUser() : null;
+  if (!code || !s || typeof MMPromotions !== 'object') { box.hidden = true; return; }
+  const v = MMPromotions.validatePromoCode(code, u ? u.email : '', s.id, total, []);
+  if (v.ok) {
+    box.hidden = false;
+    amt.textContent = peso(v.discount);
+  } else {
+    box.hidden = true;
+  }
 }
 
 function portalMounted() {
@@ -536,23 +633,51 @@ function portalMounted() {
   const deliver = $('#deliverBook');
   if (deliver) {
     deliverUpdateFee();
+    deliverUpdatePromo();
     deliver.addEventListener('change', deliverUpdateFee);
+    deliver.addEventListener('change', deliverUpdatePromo);
+    deliver.addEventListener('input', deliverUpdatePromo);
     deliver.addEventListener('submit', e => {
       e.preventDefault();
       const fd = new FormData(deliver);
       const s = state.stores.find(x => x.id === fd.get('storeId'));
       if (!s) { toast('Choose a live store first.', 'bad'); return; }
       const u = currentUser();
-      const fee = deliveryFee(s.town, String(fd.get('town')));
-      state.deliveries.push({
+      const method = String(fd.get('fulfillmentMethod') || 'delivery') === 'pickup' ? 'pickup' : 'delivery';
+      const address = String(fd.get('address') || '').trim() || (method === 'pickup' ? 'Pickup at store' : '');
+      if (method === 'delivery' && !address) { toast('Enter your delivery address.', 'bad'); return; }
+      const fee = method === 'pickup' ? 0 : deliveryFee(s.town, String(fd.get('town')));
+      const rawTotal = Number(fd.get('total')) || 0;
+      const code = String(fd.get('promoCode') || '').trim();
+      let discount = 0;
+      let promoCodeId = null;
+      let promotionId = null;
+      if (code && typeof MMPromotions === 'object') {
+        const v = MMPromotions.validatePromoCode(code, u ? u.email : '', s.id, rawTotal, []);
+        if (v.ok) { discount = v.discount; promoCodeId = v.code.id; promotionId = v.promotion.id; }
+        else if (code) { toast(v.reason || 'Invalid promo code', 'bad'); }
+      }
+      const finalTotal = Math.max(0, rawTotal - discount);
+      const newOrder = {
         id: uid('d'), storeId: s.id, storeName: s.name, buyerEmail: u ? u.email : '',
         buyerName: String(fd.get('name')).trim(), phone: String(fd.get('phone')).trim(),
-        town: String(fd.get('town')), address: String(fd.get('address')).trim(),
-        note: String(fd.get('note') || '').trim(), fee, total: Number(fd.get('total')) || 0,
-        status: 'requested', riderEmail: '', date: new Date().toISOString().slice(0, 10)
-      });
+        town: String(fd.get('town')), address,
+        note: String(fd.get('note') || '').trim(), fee, total: finalTotal,
+        originalTotal: rawTotal, discount, promoCode: code || '', promoCodeId, promotionId,
+        status: 'requested', riderEmail: '', date: new Date().toISOString().slice(0, 10),
+        orderStatus: 'placed', fulfillmentMethod: method, paymentStatus: 'unpaid',
+        instructions: String(fd.get('note') || '').trim(), refundStatus: 'none'
+      };
+      state.deliveries.push(newOrder);
+      if (typeof MMOrders === 'object' && typeof MMOrders.onOrderCreated === 'function') {
+        try { MMOrders.onOrderCreated(newOrder); } catch (err) { /* ignore */ }
+      }
+      if (discount > 0 && promoCodeId && typeof MMPromotions === 'object') {
+        MMPromotions.redeemPromoCode(code, u ? u.email : '', s.id, null, discount);
+        if (promotionId) MMPromotions.recordEvent(promotionId, 'redeem', { customerEmail: u ? u.email : '' });
+      }
       save();
-      toast('Rider requested. Watch the status in your account.', 'ok');
+      toast(method === 'pickup' ? 'Pickup order placed. Watch the status in your account.' : 'Rider requested. Watch the status in your account.', 'ok');
       if (u) go('#/account');
       else deliver.reset();
     });
@@ -665,7 +790,11 @@ document.addEventListener('click', e => {
   if (next) {
     const d = state.deliveries.find(x => x.id === next.dataset.ridernext);
     if (!d) return;
+    const wasDelivered = d.status !== 'delivered';
     d.status = d.status === 'accepted' ? 'picked' : 'delivered';
+    if (d.status === 'delivered' && wasDelivered && typeof MMSuki === 'object') {
+      try { MMSuki.onDeliveryCompleted(d); } catch (e) { /* ignore */ }
+    }
     save(); render();
     toast(d.status === 'picked' ? 'Order picked up.' : 'Delivery complete. Salamat!', 'ok');
     return;

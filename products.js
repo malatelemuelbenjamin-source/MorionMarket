@@ -61,6 +61,7 @@ function productCards(store) {
           ${soldOut
             ? '<span class="porder sold">Sold out</span>'
             : `<a class="porder" href="#/deliver?store=${encodeURIComponent(store.id)}">Order →</a>`}
+          <button type="button" class="mm-ask" data-mm-product-chat="${esc(store.id)}" data-mm-product-name="${esc(p[0])}" title="Ask the seller about this product">Ask seller</button>
         </div>
       </div>
       <i class="pshine"></i>
@@ -164,8 +165,8 @@ document.addEventListener('click', async e => {
       const desc = String(fd.get('description') || '').trim().slice(0, 300);
       const available = !!fd.get('available');
       const section = String(fd.get('section') || '').trim().slice(0, 32);
-      if (i >= 0) s.products[i] = [name, price, p[2] || '', desc, available, section];
-      else s.products.push([name, price, '', desc, available, section]);
+      if (i >= 0) s.products[i] = [name, price, p[2] || '', desc, available, section, p[6] || ''];
+      else s.products.push([name, price, '', desc, available, section, (typeof newUuid === 'function' ? newUuid() : '')]);
       save(); closeModal(); render(); refreshProductModal();
       toast('Product saved.', 'ok');
     });
@@ -186,7 +187,7 @@ document.addEventListener('click', async e => {
     try {
       const data = await saveImage(file, { maxW: 900, quality: 0.62, folder: 'products' });
       const old = p[2];
-      s.products[i] = [p[0], p[1], data, p[3] || '', p[4] !== false, String(p[5] || '')];
+      s.products[i] = [p[0], p[1], data, p[3] || '', p[4] !== false, String(p[5] || ''), p[6] || ''];
       save(); render(); refreshProductModal();
       if (old && old !== data) dropImage(old);
       toast('Product photo saved. It shows on your store page.', 'ok');

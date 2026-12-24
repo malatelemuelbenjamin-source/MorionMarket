@@ -23,6 +23,7 @@ function viewAdmin() {
       <button class="tab" data-tab="stores">Stores</button>
       <button class="tab" data-tab="storefronts">Storefronts <span id="sfTabCount"></span></button>
       <button class="tab" data-tab="qrcodes">QR &amp; NFC <span id="qrTabCount"></span></button>
+      <button class="tab" data-tab="suki">Suki Rewards <span id="sukiTabCount"></span></button>
       <button class="tab" data-tab="ops">Deliveries &amp; rides</button>
       <button class="tab" data-tab="digital">Digital Portal <span id="digCount"></span></button>
       <button class="tab" data-tab="services">Verified Services <span id="srvCount"></span></button>
@@ -31,6 +32,12 @@ function viewAdmin() {
       <button class="tab" data-tab="app">App &amp; APK</button>
       <button class="tab" data-tab="design">Site design</button>
       <button class="tab" data-tab="people">People &amp; reviews</button>
+      <button class="tab" data-tab="reviews">Phase 4 Reviews <span id="revModCount"></span></button>
+      <button class="tab" data-tab="promotions">Phase 5 Promotions <span id="promoTabCount"></span></button>
+      <button class="tab" data-tab="analytics">Phase 6 Analytics</button>
+      <button class="tab" data-tab="orders">Phase 7 Orders <span id="ordTabCount"></span></button>
+      <button class="tab" data-tab="messages">Phase 8 Messages &amp; Support <span id="mmTabCount"></span></button>
+      <button class="tab" data-tab="security">Phase 9 Security &amp; Trust</button>
     </div>
     <div id="adminPanel"></div>
   </section>`;
@@ -57,6 +64,21 @@ function paintAdmin() {
     const openSf = typeof sfOpenReports === 'function' ? sfOpenReports().length : 0;
     sfc.textContent = openSf ? '⚑ ' + openSf : '';
   }
+  const rmc = $('#revModCount');
+  if (rmc) {
+    const pending = (state.reviewReports || []).filter(r => r.status === 'pending').length + (state.customerFeedback || []).filter(r => r.status === 'submitted' || r.status === 'in_review').length;
+    rmc.textContent = pending ? '⚑ ' + pending : '';
+  }
+  const otc = $('#ordTabCount');
+  if (otc && typeof MMOrders === 'object') {
+    const s = MMOrders.adminSummary();
+    otc.textContent = s.openIssues ? '⚑ ' + s.openIssues : (s.active ? s.active + ' active' : '');
+  }
+  const ptc = $('#promoTabCount');
+  if (ptc) {
+    const active = (state.promotions || []).filter(p => p.status === 'active').length;
+    ptc.textContent = active ? active + ' active' : '';
+  }
   const qrc = $('#qrTabCount');
   if (qrc) {
     const openQr = typeof qrAbuseReports === 'function' ? qrAbuseReports().filter(r => r.status === 'open').length : 0;
@@ -69,6 +91,7 @@ function paintAdmin() {
     : adminTab === 'stores' ? admStores()
     : adminTab === 'storefronts' ? (typeof admStorefronts === 'function' ? admStorefronts() : '<div class="panel">Storefront module unavailable.</div>')
     : adminTab === 'qrcodes' ? (typeof admQrCodes === 'function' ? admQrCodes() : '<div class="panel">QR module unavailable.</div>')
+    : adminTab === 'suki' ? (typeof MMSuki === 'object' ? MMSuki.adminSuki() : '<div class="panel">Suki module unavailable.</div>')
     : adminTab === 'ops' ? admOps()
     : adminTab === 'digital' ? (typeof MMDigital === 'object' ? MMDigital.renderAdminSection() : '<div class="panel">Digital module unavailable.</div>')
     : adminTab === 'services' ? (typeof MMServices === 'object' ? MMServices.renderAdminSection('overview', { standalone: false }) : '<div class="panel">Verified Services module unavailable.</div>')
@@ -76,7 +99,18 @@ function paintAdmin() {
     : adminTab === 'jobs' ? (typeof MMJobs === 'object' ? MMJobs.renderAdminSection() : '<div class="panel">Post &amp; Jobs module unavailable.</div>')
     : adminTab === 'app' ? (typeof MMPwa === 'object' ? MMPwa.renderAdminAppSection() : '<div class="panel">App &amp; APK module unavailable.</div>')
     : adminTab === 'design' ? admDesign()
+    : adminTab === 'reviews' ? admReviewsPhase4()
+    : adminTab === 'promotions' ? admPromotionsPhase5()
+    : adminTab === 'analytics' ? (typeof MMAnalytics === 'object' ? MMAnalytics.adminDashboard() : '<div class="panel">Analytics module unavailable.</div>')
+    : adminTab === 'orders' ? (typeof MMOrders === 'object' ? MMOrders.adminOrders() : '<div class="panel">Orders module unavailable.</div>')
+    : adminTab === 'messages' ? (typeof MMMessages === 'object' ? MMMessages.adminSection() : '<div class="panel">Messages module unavailable.</div>')
+    : adminTab === 'security' ? (typeof MMSecurity === 'object' ? MMSecurity.adminSection() : '<div class="panel">Security module unavailable.</div>')
     : admPeople();
+  const mmtc = $('#mmTabCount');
+  if (mmtc && typeof MMMessages === 'object' && typeof MMMessages.adminBadge === 'function') {
+    const n = Number(MMMessages.adminBadge()) || 0;
+    mmtc.textContent = n ? '⚑ ' + n : '';
+  }
   if (adminTab === 'design') attachDesignForm();
 }
 
@@ -435,6 +469,111 @@ function admPeople() {
   </div>`;
 }
 
+function admReviewsPhase4() {
+  const pr = (state.productReviews || []).filter(r => r.status !== 'deleted');
+  const sr = (state.sellerReviews || []).filter(r => r.status !== 'deleted');
+  const reps = state.reviewReports || [];
+  const fb = state.customerFeedback || [];
+  const pendingReports = reps.filter(r => r.status === 'pending').length;
+  const pendingFb = fb.filter(r => r.status === 'submitted' || r.status === 'in_review').length;
+  return `<div class="admin-grid">
+    <div class="panel">
+      <h2>Product reviews (${pr.length})</h2>
+      <div class="admin-list">
+        ${pr.length ? pr.slice(0,50).map(r => `<div class="admin-item">
+          <div class="info"><b>${esc(r.customerName || r.customerEmail)}</b> · ${'★'.repeat(r.stars)} · ${esc(r.productId || '')}
+            <p>${esc(r.text)}</p>
+            <small style="color:var(--muted)">status: ${esc(r.status)} · ${new Date(r.createdAt).toLocaleDateString()}</small>
+          </div>
+          <div class="acts">
+            ${r.status !== 'published' ? `<button class="btn sm" data-admrev="approve" data-type="product" data-id="${esc(r.id)}">Approve</button>` : ''}
+            ${r.status !== 'hidden' ? `<button class="btn sm line" data-admrev="hide" data-type="product" data-id="${esc(r.id)}">Hide</button>` : ''}
+            ${r.status !== 'removed' ? `<button class="btn sm bad" data-admrev="remove" data-type="product" data-id="${esc(r.id)}">Remove</button>` : ''}
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No product reviews.</p>'}
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Seller reviews (${sr.length})</h2>
+      <div class="admin-list">
+        ${sr.length ? sr.slice(0,50).map(r => `<div class="admin-item">
+          <div class="info"><b>${esc(r.customerName || r.customerEmail)}</b> · ${'★'.repeat(r.stars)} · store ${esc(r.storeId)}
+            <p>${esc(r.text)}</p>
+            <small style="color:var(--muted)">status: ${esc(r.status)}</small>
+          </div>
+          <div class="acts">
+            ${r.status !== 'published' ? `<button class="btn sm" data-admrev="approve" data-type="seller" data-id="${esc(r.id)}">Approve</button>` : ''}
+            ${r.status !== 'hidden' ? `<button class="btn sm line" data-admrev="hide" data-type="seller" data-id="${esc(r.id)}">Hide</button>` : ''}
+            ${r.status !== 'removed' ? `<button class="btn sm bad" data-admrev="remove" data-type="seller" data-id="${esc(r.id)}">Remove</button>` : ''}
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No seller reviews.</p>'}
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Review reports (${reps.length}, ${pendingReports} pending)</h2>
+      <div class="admin-list">
+        ${reps.length ? reps.slice(0,50).map(r => `<div class="admin-item">
+          <div class="info"><b>${esc(r.reason)}</b> · ${esc(r.reviewType)} ${esc(r.reviewId)}
+            <p>${esc(r.details)}</p>
+            <small style="color:var(--muted)">${esc(r.reporterEmail)} · ${esc(r.status)}</small>
+          </div>
+          <div class="acts">
+            ${r.status === 'pending' ? `<button class="btn sm" data-admrep="resolve" data-id="${esc(r.id)}">Resolve</button>
+            <button class="btn sm bad" data-admrep="dismiss" data-id="${esc(r.id)}">Dismiss</button>` : ''}
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No reports.</p>'}
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Customer feedback (${fb.length}, ${pendingFb} open)</h2>
+      <div class="admin-list">
+        ${fb.length ? fb.slice(0,50).map(r => `<div class="admin-item">
+          <div class="info"><b>${esc(r.subject || r.category)}</b> · ${esc(r.customerName || r.customerEmail)}
+            <p>${esc(r.text)}</p>
+            ${r.adminResponse ? `<p style="color:var(--muted)">Response: ${esc(r.adminResponse)}</p>` : ''}
+            <small style="color:var(--muted)">status: ${esc(r.status)}</small>
+          </div>
+          <div class="acts">
+            <button class="btn sm line" data-admfb="respond" data-id="${esc(r.id)}">Respond</button>
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No feedback.</p>'}
+      </div>
+    </div>
+  </div>`;
+}
+
+function admPromotionsPhase5() {
+  const promos = state.promotions || [];
+  const codes = state.promoCodes || [];
+  const reds = state.couponRedemptions || [];
+  return `<div class="admin-grid">
+    <div class="panel">
+      <h2>Promotions (${promos.length})</h2>
+      <div class="admin-list">
+        ${promos.length ? promos.slice(0,100).map(p => `<div class="admin-item">
+          <div class="info"><b>${esc(p.name)}</b> · ${esc(p.storeId)} · ${esc(p.status)}
+            <p>${esc(p.description || '')}</p>
+            <small style="color:var(--muted)">discount: ${p.discountType === 'percentage' ? p.discountValue + '%' : '₱' + p.discountValue} · ${new Date(p.createdAt).toLocaleDateString()}</small>
+          </div>
+          <div class="acts">
+            ${p.status !== 'suspended' ? `<button class="btn sm bad" data-admpromo="suspend" data-id="${esc(p.id)}">Suspend</button>` : '<span class="badge">suspended</span>'}
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No promotions.</p>'}
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Promo codes (${codes.length}) · Redemptions (${reds.length})</h2>
+      <div class="admin-list">
+        ${codes.length ? codes.slice(0,100).map(c => `<div class="admin-item">
+          <div class="info"><b>${esc(c.code)}</b> · store ${esc(c.storeId)} · ${esc(c.status)}
+            <small style="color:var(--muted)">used ${reds.filter(r => r.promoCodeId === c.id).length} time(s)</small>
+          </div>
+        </div>`).join('') : '<p style="color:var(--muted)">No promo codes.</p>'}
+      </div>
+    </div>
+  </div>`;
+}
+
 /* ---------- store edit form ---------- */
 function storeForm(s) {
   const src = s && s.photo ? s.photo : '';
@@ -507,7 +646,7 @@ function openStoreForm(id) {
     const products = String(fd.get('products') || '').split('\n').map(line => line.split('|').map(x => x.trim()))
       .filter(a => a[0]).map(a => {
         const old = oldList.find(p => String(p[0]).toLowerCase() === a[0].toLowerCase());
-        return [a[0], Number(a[1]) || 0, old ? (old[2] || '') : '', old ? (old[3] || '') : '', old ? old[4] !== false : true, old ? (old[5] || '') : ''];
+        return [a[0], Number(a[1]) || 0, old ? (old[2] || '') : '', old ? (old[3] || '') : '', old ? old[4] !== false : true, old ? (old[5] || '') : '', old && old[6] ? old[6] : (typeof newUuid === 'function' ? newUuid() : '')];
       });
     const data = {
       name: String(fd.get('name')).trim(),
@@ -725,5 +864,71 @@ document.addEventListener('click', e => {
       location.hash = '#/';
       location.reload();
     }, 'Reset');
+  }
+});
+// Phase 4 admin event handlers (reviews/reports/feedback)
+document.addEventListener('click', e => {
+  if (!isAdmin() || !e.target.closest('#adminPanel')) return;
+  const revBtn = e.target.closest('[data-admrev]');
+  if (revBtn) {
+    const id = revBtn.dataset.id;
+    const type = revBtn.dataset.type;
+    const action = revBtn.dataset.admrev;
+    const coll = type === 'product' ? 'productReviews' : 'sellerReviews';
+    const arr = state[coll] || [];
+    const r = arr.find(x => x.id === id);
+    if (!r) return;
+    if (action === 'approve') r.status = 'published';
+    else if (action === 'hide') r.status = 'hidden';
+    else if (action === 'remove') r.status = 'removed';
+    r.updatedAt = new Date().toISOString();
+    state.reviewModLog = state.reviewModLog || [];
+    state.reviewModLog.unshift({ id: (typeof uid === 'function' ? uid('rml') : 'rml' + Math.random().toString(36).slice(2,8)), reviewType: type, reviewId: id, moderatorEmail: (currentUser() && currentUser().email) || '', action, reason: '', createdAt: new Date().toISOString() });
+    if (typeof save === 'function') save();
+    if (typeof paintAdmin === 'function') paintAdmin();
+    toast('Review updated.', 'ok');
+    return;
+  }
+  const repBtn = e.target.closest('[data-admrep]');
+  if (repBtn) {
+    const id = repBtn.dataset.id;
+    const action = repBtn.dataset.admrep;
+    const r = (state.reviewReports || []).find(x => x.id === id);
+    if (!r) return;
+    if (action === 'resolve') { r.status = 'resolved'; r.resolvedBy = (currentUser() && currentUser().email) || ''; r.resolvedAt = new Date().toISOString(); }
+    else if (action === 'dismiss') { r.status = 'dismissed'; r.resolvedBy = (currentUser() && currentUser().email) || ''; r.resolvedAt = new Date().toISOString(); }
+    if (typeof save === 'function') save();
+    if (typeof paintAdmin === 'function') paintAdmin();
+    toast('Report updated.', 'ok');
+    return;
+  }
+  const fbBtn = e.target.closest('[data-admfb]');
+  if (fbBtn) {
+    const id = fbBtn.dataset.id;
+    const r = (state.customerFeedback || []).find(x => x.id === id);
+    if (!r) return;
+    const resp = prompt('Admin response:', r.adminResponse || '');
+    if (resp === null) return;
+    r.adminResponse = resp;
+    r.respondedBy = (currentUser() && currentUser().email) || '';
+    r.respondedAt = new Date().toISOString();
+    r.status = 'responded';
+    r.updatedAt = new Date().toISOString();
+    if (typeof save === 'function') save();
+    if (typeof paintAdmin === 'function') paintAdmin();
+    toast('Feedback responded.', 'ok');
+    return;
+  }
+  const promoBtn = e.target.closest('[data-admpromo]');
+  if (promoBtn) {
+    const id = promoBtn.dataset.id;
+    const p = (state.promotions || []).find(x => x.id === id);
+    if (!p) return;
+    p.status = 'suspended';
+    p.updatedAt = new Date().toISOString();
+    if (typeof save === 'function') save();
+    if (typeof paintAdmin === 'function') paintAdmin();
+    toast('Promotion suspended.', 'ok');
+    return;
   }
 });

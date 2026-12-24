@@ -79,7 +79,7 @@ window.MMDB = (function () {
       storefront: r.storefront && typeof r.storefront === 'object' ? r.storefront : {},
       products: products.filter(p => p.store_id === r.id)
         .sort((a, b) => (a.position || 0) - (b.position || 0))
-        .map(p => [p.name, Number(p.price), p.photo || '', p.description || '', p.available !== false, p.section || '']),
+        .map(p => [p.name, Number(p.price), p.photo || '', p.description || '', p.available !== false, p.section || '', p.id || '']),
       reviews: reviews.filter(v => v.store_id === r.id).map(v => ({
         by: v.by_name, stars: v.stars, text: v.text, date: v.created_at
       })),
@@ -121,6 +121,43 @@ window.MMDB = (function () {
       const qRes = await client.from('storefront_qr_scans').select('id,store_id,slug,scanned_at,visitor_hash,device,source');
       if (!qRes.error && Array.isArray(qRes.data)) qrScans = qRes.data;
     } catch (e) { /* storefront_qr_scans table may not exist yet */ }
+    let sukiCampaigns = [], sukiAccounts = [], sukiPointsTx = [], sukiStampCards = [], sukiStampTx = [], sukiVouchers = [], sukiVoucherClaims = [], sukiRedemptions = [], sukiAudit = [];
+    try { const r = await client.from('suki_campaigns').select('*'); if (!r.error && Array.isArray(r.data)) sukiCampaigns = r.data; } catch (e) {}
+    try { const r = await client.from('suki_accounts').select('*'); if (!r.error && Array.isArray(r.data)) sukiAccounts = r.data; } catch (e) {}
+    try { const r = await client.from('suki_points_tx').select('*'); if (!r.error && Array.isArray(r.data)) sukiPointsTx = r.data; } catch (e) {}
+    try { const r = await client.from('suki_stamp_cards').select('*'); if (!r.error && Array.isArray(r.data)) sukiStampCards = r.data; } catch (e) {}
+    try { const r = await client.from('suki_stamp_tx').select('*'); if (!r.error && Array.isArray(r.data)) sukiStampTx = r.data; } catch (e) {}
+    try { const r = await client.from('suki_vouchers').select('*'); if (!r.error && Array.isArray(r.data)) sukiVouchers = r.data; } catch (e) {}
+    try { const r = await client.from('suki_voucher_claims').select('*'); if (!r.error && Array.isArray(r.data)) sukiVoucherClaims = r.data; } catch (e) {}
+    try { const r = await client.from('suki_redemptions').select('*'); if (!r.error && Array.isArray(r.data)) sukiRedemptions = r.data; } catch (e) {}
+    try { const r = await client.from('suki_audit').select('*'); if (!r.error && Array.isArray(r.data)) sukiAudit = r.data; } catch (e) {}
+    // Phase 4 reviews (best-effort)
+    let productReviews = [], sellerReviews = [], reviewReplies = [], reviewReports = [], customerFeedback = [], reviewModLog = [];
+    try { const r = await client.from('product_reviews').select('*'); if (!r.error && Array.isArray(r.data)) productReviews = r.data; } catch (e) {}
+    try { const r = await client.from('seller_reviews').select('*'); if (!r.error && Array.isArray(r.data)) sellerReviews = r.data; } catch (e) {}
+    try { const r = await client.from('review_replies').select('*'); if (!r.error && Array.isArray(r.data)) reviewReplies = r.data; } catch (e) {}
+    try { const r = await client.from('review_reports').select('*'); if (!r.error && Array.isArray(r.data)) reviewReports = r.data; } catch (e) {}
+    try { const r = await client.from('customer_feedback').select('*'); if (!r.error && Array.isArray(r.data)) customerFeedback = r.data; } catch (e) {}
+    try { const r = await client.from('review_moderation_log').select('*'); if (!r.error && Array.isArray(r.data)) reviewModLog = r.data; } catch (e) {}
+    // Phase 5 promotions (best-effort)
+    let promotions = [], promoCodes = [], couponRedemptions = [], campaignEvents = [];
+    try { const r = await client.from('promotions').select('*'); if (!r.error && Array.isArray(r.data)) promotions = r.data; } catch (e) {}
+    try { const r = await client.from('promo_codes').select('*'); if (!r.error && Array.isArray(r.data)) promoCodes = r.data; } catch (e) {}
+    try { const r = await client.from('coupon_redemptions').select('*'); if (!r.error && Array.isArray(r.data)) couponRedemptions = r.data; } catch (e) {}
+    try { const r = await client.from('campaign_events').select('*'); if (!r.error && Array.isArray(r.data)) campaignEvents = r.data; } catch (e) {}
+    // Phase 6 analytics (best-effort)
+    let analyticsEvents = [], businessAlerts = [], reportRecords = [];
+    try { const r = await client.from('analytics_events').select('*'); if (!r.error && Array.isArray(r.data)) analyticsEvents = r.data; } catch (e) {}
+    try { const r = await client.from('business_alerts').select('*'); if (!r.error && Array.isArray(r.data)) businessAlerts = r.data; } catch (e) {}
+    try { const r = await client.from('report_records').select('*'); if (!r.error && Array.isArray(r.data)) reportRecords = r.data; } catch (e) {}
+    // Phase 7 orders (best-effort)
+    let orderHistory = [], orderNotes = [], orderIssues = [], orderMessages = [], orderVerifications = [], orderNotifications = [];
+    try { const r = await client.from('order_status_history').select('*'); if (!r.error && Array.isArray(r.data)) orderHistory = r.data; } catch (e) {}
+    try { const r = await client.from('order_notes').select('*'); if (!r.error && Array.isArray(r.data)) orderNotes = r.data; } catch (e) {}
+    try { const r = await client.from('order_issues').select('*'); if (!r.error && Array.isArray(r.data)) orderIssues = r.data; } catch (e) {}
+    try { const r = await client.from('order_messages').select('*'); if (!r.error && Array.isArray(r.data)) orderMessages = r.data; } catch (e) {}
+    try { const r = await client.from('order_verifications').select('*'); if (!r.error && Array.isArray(r.data)) orderVerifications = r.data; } catch (e) {}
+    try { const r = await client.from('order_notifications').select('*'); if (!r.error && Array.isArray(r.data)) orderNotifications = r.data; } catch (e) {}
     let sfDocs = [];
     try {
       const dRes = await client.from('storefront_docs').select('store_id,slug,storefront');
@@ -165,6 +202,150 @@ window.MMDB = (function () {
       scannedAt: r.scanned_at || '', visitorHash: r.visitor_hash || '',
       device: r.device || '', source: r.source || 'qr'
     }));
+    state.sukiCampaigns = sukiCampaigns.map(r => ({
+      id: r.id, storeId: r.store_id, name: r.name, description: r.description || '',
+      type: r.type, status: r.status, startDate: r.start_date, endDate: r.end_date,
+      config: r.config || {}, createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.sukiAccounts = sukiAccounts.map(r => ({
+      id: r.id, customerEmail: r.customer_email, storeId: r.store_id,
+      points: Number(r.points) || 0, pendingPoints: Number(r.pending_points) || 0,
+      redeemedPoints: Number(r.redeemed_points) || 0, updatedAt: r.updated_at
+    }));
+    state.sukiPointsTx = sukiPointsTx.map(r => ({
+      id: r.id, accountId: r.account_id, storeId: r.store_id, customerEmail: r.customer_email,
+      amount: Number(r.amount) || 0, type: r.type, reference: r.reference || '', createdAt: r.created_at
+    }));
+    state.sukiStampCards = sukiStampCards.map(r => ({
+      id: r.id, campaignId: r.campaign_id, customerEmail: r.customer_email, storeId: r.store_id,
+      stamps: Number(r.stamps) || 0, target: Number(r.target) || 10, status: r.status,
+      createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.sukiStampTx = sukiStampTx.map(r => ({
+      id: r.id, cardId: r.card_id, amount: Number(r.amount) || 1, reference: r.reference || '', createdAt: r.created_at
+    }));
+    state.sukiVouchers = sukiVouchers.map(r => ({
+      id: r.id, storeId: r.store_id, title: r.title, description: r.description || '',
+      type: r.type, value: Number(r.value) || 0, minPurchase: Number(r.min_purchase) || 0,
+      maxDiscount: Number(r.max_discount) || 0, usageLimit: Number(r.usage_limit) || 0,
+      perCustomerLimit: Number(r.per_customer_limit) || 1, validFrom: r.valid_from,
+      validTo: r.valid_to, status: r.status, createdAt: r.created_at
+    }));
+    state.sukiVoucherClaims = sukiVoucherClaims.map(r => ({
+      id: r.id, voucherId: r.voucher_id, customerEmail: r.customer_email, status: r.status,
+      claimedAt: r.claimed_at, usedAt: r.used_at
+    }));
+    state.sukiRedemptions = sukiRedemptions.map(r => ({
+      id: r.id, customerEmail: r.customer_email, storeId: r.store_id, kind: r.kind,
+      reference: r.reference || '', value: Number(r.value) || 0, createdAt: r.created_at
+    }));
+    state.sukiAudit = sukiAudit.map(r => ({
+      id: r.id, actorEmail: r.actor_email, action: r.action, target: r.target || '',
+      details: r.details || {}, createdAt: r.created_at
+    }));
+    // Phase 4 reviews mapping
+    state.productReviews = productReviews.map(r => ({
+      id: r.id, productId: r.product_id, storeId: r.store_id, customerEmail: r.customer_email,
+      customerName: r.customer_name || '', stars: Number(r.stars) || 0, title: r.title || '',
+      text: r.text || '', qualityRating: r.quality_rating, serviceRating: r.service_rating,
+      deliveryRating: r.delivery_rating, verifiedPurchase: !!r.verified_purchase,
+      orderId: r.order_id, photos: Array.isArray(r.photos) ? r.photos : [],
+      status: r.status || 'published', createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.sellerReviews = sellerReviews.map(r => ({
+      id: r.id, storeId: r.store_id, customerEmail: r.customer_email,
+      customerName: r.customer_name || '', stars: Number(r.stars) || 0, text: r.text || '',
+      communicationRating: r.communication_rating, fulfillmentRating: r.fulfillment_rating,
+      verifiedPurchase: !!r.verified_purchase, orderId: r.order_id,
+      status: r.status || 'published', createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.reviewReplies = reviewReplies.map(r => ({
+      id: r.id, reviewType: r.review_type, reviewId: r.review_id, sellerEmail: r.seller_email,
+      storeId: r.store_id, text: r.text || '', createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.reviewReports = reviewReports.map(r => ({
+      id: r.id, reviewType: r.review_type, reviewId: r.review_id, reporterEmail: r.reporter_email,
+      reason: r.reason, details: r.details || '', status: r.status || 'pending',
+      resolvedBy: r.resolved_by, resolvedAt: r.resolved_at, resolutionNote: r.resolution_note || '',
+      createdAt: r.created_at
+    }));
+    state.customerFeedback = customerFeedback.map(r => ({
+      id: r.id, customerEmail: r.customer_email, customerName: r.customer_name || '',
+      category: r.category, subject: r.subject || '', text: r.text, status: r.status || 'submitted',
+      adminResponse: r.admin_response || '', respondedBy: r.responded_by,
+      respondedAt: r.responded_at, createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.reviewModLog = reviewModLog.map(r => ({
+      id: r.id, reviewType: r.review_type, reviewId: r.review_id, moderatorEmail: r.moderator_email,
+      action: r.action, reason: r.reason || '', createdAt: r.created_at
+    }));
+    state.promotions = promotions.map(r => ({
+      id: r.id, storeId: r.store_id, sellerEmail: r.seller_email, name: r.name, description: r.description || '',
+      type: r.type, status: r.status, discountType: r.discount_type, discountValue: Number(r.discount_value) || 0,
+      minPurchase: Number(r.min_purchase) || 0, maxDiscount: r.max_discount != null ? Number(r.max_discount) : null,
+      usageLimit: r.usage_limit, perCustomerLimit: Number(r.per_customer_limit) || 1,
+      quantityLimit: r.quantity_limit, startAt: r.start_at, endAt: r.end_at, bannerUrl: r.banner_url || '',
+      eligibleProducts: Array.isArray(r.eligible_products) ? r.eligible_products : [],
+      eligibleCategories: Array.isArray(r.eligible_categories) ? r.eligible_categories : [],
+      targetSegments: Array.isArray(r.target_segments) ? r.target_segments : [],
+      stackable: !!r.stackable, loyaltyOnly: !!r.loyalty_only,
+      createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.promoCodes = promoCodes.map(r => ({
+      id: r.id, promotionId: r.promotion_id, storeId: r.store_id, code: r.code,
+      discountType: r.discount_type, discountValue: Number(r.discount_value) || 0,
+      minPurchase: Number(r.min_purchase) || 0, maxDiscount: r.max_discount != null ? Number(r.max_discount) : null,
+      usageLimit: r.usage_limit, perCustomerLimit: Number(r.per_customer_limit) || 1,
+      startAt: r.start_at, endAt: r.end_at, status: r.status || 'active',
+      createdAt: r.created_at, updatedAt: r.updated_at
+    }));
+    state.couponRedemptions = couponRedemptions.map(r => ({
+      id: r.id, promoCodeId: r.promo_code_id, promotionId: r.promotion_id, storeId: r.store_id,
+      customerEmail: r.customer_email, orderReference: r.order_reference || '',
+      discountApplied: Number(r.discount_applied) || 0, redeemedAt: r.redeemed_at
+    }));
+    state.campaignEvents = campaignEvents.map(r => ({
+      id: r.id, promotionId: r.promotion_id, storeId: r.store_id, eventType: r.event_type,
+      customerEmail: r.customer_email, productId: r.product_id, metadata: r.metadata || {},
+      createdAt: r.created_at
+    }));
+    state.analyticsEvents = analyticsEvents.map(r => ({
+      id: r.id, storeId: r.store_id, eventType: r.event_type, customerEmail: r.customer_email,
+      productId: r.product_id, source: r.source, metadata: r.metadata || {}, createdAt: r.created_at
+    }));
+    state.businessAlerts = businessAlerts.map(r => ({
+      id: r.id, storeId: r.store_id, alertType: r.alert_type, severity: r.severity,
+      message: r.message, metadata: r.metadata || {}, read: !!r.read, createdAt: r.created_at
+    }));
+    state.reportRecords = reportRecords.map(r => ({
+      id: r.id, storeId: r.store_id, reportType: r.report_type, requestedBy: r.requested_by,
+      dateFrom: r.date_from, dateTo: r.date_to, createdAt: r.created_at
+    }));
+    // Phase 7 orders mapping
+    state.orderHistory = orderHistory.map(r => ({
+      id: r.id, orderId: r.order_id, fromStatus: r.from_status || '', toStatus: r.to_status,
+      actorEmail: r.actor_email || '', actorRole: r.actor_role || '', note: r.note || '', createdAt: r.created_at
+    }));
+    state.orderNotes = orderNotes.map(r => ({
+      id: r.id, orderId: r.order_id, authorEmail: r.author_email || '', note: r.note, createdAt: r.created_at
+    }));
+    state.orderIssues = orderIssues.map(r => ({
+      id: r.id, orderId: r.order_id, reporterEmail: r.reporter_email || '', reporterRole: r.reporter_role || 'customer',
+      reason: r.reason, details: r.details || '', status: r.status || 'open', resolution: r.resolution || '',
+      createdAt: r.created_at, resolvedAt: r.resolved_at || ''
+    }));
+    state.orderMessages = orderMessages.map(r => ({
+      id: r.id, orderId: r.order_id, senderEmail: r.sender_email || '', senderRole: r.sender_role || '',
+      message: r.message, createdAt: r.created_at
+    }));
+    state.orderVerifications = orderVerifications.map(r => ({
+      id: r.id, orderId: r.order_id, kind: r.kind || 'pickup', code: r.code || '',
+      verifiedBy: r.verified_by || '', verifiedAt: r.verified_at
+    }));
+    state.orderNotifications = orderNotifications.map(r => ({
+      id: r.id, orderId: r.order_id, recipientEmail: r.recipient_email || '', eventType: r.event_type,
+      title: r.title, body: r.body || '', dedupeKey: r.dedupe_key || '', read: !!r.read, createdAt: r.created_at
+    }));
     state.requests = requests.map(r => ({
       id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
       cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
@@ -186,7 +367,14 @@ window.MMDB = (function () {
       id: d.id, storeId: d.store_id, storeName: d.store_name, buyerEmail: d.buyer_email,
       buyerName: d.buyer_name, phone: d.phone, town: d.town, address: d.address,
       note: d.note, fee: d.fee, total: d.total, status: d.status,
-      riderEmail: d.rider_email, date: d.created_at
+      riderEmail: d.rider_email, date: d.created_at,
+      orderStatus: d.order_status || (d.status === 'delivered' ? 'completed' : d.status === 'picked' ? 'out_for_delivery' : d.status === 'accepted' ? 'confirmed' : 'placed'),
+      fulfillmentMethod: d.fulfillment_method || 'delivery',
+      paymentStatus: d.payment_status || 'unpaid',
+      instructions: d.instructions || d.note || '', pickupCode: d.pickup_code || '',
+      deliveryCode: d.delivery_code || '', cancelReason: d.cancel_reason || '',
+      refundStatus: d.refund_status || 'none', completedAt: d.completed_at || '',
+      updatedAt: d.updated_at || ''
     }));
     state.rides = rides.map(r => ({
       id: r.id, buyerEmail: r.buyer_email, buyerName: r.buyer_name, phone: r.phone,
@@ -391,24 +579,46 @@ window.MMDB = (function () {
         }
       }
 
-      if (storeIds.length) {
-        await client.from('products').delete().in('store_id', storeIds);
-      }
       if (admin && storeIds.length) {
         await client.from('reviews').delete().in('store_id', storeIds);
       }
+      // Delete products removed from writable stores (only those not present anymore).
+      const keepIds = new Set();
+      writableStores.forEach(x => (x.products || []).forEach(p => { if (p && p[6]) keepIds.add(p[6]); }));
+      if (storeIds.length) {
+        try {
+          const { data: existing } = await client.from('products').select('id').in('store_id', storeIds);
+          const toDel = (existing || []).map(r => r.id).filter(id => !keepIds.has(id));
+          if (toDel.length) await client.from('products').delete().in('id', toDel);
+        } catch (e) { /* fall back: leave stale rows */ }
+      }
       const products = [];
       writableStores.forEach(x => {
-        (x.products || []).forEach((p, j) => products.push({
-          store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: j,
-          photo: p[2] || '', description: p[3] || '', available: p[4] !== false,
-          section: p[5] || ''
-        }));
+        (x.products || []).forEach((p, j) => {
+          const row = {
+            store_id: x.id, name: p[0], price: Number(p[1]) || 0, position: j,
+            photo: p[2] || '', description: p[3] || '', available: p[4] !== false,
+            section: p[5] || ''
+          };
+          if (p[6]) row.id = p[6];
+          products.push(row);
+        });
       });
       if (products.length) {
-        const pUp = await client.from('products').insert(products);
+        const pUp = await client.from('products').upsert(products).select();
         if (pUp.error && /description|available|section/i.test(pUp.error.message || '')) {
-          await client.from('products').insert(products.map(({ description, available, section, ...rest }) => rest));
+          await client.from('products').upsert(products.map(({ description, available, section, ...rest }) => rest)).select();
+        }
+        // write back generated ids
+        if (Array.isArray(pUp.data)) {
+          const byKey = new Map();
+          pUp.data.forEach(r => byKey.set(r.store_id + '|' + r.position, r.id));
+          writableStores.forEach(x => {
+            (x.products || []).forEach((p, j) => {
+              const id = byKey.get(x.id + '|' + j);
+              if (id) { if (!Array.isArray(p)) return; p[6] = id; }
+            });
+          });
         }
       }
       if (admin) {
@@ -527,15 +737,55 @@ window.MMDB = (function () {
         }
       }
 
-      const writableDeliveries = admin ? s.deliveries : s.deliveries.filter(d => d.status === 'requested' || normEmail(d.riderEmail) === me);
+      const myOrderStoreIds = (s.stores || []).filter(st => normEmail(st.ownerEmail) === me).map(st => st.id);
+      const writableDeliveries = admin ? s.deliveries : s.deliveries.filter(d => normEmail(d.buyerEmail) === me || normEmail(d.riderEmail) === me || d.status === 'requested' || myOrderStoreIds.includes(d.storeId));
       if (writableDeliveries.length) {
         await client.from('deliveries').upsert(writableDeliveries.map(d => ({
           id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
           buyer_name: d.buyerName, phone: d.phone, town: d.town, address: d.address,
           note: d.note || '', fee: Number(d.fee) || 0, total: Number(d.total) || 0,
-          status: d.status, rider_email: d.riderEmail || '', created_at: d.date
+          status: d.status, rider_email: d.riderEmail || '', created_at: d.date,
+          order_status: d.orderStatus || 'placed', fulfillment_method: d.fulfillmentMethod || 'delivery',
+          payment_status: d.paymentStatus || 'unpaid', instructions: d.instructions || '',
+          pickup_code: d.pickupCode || null, delivery_code: d.deliveryCode || null,
+          cancel_reason: d.cancelReason || null, refund_status: d.refundStatus || 'none',
+          completed_at: d.completedAt || null, updated_at: d.updatedAt || new Date().toISOString()
         })));
       }
+      // Phase 7 orders push (additive, session-guarded)
+      try {
+        const oh = (s.orderHistory || []);
+        if (oh.length) await client.from('order_status_history').upsert(oh.map(r => ({
+          id: r.id, order_id: r.orderId, from_status: r.fromStatus || null, to_status: r.toStatus,
+          actor_email: r.actorEmail || '', actor_role: r.actorRole || '', note: r.note || '',
+          created_at: r.createdAt
+        })), { ignoreDuplicates: true });
+        const on = (s.orderNotes || []);
+        if (on.length) await client.from('order_notes').upsert(on.map(r => ({
+          id: r.id, order_id: r.orderId, author_email: r.authorEmail || '', note: r.note, created_at: r.createdAt
+        })), { ignoreDuplicates: true });
+        const oi = (s.orderIssues || []);
+        if (oi.length) await client.from('order_issues').upsert(oi.map(r => ({
+          id: r.id, order_id: r.orderId, reporter_email: r.reporterEmail || '', reporter_role: r.reporterRole || 'customer',
+          reason: r.reason, details: r.details || '', status: r.status || 'open', resolution: r.resolution || '',
+          created_at: r.createdAt, resolved_at: r.resolvedAt || null
+        })));
+        const om = (s.orderMessages || []);
+        if (om.length) await client.from('order_messages').upsert(om.map(r => ({
+          id: r.id, order_id: r.orderId, sender_email: r.senderEmail || '', sender_role: r.senderRole || '',
+          message: r.message, created_at: r.createdAt
+        })), { ignoreDuplicates: true });
+        const ov = (s.orderVerifications || []);
+        if (ov.length) await client.from('order_verifications').upsert(ov.map(r => ({
+          id: r.id, order_id: r.orderId, kind: r.kind || 'pickup', code: r.code || '',
+          verified_by: r.verifiedBy || '', verified_at: r.verifiedAt
+        })), { ignoreDuplicates: true });
+        const oN = (s.orderNotifications || []);
+        if (oN.length) await client.from('order_notifications').upsert(oN.map(r => ({
+          id: r.id, order_id: r.orderId, recipient_email: r.recipientEmail || '', event_type: r.eventType,
+          title: r.title, body: r.body || '', dedupe_key: r.dedupeKey || '', read: !!r.read, created_at: r.createdAt
+        })), { ignoreDuplicates: true });
+      } catch (e) { console.warn('MorionMarket: order sync skipped', e && e.message); }
       if (admin) {
         if (writableDeliveries.length) {
           await client.from('deliveries').delete().not('id', 'in', idList(writableDeliveries.map(d => d.id)));
@@ -567,6 +817,182 @@ window.MMDB = (function () {
           await client.from('favorites').insert(mine.map(f => ({ user_email: normEmail(f.email), store_id: f.id })));
         }
       }
+
+      // Suki Rewards push (best-effort, additive).
+      try {
+        let sukiSession = null;
+        try { const { data: sd } = await client.auth.getSession(); sukiSession = sd && sd.session; } catch (e) { sukiSession = null; }
+        if (!sukiSession) { /* demo mode: keep local only */ }
+        else {
+        const wStores = admin ? s.stores.map(x => x.id) : (s.stores.filter(x => normEmail(x.ownerEmail) === me).map(x => x.id));
+        // campaigns
+        const camps = (s.sukiCampaigns || []).filter(c => admin || wStores.includes(c.storeId));
+        if (camps.length) await client.from('suki_campaigns').upsert(camps.map(c => ({
+          id: c.id, store_id: c.storeId, name: c.name, description: c.description || '',
+          type: c.type, status: c.status, start_date: c.startDate || null, end_date: c.endDate || null,
+          config: c.config || {}, updated_at: new Date().toISOString()
+        })));
+        // accounts (all for writable stores or own)
+        const accts = (s.sukiAccounts || []).filter(a => admin || wStores.includes(a.storeId) || normEmail(a.customerEmail) === me);
+        if (accts.length) await client.from('suki_accounts').upsert(accts.map(a => ({
+          id: a.id, customer_email: a.customerEmail, store_id: a.storeId,
+          points: Number(a.points) || 0, pending_points: Number(a.pendingPoints) || 0,
+          redeemed_points: Number(a.redeemedPoints) || 0, updated_at: new Date().toISOString()
+        })));
+        // points tx
+        const pts = (s.sukiPointsTx || []).filter(t => admin || wStores.includes(t.storeId) || normEmail(t.customerEmail) === me);
+        if (pts.length) await client.from('suki_points_tx').upsert(pts.map(t => ({
+          id: t.id, account_id: t.accountId, store_id: t.storeId, customer_email: t.customerEmail,
+          amount: Number(t.amount) || 0, type: t.type, reference: t.reference || '', created_at: t.createdAt || new Date().toISOString()
+        })));
+        // stamp cards
+        const scs = (s.sukiStampCards || []).filter(c => admin || wStores.includes(c.storeId) || normEmail(c.customerEmail) === me);
+        if (scs.length) await client.from('suki_stamp_cards').upsert(scs.map(c => ({
+          id: c.id, campaign_id: c.campaignId, customer_email: c.customerEmail, store_id: c.storeId,
+          stamps: Number(c.stamps) || 0, target: Number(c.target) || 10, status: c.status,
+          updated_at: new Date().toISOString()
+        })));
+        // stamp tx (best effort by card ownership)
+        const sts = (s.sukiStampTx || []);
+        if (sts.length) await client.from('suki_stamp_tx').upsert(sts.map(t => ({
+          id: t.id, card_id: t.cardId, amount: Number(t.amount) || 1, reference: t.reference || '', created_at: t.createdAt || new Date().toISOString()
+        }))).then(() => {}).catch(() => {});
+        // vouchers
+        const vchs = (s.sukiVouchers || []).filter(v => admin || wStores.includes(v.storeId));
+        if (vchs.length) await client.from('suki_vouchers').upsert(vchs.map(v => ({
+          id: v.id, store_id: v.storeId, title: v.title, description: v.description || '',
+          type: v.type, value: Number(v.value) || 0, min_purchase: Number(v.minPurchase) || 0,
+          max_discount: Number(v.maxDiscount) || 0, usage_limit: Number(v.usageLimit) || 0,
+          per_customer_limit: Number(v.perCustomerLimit) || 1, valid_from: v.validFrom || null,
+          valid_to: v.validTo || null, status: v.status, created_at: v.createdAt || new Date().toISOString()
+        })));
+        // voucher claims
+        const vcs = (s.sukiVoucherClaims || []).filter(c => admin || normEmail(c.customerEmail) === me || wStores.some(sid => (s.sukiVouchers||[]).find(v=>v.id===c.voucherId && v.storeId===sid)));
+        if (vcs.length) await client.from('suki_voucher_claims').upsert(vcs.map(c => ({
+          id: c.id, voucher_id: c.voucherId, customer_email: c.customerEmail, status: c.status,
+          claimed_at: c.claimedAt || new Date().toISOString(), used_at: c.usedAt || null
+        })));
+        // redemptions
+        const rds = (s.sukiRedemptions || []).filter(r => admin || normEmail(r.customerEmail) === me || wStores.includes(r.storeId));
+        if (rds.length) await client.from('suki_redemptions').upsert(rds.map(r => ({
+          id: r.id, customer_email: r.customerEmail, store_id: r.storeId, kind: r.kind,
+          reference: r.reference || '', value: Number(r.value) || 0,           created_at: r.createdAt || new Date().toISOString()
+        })), { ignoreDuplicates: true });
+
+        // audit (admin only write all)
+        if (admin) {
+          const aus = (s.sukiAudit || []);
+          if (aus.length) await client.from('suki_audit').upsert(aus.map(a => ({
+            id: a.id, actor_email: a.actorEmail, action: a.action, target: a.target || '',
+            details: a.details || {}, created_at: a.createdAt || new Date().toISOString()
+          })));
+        }
+        } // end sukiSession else
+      } catch (e) { console.warn('MorionMarket: suki sync skipped', e && e.message); }
+      // Phase 4 reviews sync (best-effort, only when a real Supabase session exists)
+      try {
+        let realSession = null;
+        try { const { data: sd } = await client.auth.getSession(); realSession = sd && sd.session; } catch (e) { realSession = null; }
+        const pres = (s.productReviews || []);
+        const srev = (s.sellerReviews || []);
+        const rrep = (s.reviewReplies || []);
+        const rreport = (s.reviewReports || []);
+        const cfb = (s.customerFeedback || []);
+        const rmod = (s.reviewModLog || []);
+        if (!realSession) { /* demo mode: keep local only */ }
+        else {
+        if (pres.length) await client.from('product_reviews').upsert(pres.map(r => ({
+          id: r.id, product_id: r.productId, store_id: r.storeId, customer_email: r.customerEmail,
+          customer_name: r.customerName || '', stars: r.stars, title: r.title || '',
+          text: r.text || '', quality_rating: r.qualityRating, service_rating: r.serviceRating,
+          delivery_rating: r.deliveryRating, verified_purchase: !!r.verifiedPurchase,
+          order_id: r.orderId, photos: r.photos || [], status: r.status || 'published'
+        })), { ignoreDuplicates: true });
+        if (srev.length) await client.from('seller_reviews').upsert(srev.map(r => ({
+          id: r.id, store_id: r.storeId, customer_email: r.customerEmail,
+          customer_name: r.customerName || '', stars: r.stars, text: r.text || '',
+          communication_rating: r.communicationRating, fulfillment_rating: r.fulfillmentRating,
+          verified_purchase: !!r.verifiedPurchase, order_id: r.orderId, status: r.status || 'published'
+        })), { ignoreDuplicates: true });
+        if (rrep.length) await client.from('review_replies').upsert(rrep.map(r => ({
+          id: r.id, review_type: r.reviewType, review_id: r.reviewId, seller_email: r.sellerEmail,
+          store_id: r.storeId, text: r.text || ''
+        })), { ignoreDuplicates: true });
+        if (rreport.length) await client.from('review_reports').upsert(rreport.map(r => ({
+          id: r.id, review_type: r.reviewType, review_id: r.reviewId, reporter_email: r.reporterEmail,
+          reason: r.reason, details: r.details || '', status: r.status || 'pending',
+          resolved_by: r.resolvedBy, resolved_at: r.resolvedAt, resolution_note: r.resolutionNote || ''
+        })), { ignoreDuplicates: true });
+        if (cfb.length) await client.from('customer_feedback').upsert(cfb.map(r => ({
+          id: r.id, customer_email: r.customerEmail, customer_name: r.customerName || '',
+          category: r.category, subject: r.subject || '', text: r.text, status: r.status || 'submitted',
+          admin_response: r.adminResponse || '', responded_by: r.respondedBy,
+          responded_at: r.respondedAt
+        })), { ignoreDuplicates: true });
+        if (rmod.length) await client.from('review_moderation_log').upsert(rmod.map(r => ({
+          id: r.id, review_type: r.reviewType, review_id: r.reviewId,
+          moderator_email: r.moderatorEmail, action: r.action, reason: r.reason || ''
+        })), { ignoreDuplicates: true });
+        // Phase 5 promotions sync (best-effort, only when a real Supabase session exists)
+        try {
+          let realSession5 = null;
+          try { const { data: sd5 } = await client.auth.getSession(); realSession5 = sd5 && sd5.session; } catch (e) { realSession5 = null; }
+          if (realSession5) {
+            const s5 = s;
+            const proms = (s5.promotions || []);
+            const codes = (s5.promoCodes || []);
+            const reds = (s5.couponRedemptions || []);
+            const evs = (s5.campaignEvents || []);
+            if (proms.length) await client.from('promotions').upsert(proms.map(r => ({
+              id: r.id, store_id: r.storeId, seller_email: r.sellerEmail, name: r.name,
+              description: r.description || '', type: r.type, status: r.status,
+              discount_type: r.discountType, discount_value: r.discountValue,
+              min_purchase: r.minPurchase, max_discount: r.maxDiscount,
+              usage_limit: r.usageLimit, per_customer_limit: r.perCustomerLimit,
+              quantity_limit: r.quantityLimit, start_at: r.startAt, end_at: r.endAt,
+              banner_url: r.bannerUrl || '', eligible_products: r.eligibleProducts || [],
+              eligible_categories: r.eligibleCategories || [], target_segments: r.targetSegments || [],
+              stackable: !!r.stackable, loyalty_only: !!r.loyaltyOnly
+            })), { ignoreDuplicates: true });
+            if (codes.length) await client.from('promo_codes').upsert(codes.map(r => ({
+              id: r.id, promotion_id: r.promotionId, store_id: r.storeId, code: r.code,
+              discount_type: r.discountType, discount_value: r.discountValue,
+              min_purchase: r.minPurchase, max_discount: r.maxDiscount,
+              usage_limit: r.usageLimit, per_customer_limit: r.perCustomerLimit,
+              start_at: r.startAt, end_at: r.endAt, status: r.status || 'active'
+            })), { ignoreDuplicates: true });
+            if (reds.length) await client.from('coupon_redemptions').upsert(reds.map(r => ({
+              id: r.id, promo_code_id: r.promoCodeId, promotion_id: r.promotionId,
+              store_id: r.storeId, customer_email: r.customerEmail,
+              order_reference: r.orderReference || '', discount_applied: r.discountApplied,
+              redeemed_at: r.redeemedAt || new Date().toISOString()
+            })), { ignoreDuplicates: true });
+            if (evs.length) await client.from('campaign_events').upsert(evs.map(r => ({
+              id: r.id, promotion_id: r.promotionId, store_id: r.storeId,
+              event_type: r.eventType, customer_email: r.customerEmail || null,
+              product_id: r.productId || null, metadata: r.metadata || {}
+            })), { ignoreDuplicates: true });
+            // Phase 6 analytics push
+            const aes = (s.analyticsEvents || []);
+            const bas = (s.businessAlerts || []);
+            const rrs = (s.reportRecords || []);
+            if (aes.length) await client.from('analytics_events').upsert(aes.map(r => ({
+              id: r.id, store_id: r.storeId, event_type: r.eventType,
+              customer_email: r.customerEmail || null, product_id: r.productId || null,
+              source: r.source || null, metadata: r.metadata || {}
+            })), { ignoreDuplicates: true });
+            if (bas.length) await client.from('business_alerts').upsert(bas.map(r => ({
+              id: r.id, store_id: r.storeId, alert_type: r.alertType, severity: r.severity,
+              message: r.message, metadata: r.metadata || {}, read: !!r.read
+            })), { ignoreDuplicates: true });
+            if (rrs.length) await client.from('report_records').upsert(rrs.map(r => ({
+              id: r.id, store_id: r.storeId || null, report_type: r.reportType,
+              requested_by: r.requestedBy, date_from: r.dateFrom || null, date_to: r.dateTo || null
+            })), { ignoreDuplicates: true });
+          }
+        } catch (e) { console.warn('MorionMarket: promotions sync skipped', e && e.message); }
+        } // end realSession else
+      } catch (e) { console.warn('MorionMarket: reviews sync skipped', e && e.message); }
     } catch (err) {
       console.warn('MorionMarket: sync failed', err);
     } finally {
