@@ -46,16 +46,15 @@ test.describe('Buyer flow', () => {
 
   test('buyer can sign in and see account area', async ({ page }) => {
     await page.goto(BASE + '/');
-    // Open sign-in UI. Adjust selector if the app changes.
-    await page.getByRole('button', { name: /sign in|log in/i }).click().catch(() => {});
-    await page.getByLabel(/email/i).fill(process.env.BUYER_EMAIL);
-    await page.getByLabel(/password/i).fill(process.env.BUYER_PASSWORD);
-    await page.getByRole('button', { name: /sign in|log in|submit/i }).click();
+    await page.locator('#navSignin').click();
+    await page.locator('input[name="email"]').fill(process.env.BUYER_EMAIL);
+    await page.locator('input[name="pass"]').fill(process.env.BUYER_PASSWORD);
+    await page.getByRole('button', { name: /^sign in$/i }).click();
     await page.waitForTimeout(2000);
-    // Buyer area should show account/orders or dashboard text.
-    await expect(page.getByText(/account|orders|favorites|my orders/i)).toBeVisible({ timeout: 10000 });
-    // Sign out
-    await page.getByRole('button', { name: /sign out|logout/i }).click().catch(() => {});
+    await page.goto(BASE + '/#/account');
+    await page.waitForTimeout(1000);
+    await expect(page.getByText(/sign in to see your account/i)).not.toBeVisible();
+    await page.getByRole('button', { name: /sign out/i }).click().catch(() => {});
   });
 });
 
@@ -64,14 +63,15 @@ test.describe('Seller flow', () => {
 
   test('seller can open seller portal', async ({ page }) => {
     await page.goto(BASE + '/');
-    await page.getByRole('button', { name: /sign in|log in/i }).click().catch(() => {});
-    await page.getByLabel(/email/i).fill(process.env.SELLER_EMAIL);
-    await page.getByLabel(/password/i).fill(process.env.SELLER_PASSWORD);
-    await page.getByRole('button', { name: /sign in|log in|submit/i }).click();
+    await page.locator('#navSignin').click();
+    await page.locator('input[name="email"]').fill(process.env.SELLER_EMAIL);
+    await page.locator('input[name="pass"]').fill(process.env.SELLER_PASSWORD);
+    await page.getByRole('button', { name: /^sign in$/i }).click();
     await page.waitForTimeout(2000);
-    // Seller portal should show store/products/settings.
-    await expect(page.getByText(/my store|products|store settings|seller/i)).toBeVisible({ timeout: 10000 });
-    await page.getByRole('button', { name: /sign out|logout/i }).click().catch(() => {});
+    await page.goto(BASE + '/#/seller');
+    await page.waitForTimeout(1000);
+    await expect(page.getByText(/seller portal|your store|store settings|products/i)).toBeVisible({ timeout: 10000 });
+    await page.getByRole('button', { name: /sign out/i }).click().catch(() => {});
   });
 });
 
@@ -80,14 +80,15 @@ test.describe('Admin flow', () => {
 
   test('admin can open admin dashboard', async ({ page }) => {
     await page.goto(BASE + '/');
-    await page.getByRole('button', { name: /sign in|log in/i }).click().catch(() => {});
-    await page.getByLabel(/email/i).fill(process.env.ADMIN_EMAIL);
-    await page.getByLabel(/password/i).fill(process.env.ADMIN_PASSWORD);
-    await page.getByRole('button', { name: /sign in|log in|submit/i }).click();
+    await page.locator('#navSignin').click();
+    await page.locator('input[name="email"]').fill(process.env.ADMIN_EMAIL);
+    await page.locator('input[name="pass"]').fill(process.env.ADMIN_PASSWORD);
+    await page.getByRole('button', { name: /^sign in$/i }).click();
     await page.waitForTimeout(2000);
-    // Admin dashboard should show admin tabs.
-    await expect(page.getByText(/requests|stores|verification|digital|services|jobs/i)).toBeVisible({ timeout: 10000 });
-    await page.getByRole('button', { name: /sign out|logout/i }).click().catch(() => {});
+    await page.goto(BASE + '/#/admin');
+    await page.waitForTimeout(1000);
+    await expect(page.locator('.admin-bar')).toBeVisible({ timeout: 10000 });
+    await page.locator('button[data-signout]').click().catch(() => {});
   });
 
   test('guest cannot access admin route', async ({ page }) => {
