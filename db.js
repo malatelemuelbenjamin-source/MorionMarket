@@ -15,6 +15,57 @@ window.MMDB = (function () {
   const cfg = () => window.MM_CONFIG || {};
   const hasKeys = () => !!(cfg().SUPABASE_URL && cfg().SUPABASE_ANON_KEY);
 
+  // Admin status is decided by the database (public.admin_users via is_admin()).
+  let adminCache = null;
+  async function checkIsAdmin(email) {
+    const em = normEmail(email);
+    if (!online || !client || !em) return false;
+    if (adminCache && adminCache.email === em) return adminCache.value;
+    try {
+      const { data, error } = await client.rpc('is_admin');
+      const value = !error && data === true;
+      adminCache = { email: em, value };
+      return value;
+    } catch (e) { return false; }
+  }
+
+  // Phase 9: record login/logout activity with the signed-in session.
+  async function recordSecurityEvent(eventType, email, reason, meta) {
+    if (!online || !client) return false;
+    const em = normEmail(email);
+    if (!em) return false;
+    try {
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? String(navigator.userAgent).slice(0, 200) : '';
+      const { error } = await client.rpc('comm_rpc_record_security_event', {
+        p_email: em,
+        p_event_type: eventType,
+        p_risk_score: eventType === 'suspicious_login' ? 40 : 0,
+        p_risk_level: 'low',
+        p_reason: String(reason || '').slice(0, 200),
+        p_ip_address: '',
+        p_user_agent: ua,
+        p_metadata: meta || {}
+      });
+      return !error;
+    } catch (e) { return false; }
+  }
+
+  // Failed sign-in happens before a session exists, so use the anonymous-safe,
+  // rate-limited login-failure RPC. It only writes security_events rows.
+  async function recordLoginFailure(email, reason) {
+    const c = cfg();
+    const em = normEmail(email);
+    if (!c.SUPABASE_URL || !c.SUPABASE_ANON_KEY || !em) return false;
+    try {
+      const r = await fetch(String(c.SUPABASE_URL).replace(/\/+$/, '') + '/rest/v1/rpc/comm_rpc_record_login_failure', {
+        method: 'POST',
+        headers: { apikey: c.SUPABASE_ANON_KEY, Authorization: 'Bearer ' + c.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_email: em, p_reason: String(reason || '').slice(0, 200) })
+      });
+      return r.ok;
+    } catch (e) { return false; }
+  }
+
   function clearStoredSupabaseTokens() {
     try {
       const toRemove = [];
@@ -34,7 +85,8 @@ window.MMDB = (function () {
     const { data } = await client.auth.getSession();
     if (data && data.session && data.session.user) {
       const em = normEmail(data.session.user.email);
-      state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : 'buyer' };
+      const admin = await checkIsAdmin(em);
+      state.session = { email: em, role: admin ? 'admin' : 'buyer' };
     }
     await refresh();
     client.auth.onAuthStateChange((event, session) => {
@@ -44,10 +96,17 @@ window.MMDB = (function () {
           return;
         }
         state.session = null;
+        adminCache = null;
         saveLocal();
       } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && session.user && session.user.email) {
         const em = normEmail(session.user.email);
-        state.session = { email: em, role: (typeof isAdminEmail === 'function' && isAdminEmail(em)) ? 'admin' : (state.session?.role || 'buyer') };
+        state.session = { email: em, role: (state.session && state.session.email === em && state.session.role) || 'buyer' };
+        checkIsAdmin(em).then(admin => {
+          if (state.session && normEmail(state.session.email) === em) {
+            state.session.role = admin ? 'admin' : (state.session.role === 'admin' ? 'buyer' : state.session.role);
+            saveLocal();
+          }
+        }).catch(() => {});
         saveLocal();
         if (window.MMDigital && typeof window.MMDigital.syncSession === 'function') {
           window.MMDigital.syncSession().catch(() => {});
@@ -122,42 +181,32 @@ window.MMDB = (function () {
       if (!qRes.error && Array.isArray(qRes.data)) qrScans = qRes.data;
     } catch (e) { /* storefront_qr_scans table may not exist yet */ }
     let sukiCampaigns = [], sukiAccounts = [], sukiPointsTx = [], sukiStampCards = [], sukiStampTx = [], sukiVouchers = [], sukiVoucherClaims = [], sukiRedemptions = [], sukiAudit = [];
-    try { const r = await client.from('suki_campaigns').select('*'); if (!r.error && Array.isArray(r.data)) sukiCampaigns = r.data; } catch (e) {}
-    try { const r = await client.from('suki_accounts').select('*'); if (!r.error && Array.isArray(r.data)) sukiAccounts = r.data; } catch (e) {}
-    try { const r = await client.from('suki_points_tx').select('*'); if (!r.error && Array.isArray(r.data)) sukiPointsTx = r.data; } catch (e) {}
-    try { const r = await client.from('suki_stamp_cards').select('*'); if (!r.error && Array.isArray(r.data)) sukiStampCards = r.data; } catch (e) {}
-    try { const r = await client.from('suki_stamp_tx').select('*'); if (!r.error && Array.isArray(r.data)) sukiStampTx = r.data; } catch (e) {}
-    try { const r = await client.from('suki_vouchers').select('*'); if (!r.error && Array.isArray(r.data)) sukiVouchers = r.data; } catch (e) {}
-    try { const r = await client.from('suki_voucher_claims').select('*'); if (!r.error && Array.isArray(r.data)) sukiVoucherClaims = r.data; } catch (e) {}
-    try { const r = await client.from('suki_redemptions').select('*'); if (!r.error && Array.isArray(r.data)) sukiRedemptions = r.data; } catch (e) {}
-    try { const r = await client.from('suki_audit').select('*'); if (!r.error && Array.isArray(r.data)) sukiAudit = r.data; } catch (e) {}
-    // Phase 4 reviews (best-effort)
     let productReviews = [], sellerReviews = [], reviewReplies = [], reviewReports = [], customerFeedback = [], reviewModLog = [];
-    try { const r = await client.from('product_reviews').select('*'); if (!r.error && Array.isArray(r.data)) productReviews = r.data; } catch (e) {}
-    try { const r = await client.from('seller_reviews').select('*'); if (!r.error && Array.isArray(r.data)) sellerReviews = r.data; } catch (e) {}
-    try { const r = await client.from('review_replies').select('*'); if (!r.error && Array.isArray(r.data)) reviewReplies = r.data; } catch (e) {}
-    try { const r = await client.from('review_reports').select('*'); if (!r.error && Array.isArray(r.data)) reviewReports = r.data; } catch (e) {}
-    try { const r = await client.from('customer_feedback').select('*'); if (!r.error && Array.isArray(r.data)) customerFeedback = r.data; } catch (e) {}
-    try { const r = await client.from('review_moderation_log').select('*'); if (!r.error && Array.isArray(r.data)) reviewModLog = r.data; } catch (e) {}
-    // Phase 5 promotions (best-effort)
     let promotions = [], promoCodes = [], couponRedemptions = [], campaignEvents = [];
-    try { const r = await client.from('promotions').select('*'); if (!r.error && Array.isArray(r.data)) promotions = r.data; } catch (e) {}
-    try { const r = await client.from('promo_codes').select('*'); if (!r.error && Array.isArray(r.data)) promoCodes = r.data; } catch (e) {}
-    try { const r = await client.from('coupon_redemptions').select('*'); if (!r.error && Array.isArray(r.data)) couponRedemptions = r.data; } catch (e) {}
-    try { const r = await client.from('campaign_events').select('*'); if (!r.error && Array.isArray(r.data)) campaignEvents = r.data; } catch (e) {}
-    // Phase 6 analytics (best-effort)
     let analyticsEvents = [], businessAlerts = [], reportRecords = [];
-    try { const r = await client.from('analytics_events').select('*'); if (!r.error && Array.isArray(r.data)) analyticsEvents = r.data; } catch (e) {}
-    try { const r = await client.from('business_alerts').select('*'); if (!r.error && Array.isArray(r.data)) businessAlerts = r.data; } catch (e) {}
-    try { const r = await client.from('report_records').select('*'); if (!r.error && Array.isArray(r.data)) reportRecords = r.data; } catch (e) {}
-    // Phase 7 orders (best-effort)
     let orderHistory = [], orderNotes = [], orderIssues = [], orderMessages = [], orderVerifications = [], orderNotifications = [];
-    try { const r = await client.from('order_status_history').select('*'); if (!r.error && Array.isArray(r.data)) orderHistory = r.data; } catch (e) {}
-    try { const r = await client.from('order_notes').select('*'); if (!r.error && Array.isArray(r.data)) orderNotes = r.data; } catch (e) {}
-    try { const r = await client.from('order_issues').select('*'); if (!r.error && Array.isArray(r.data)) orderIssues = r.data; } catch (e) {}
-    try { const r = await client.from('order_messages').select('*'); if (!r.error && Array.isArray(r.data)) orderMessages = r.data; } catch (e) {}
-    try { const r = await client.from('order_verifications').select('*'); if (!r.error && Array.isArray(r.data)) orderVerifications = r.data; } catch (e) {}
-    try { const r = await client.from('order_notifications').select('*'); if (!r.error && Array.isArray(r.data)) orderNotifications = r.data; } catch (e) {}
+    // Phase 3-7 tables load in parallel (one round trip) instead of one by one.
+    const one = async (table) => {
+      try {
+        const r = await client.from(table).select('*');
+        return (!r.error && Array.isArray(r.data)) ? r.data : [];
+      } catch (e) { return []; }
+    };
+    [
+      sukiCampaigns, sukiAccounts, sukiPointsTx, sukiStampCards, sukiStampTx,
+      sukiVouchers, sukiVoucherClaims, sukiRedemptions, sukiAudit,
+      productReviews, sellerReviews, reviewReplies, reviewReports, customerFeedback, reviewModLog,
+      promotions, promoCodes, couponRedemptions, campaignEvents,
+      analyticsEvents, businessAlerts, reportRecords,
+      orderHistory, orderNotes, orderIssues, orderMessages, orderVerifications, orderNotifications
+    ] = await Promise.all([
+      one('suki_campaigns'), one('suki_accounts'), one('suki_points_tx'), one('suki_stamp_cards'), one('suki_stamp_tx'),
+      one('suki_vouchers'), one('suki_voucher_claims'), one('suki_redemptions'), one('suki_audit'),
+      one('product_reviews'), one('seller_reviews'), one('review_replies'), one('review_reports'), one('customer_feedback'), one('review_moderation_log'),
+      one('promotions'), one('promo_codes'), one('coupon_redemptions'), one('campaign_events'),
+      one('analytics_events'), one('business_alerts'), one('report_records'),
+      one('order_status_history'), one('order_notes'), one('order_issues'), one('order_messages'), one('order_verifications'), one('order_notifications')
+    ]);
     let sfDocs = [];
     try {
       const dRes = await client.from('storefront_docs').select('store_id,slug,storefront');
@@ -407,7 +456,6 @@ window.MMDB = (function () {
 
     // People list: profiles plus the emails we can see in the data.
     const people = new Map();
-    ADMIN_EMAILS.forEach(em => people.set(normEmail(em), { email: normEmail(em), name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' }));
     profiles.forEach(p => {
       const pe = normEmail(p.email);
       if (pe) people.set(pe, { email: pe, name: p.name, pass: '', role: isAdminEmail(pe) ? 'admin' : (p.role || 'buyer') });
@@ -432,7 +480,7 @@ window.MMDB = (function () {
       const se = normEmail(state.session.email);
       const me = state.users.find(u => normEmail(u.email) === se);
       state.session.email = se;
-      state.session.role = isAdminEmail(se) ? 'admin' : (me ? me.role : 'buyer');
+      state.session.role = isAdminEmail(se) ? 'admin' : ((me && me.role && me.role !== 'admin') ? me.role : 'buyer');
     }
     saveLocal();
     if (state.session && isAdminEmail(state.session.email)) {
@@ -452,7 +500,11 @@ window.MMDB = (function () {
     const { data, error } = await client.auth.setSession({ access_token, refresh_token });
     if (error) return { ok: false, error: error.message || 'Could not start the Supabase admin session.' };
     const em = normEmail(data && data.user && data.user.email);
-    if (em) state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
+    if (em) {
+      const admin = await checkIsAdmin(em);
+      state.session = { email: em, role: admin ? 'admin' : 'buyer' };
+      if (admin) await recordSecurityEvent('login_success', em, 'Admin sign-in');
+    }
     await refresh();
     return { ok: true };
   }
@@ -460,12 +512,16 @@ window.MMDB = (function () {
   async function signIn(email, pass) {
     if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
     const { data, error } = await client.auth.signInWithPassword({ email, password: pass });
-    if (error) return { ok: false, error: error.message };
+    if (error) {
+      await recordLoginFailure(email, error.message || 'Sign-in failed');
+      return { ok: false, error: error.message };
+    }
     const em = normEmail(data.user.email);
+    const admin = await checkIsAdmin(em);
     // Keep a profile row for every signed-in buyer so their name and account
     // show correctly on other devices and in the admin People list. Accounts
     // created while email confirmation is on never reached signUp's upsert.
-    if (!isAdminEmail(em) && data.user && data.user.id) {
+    if (!admin && data.user && data.user.id) {
       try {
         const { data: existingProfile } = await client.from('profiles').select('id').eq('id', data.user.id).maybeSingle();
         if (!existingProfile) {
@@ -479,7 +535,8 @@ window.MMDB = (function () {
         }
       } catch (e) { /* profile creation is best-effort */ }
     }
-    state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
+    state.session = { email: em, role: admin ? 'admin' : 'buyer' };
+    await recordSecurityEvent('login_success', em, 'Password sign-in');
     await refresh();
     return { ok: true };
   }
@@ -494,10 +551,12 @@ window.MMDB = (function () {
       return { ok: false, error: 'Check your email for the confirm link, then sign in.' };
     }
     const em = normEmail(data.user.email);
-    state.session = { email: em, role: isAdminEmail(em) ? 'admin' : 'buyer' };
+    const admin = await checkIsAdmin(em);
+    state.session = { email: em, role: admin ? 'admin' : 'buyer' };
     await client.from('profiles').upsert({
-      id: data.user.id, email: em, name: name || em, role: isAdminEmail(em) ? 'admin' : 'buyer'
+      id: data.user.id, email: em, name: name || em, role: 'buyer'
     });
+    await recordSecurityEvent('login_success', em, 'Account created');
     await refresh();
     return { ok: true };
   }
@@ -505,6 +564,8 @@ window.MMDB = (function () {
   async function signOut(opts) {
     const keepLocal = !!(opts && opts.keepLocal);
     if (online && client) {
+      const leaving = state.session && state.session.email ? normEmail(state.session.email) : '';
+      if (leaving) await recordSecurityEvent('logout', leaving, keepLocal ? 'Switched account' : 'Signed out');
       if (keepLocal) preserveLocalOnNextSignOut = true;
       try { await client.auth.signOut(); } catch (e) { /* ignore */ }
     }

@@ -41,14 +41,16 @@ function readOtherSchemaSql() {
 
 describe('migration ordering and timestamp', () => {
   const PHASE9_MIG_NAME = '20261228_phase9_security.sql';
+  const HARDENING_MIG_NAME = '20261228_phase9z_rls_hardening.sql';
   it('Phase 8 sorts before Phase 9', () => {
     const files = fs.readdirSync(MIG_DIR).filter(f => f.endsWith('.sql')).sort();
     assert.ok(files.indexOf(MIG_NAME) < files.indexOf(PHASE9_MIG_NAME), 'Phase 8 must sort before Phase 9');
   });
 
-  it('Phase 9 sorts last among all migration files', () => {
+  it('Phase 9 hardening sorts before the base-insert hardening migration', () => {
     const files = fs.readdirSync(MIG_DIR).filter(f => f.endsWith('.sql')).sort();
-    assert.equal(files[files.length - 1], PHASE9_MIG_NAME);
+    assert.ok(files.indexOf(PHASE9_MIG_NAME) < files.indexOf(HARDENING_MIG_NAME), 'Phase 9 must sort before its hardening');
+    assert.ok(files.indexOf(HARDENING_MIG_NAME) < files.indexOf('20261229_phase10_base_insert_hardening.sql'), 'base-insert hardening must sort last');
   });
 
   it('does not share a timestamp prefix that could reorder earlier phases', () => {
@@ -62,9 +64,14 @@ describe('existing database compatibility (static)', () => {
   it('does not recreate any table that already exists in schema or other migrations', () => {
     const other = readOtherSchemaSql();
     for (const t of NEW_TABLES) {
+      // admin_users is now defined once in schema.sql as the single admin source;
+      // Phase 8 keeps a compatible if-not-exists guard.
+      if (t === 'admin_users') continue;
       const re = new RegExp('create\\s+table\\s+if\\s+not\\s+exists\\s+public\\.' + t + '\\b', 'i');
       assert.equal(re.test(other), false, 'table already defined elsewhere: ' + t);
     }
+    const schema = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+    assert.match(schema, /create\s+table\s+if\s+not\s+exists\s+public\.admin_users\s*\(/i, 'schema.sql defines admin_users');
   });
 
   it('only alters its own new tables (no Phase 1-7 table changes)', () => {
@@ -178,13 +185,18 @@ describe('SECURITY DEFINER and RPC safety (static)', () => {
     assert.match(get('support_rpc_attach_first_message'), /v_me\s*<>\s*lower\(v_t\.customer_email\)/i);
   });
 
-  it('keeps the same two admin emails in is_admin, triggers, backend and frontend', () => {
+  it('keeps the same two admin emails in admin_users and no hardcoded list in backend or messaging frontend', () => {
     const expected = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
     const extract = text => [...new Set([...text.matchAll(/[a-z0-9.+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)].map(m => m[0].toLowerCase()))].sort();
     const schema = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
+    const seed = /insert\s+into\s+public\.admin_users\s*\(\s*email\s*\)\s*values\s*\(([\s\S]*?)\)\s*on\s+conflict/i.exec(schema);
+    assert.ok(seed, 'admin_users seed in schema.sql');
+    assert.deepEqual(extract(seed[1]), expected.slice().sort());
+    // is_admin() must read public.admin_users and contain no email literal.
     const isAdminFn = /create\s+or\s+replace\s+function\s+public\.is_admin\(\)[\s\S]*?\$\$;/i.exec(schema);
     assert.ok(isAdminFn, 'public.is_admin() definition');
-    assert.deepEqual(extract(isAdminFn[0]), expected.slice().sort());
+    assert.match(isAdminFn[0], /from\s+public\.admin_users/i);
+    assert.deepEqual(extract(isAdminFn[0]), []);
     // No trigger or function may inline an admin list: both guards read
     // public.admin_users, so any email literal outside the insert values is a
     // second admin source and must fail.
@@ -192,12 +204,18 @@ describe('SECURITY DEFINER and RPC safety (static)', () => {
       .map(m => m[0].toLowerCase());
     const allowed = [...expected].sort();
     assert.deepEqual([...inline].sort(), allowed, 'email literals in the migration must be the two admin rows only');
-    for (const rel of ['chat-backend.js', 'messages.js']) {
-      const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
-      const m = /const\s+ADMIN_EMAILS\s*=\s*\[([^\]]+)\]/i.exec(text);
-      assert.ok(m, 'ADMIN_EMAILS in ' + rel);
-      assert.deepEqual(extract(m[1]), expected.slice().sort());
-    }
+    // Hardening migration: exactly the same two admin rows, and is_admin() reads admin_users.
+    const hardening = fs.readFileSync(path.join(MIG_DIR, '20261228_phase9z_rls_hardening.sql'), 'utf8');
+    assert.deepEqual(extract(hardening), allowed);
+    assert.match(hardening, /create\s+or\s+replace\s+function\s+public\.is_admin\(\)[\s\S]*?from\s+public\.admin_users/i);
+    // Backend and messaging frontend must not carry an admin email list any more.
+    const backend = fs.readFileSync(path.join(ROOT, 'chat-backend.js'), 'utf8');
+    assert.equal(/const\s+ADMIN_EMAILS\s*=/i.test(backend), false, 'chat-backend.js must not hardcode admin emails');
+    assert.match(backend, /rpc\/is_admin_email/);
+    assert.deepEqual(extract(backend), [], 'chat-backend.js must not contain email literals');
+    const msgFront = fs.readFileSync(path.join(ROOT, 'messages.js'), 'utf8');
+    assert.equal(/const\s+ADMIN_EMAILS\s*=/i.test(msgFront), false, 'messages.js must not hardcode admin emails');
+    assert.deepEqual(extract(msgFront), [], 'messages.js must not contain email literals');
   });
 
   it('documents the service-role support message trigger limitation instead of trusting sender_role', () => {

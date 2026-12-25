@@ -2,6 +2,7 @@
 
 Date: 2026-12-24
 Status: READY TO APPLY TO PRODUCTION — WAITING FOR OWNER BACKUP AND APPROVAL
+Note (remediation): apply the corrected `20261228_phase9z_rls_hardening.sql` last. See `docs/PHASE8_9_MIGRATION_EXECUTION_PLAN.md`, `docs/PHASE8_9_PRODUCTION_BACKUP_CHECKLIST.md` and `docs/PHASE8_9_FINAL_CLOSEOUT_REPORT.md`. Production is blocked until backup, owner approval and test re-verification of the corrected review guard.
 
 ## Verified on the authorized test project `frogjclbysokffmlulur`
 - Phase 9 migration `20261228_phase9_security.sql` applied cleanly (7 tables, RPCs, RLS, function-permission block).

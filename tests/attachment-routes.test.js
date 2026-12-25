@@ -75,6 +75,12 @@ function stubFetch(url, opts) {
     return Promise.resolve(jsonRes(Object.assign({ email: user.email }, user), 200));
   }
 
+  if (p === '/rest/v1/rpc/is_admin_email') {
+    const body = JSON.parse(String((opts && opts.body) || '{}'));
+    const who = String(body.p_email || '').trim().toLowerCase();
+    return Promise.resolve(jsonRes(who === ADMIN.toLowerCase(), 200));
+  }
+
   if (p === '/rest/v1/conversations') {
     const id = String(u.searchParams.get('id') || '').replace(/^eq\./, '');
     const row = state.conversations[id];

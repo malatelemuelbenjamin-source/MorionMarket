@@ -1,8 +1,9 @@
 // MorionMarket — demo store data, kept in this browser (localStorage).
 const MM_KEY = 'morionmarket_v4';
-// The owner account. Admin access is tied to this email only, never to a stored role.
-const ADMIN_EMAIL = 'lemuelbenjamin.malate@gmail.com';
-const ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
+// Offline demo only. Online admin access comes from the database
+// (public.admin_users, checked through the is_admin RPC). This list is never
+// used while Supabase is online and is not an authorization source.
+const DEMO_ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
 
 // Photos are loaded from Wikimedia Commons, so the repo stays text only.
 const IMGS = {
@@ -115,7 +116,7 @@ function seed() {
     },
     stores,
     requests: [],
-    users: ADMIN_EMAILS.map(em => ({ email: em, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' })),
+    users: DEMO_ADMIN_EMAILS.map(em => ({ email: em, name: 'Lemuel Benjamin Malate', pass: '', role: 'admin' })),
     favorites: [],
     riders: [],
     drivers: [],
@@ -180,7 +181,14 @@ const newUuid = () => {
   return r.slice(0, 8) + '-' + r.slice(8, 12) + '-4' + r.slice(13, 16) + '-' + (8 + Math.floor(Math.random() * 4)).toString(16) + r.slice(17, 20) + '-' + r.slice(20, 32);
 };
 const normEmail = email => String(email || '').trim().toLowerCase();
-const isAdminEmail = email => ADMIN_EMAILS.includes(normEmail(email));
+const isAdminEmail = email => {
+  const em = normEmail(email);
+  if (!em) return false;
+  // Online: only the database result (state.session.role from the is_admin RPC) counts.
+  if (state && state.session && normEmail(state.session.email) === em && state.session.role === 'admin') return true;
+  if (typeof window !== 'undefined' && window.MMDB && window.MMDB.online) return false;
+  return DEMO_ADMIN_EMAILS.includes(em);
+};
 
 let state = load();
 
@@ -276,7 +284,7 @@ function load() {
       if (r.verified == null) r.verified = false;
     }));
     merged.users = Array.isArray(merged.users) ? merged.users.slice() : [];
-    ADMIN_EMAILS.slice().reverse().forEach(em => {
+    DEMO_ADMIN_EMAILS.slice().reverse().forEach(em => {
       const target = normEmail(em);
       const ownerUser = merged.users.find(u => normEmail(u.email) === target);
       if (ownerUser) ownerUser.role = 'admin';

@@ -2,6 +2,7 @@
 
 Date: 2026-12-24
 Status: READY TO APPLY TO PRODUCTION — WAITING FOR OWNER BACKUP AND APPROVAL
+Note (remediation): apply the corrected `20261228_phase9z_rls_hardening.sql` last. See `docs/PHASE8_9_MIGRATION_EXECUTION_PLAN.md`, `docs/PHASE8_9_PRODUCTION_BACKUP_CHECKLIST.md` and `docs/PHASE8_9_FINAL_CLOSEOUT_REPORT.md`. Production is blocked until backup, owner approval and test re-verification of the corrected review guard.
 
 Test evidence: the full schema, both migrations (Phase 8 + Phase 9) and the ACL restrictions were applied and verified on the authorized isolated test project `frogjclbysokffmlulur`. Live suite 86/86 PASS; static suites 109/109 and 69/69 PASS; two-account browser testing PASS. See `PHASE8_9_END_TO_END_TEST_RESULTS.md` and `PHASE8_9_ISOLATED_INTEGRATION_REPORT.md`.
 

@@ -22,3 +22,4 @@ service-account*.json
 *ServiceAccount*.json
 *firebase-adminsdk*.json
 .firebaserc
+.vercel

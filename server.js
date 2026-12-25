@@ -87,7 +87,7 @@ const server = http.createServer((req, res) => {
   // Block hidden files, vault/data directories, serverless handlers, and backend scripts.
   const segments = urlPath.split('/').filter(Boolean);
   const normPath = '/' + segments.join('/');
-  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || segments[0] === 'api' || PRIVATE_PATHS.has(normPath)) {
+  if (segments.some(seg => seg.startsWith('.')) || segments[0] === 'supabase' || segments[0] === 'api' || segments[0] === 'tests' || segments[0] === 'docs' || PRIVATE_PATHS.has(normPath)) {
     return send(res, 403, 'Forbidden');
   }
 

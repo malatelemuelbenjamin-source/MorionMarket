@@ -1,14 +1,11 @@
 // Native Vercel catch-all route for /api/chat/*
-const { handleChatApi } = require('../../chat-backend');
+// Delegates to the shared API resolver so /api/chat/* uses the same routing,
+// blocking and error handling as /api/digital, /api/services, /api/jobs and /api/app.
+const handler = require('../index');
 
-module.exports = function chatHandler(req, res) {
-  const urlPath = String((req.url || '').split('?')[0]);
-  return handleChatApi(req, res, urlPath, null);
-};
+function chatHandler(req, res) {
+  return handler(req, res, 'chat');
+}
 
-// Keep the raw request stream for binary attachment uploads.
-module.exports.config = {
-  api: {
-    bodyParser: false
-  }
-};
+chatHandler.config = handler.config || { api: { bodyParser: false } };
+module.exports = chatHandler;

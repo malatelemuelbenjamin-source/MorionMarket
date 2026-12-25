@@ -12,7 +12,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const STARTED_AT = new Date().toISOString();
-const ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
+// Gemini timeout budget: 2 attempts x 10 s + 300 ms pause = 20.3 s, under the
+// Vercel function limit (maxDuration 30 s) with room for session checks.
+const GEMINI_ATTEMPT_TIMEOUT_MS = 10000;
+const GEMINI_RETRY_DELAY_MS = 300;
+// Admin status comes from public.admin_users through is_admin_email(). No email
+// list is stored in this file.
+const adminCache = new Map();
 const GEMINI_MODELS = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-2.0-flash', 'gemini-2.5-flash'];
 const geminiHits = new Map();
 // 4 MB keeps uploads safely under the Vercel Functions 4.5 MB request-body limit (a hard platform cap).
@@ -32,6 +38,30 @@ const GEMINI_MAX_KEYS = 5000;
 let geminiGlobal = { count: 0, resetAt: 0 };
 
 function em(e) { return String(e || '').trim().toLowerCase(); }
+
+// Returns true only when public.admin_users contains this email. Uses the
+// is_admin_email(text) RPC with the service role; fails closed on errors.
+async function isAdminEmail(email) {
+  const who = em(email);
+  if (!who) return false;
+  if (adminCache.has(who)) return adminCache.get(who);
+  const c = supabaseServerConfig();
+  if (!c.url || !c.service) return false;
+  try {
+    const r = await fetch(c.url + '/rest/v1/rpc/is_admin_email', {
+      method: 'POST',
+      headers: serviceHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ p_email: who })
+    });
+    if (!r.ok) return false;
+    const ok = (await r.json().catch(() => false)) === true;
+    if (adminCache.size > 200) adminCache.clear();
+    adminCache.set(who, ok);
+    return ok;
+  } catch (e) {
+    return false;
+  }
+}
 
 // Removes credentials, tokens and long secrets from text before it goes to server logs.
 function redactSensitive(value) {
@@ -331,9 +361,11 @@ async function storageDelete(filePath) {
   return r.ok;
 }
 
-async function checkDatabase(cfg) {
-  const key = String(cfg.SUPABASE_ANON_KEY || '').trim();
-  const url = String(cfg.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+async function checkDatabase() {
+  // Environment variables first, then config.js. Never reports key values.
+  const c = supabaseServerConfig();
+  const key = String(c.anon || '').trim();
+  const url = String(c.url || '').trim().replace(/\/+$/, '');
   if (!url || !key) return { configured: false, reachable: false };
   const started = Date.now();
   try {
@@ -403,7 +435,7 @@ async function callGemini(key, model, contents) {
   const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
   const attempt = async () => {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 20000);
+    const timer = setTimeout(() => ctrl.abort(), GEMINI_ATTEMPT_TIMEOUT_MS);
     try {
       return await fetch(url, {
         method: 'POST',
@@ -417,7 +449,7 @@ async function callGemini(key, model, contents) {
   };
   let r = await attempt();
   if (r.status === 429 || r.status === 503) {
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve => setTimeout(resolve, GEMINI_RETRY_DELAY_MS));
     r = await attempt();
   }
   return r;
@@ -440,7 +472,7 @@ async function handleChatApi(req, res, urlPath, urlObj) {
     if (!parsed) return sendJson(res, 400, { error: 'Invalid attachment path.' });
     const target = await loadAttachmentTarget(parsed.kind, parsed.id);
     if (target.error) return sendJson(res, target.status, { error: target.error });
-    const isAdmin = ADMIN_EMAILS.indexOf(who.email) >= 0;
+    const isAdmin = await isAdminEmail(who.email);
     const targetError = attachmentTargetError(parsed.kind, target.record, who.email, isAdmin);
     if (targetError) return sendJson(res, targetError.status, { error: targetError.error });
     try {
@@ -481,7 +513,7 @@ async function handleChatApi(req, res, urlPath, urlObj) {
     if (!buf || !buf.length) return sendJson(res, 400, { error: 'That file is empty.' });
     // Reject spoofed Content-Type headers before any database lookup or Storage write.
     if (!sniffAttachmentType(buf, contentType)) return sendJson(res, 400, { error: 'File content does not match its declared type.' });
-    const isAdmin = ADMIN_EMAILS.indexOf(who.email) >= 0;
+    const isAdmin = await isAdminEmail(who.email);
     const target = await loadAttachmentTarget(kind, id);
     if (target.error) return sendJson(res, target.status, { error: target.error });
     const targetError = attachmentTargetError(kind, target.record, who.email, isAdmin);
@@ -509,7 +541,7 @@ async function handleChatApi(req, res, urlPath, urlObj) {
     const parsed = parseAttachmentPath(body.path);
     if (!parsed) return sendJson(res, 400, { error: 'Invalid attachment path.' });
     if (parsed.owner !== who.email) return sendJson(res, 403, { error: 'You can delete only your own attachments.' });
-    const isAdmin = ADMIN_EMAILS.indexOf(who.email) >= 0;
+    const isAdmin = await isAdminEmail(who.email);
     const target = await loadAttachmentTarget(parsed.kind, parsed.id);
     if (target.error) return sendJson(res, target.status, { error: target.error });
     const targetError = attachmentTargetError(parsed.kind, target.record, who.email, isAdmin);
@@ -569,8 +601,7 @@ async function handleChatApi(req, res, urlPath, urlObj) {
 
   if (p === '/api/chat/health' || p === '/api/chat') {
     if (method !== 'GET' && method !== 'HEAD') return sendJson(res, 405, { error: 'Method not allowed.' });
-    const cfg = readConfig();
-    const db = await checkDatabase(cfg);
+    const db = await checkDatabase();
     const chat = await checkSupabaseChat();
     const supabaseReady = chat.configured && chat.serviceRoleConfigured;
     const geminiEnabled = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
@@ -663,6 +694,11 @@ module.exports = {
   readRawBody,
   rateLimitHit,
   geminiRateLimit,
+  isAdminEmail,
+  checkDatabase,
+  callGemini,
+  GEMINI_ATTEMPT_TIMEOUT_MS,
+  GEMINI_RETRY_DELAY_MS,
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_TYPES,
   ATTACHMENT_BUCKET,

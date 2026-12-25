@@ -14,12 +14,14 @@
     { "source": "/app-backend.js", "destination": "/api?__mm_block=1", "permanent": false },
     { "source": "/chat-backend.js", "destination": "/api?__mm_block=1", "permanent": false },
     { "source": "/supabase/:path*", "destination": "/api?__mm_block=1", "permanent": false },
-    { "source": "/scripts/:path*", "destination": "/api?__mm_block=1", "permanent": false }
+    { "source": "/scripts/:path*", "destination": "/api?__mm_block=1", "permanent": false },
+    { "source": "/tests/:path*", "destination": "/api?__mm_block=1", "permanent": false },
+    { "source": "/docs/:path*", "destination": "/api?__mm_block=1", "permanent": false }
   ],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30,
-      "includeFiles": "{digital-backend.js,services-backend.js,jobs-backend.js,app-backend.js,chat-backend.js}"
+      "includeFiles": "{digital-backend.js,services-backend.js,jobs-backend.js,app-backend.js,chat-backend.js,config.js}"
     }
   },
   "rewrites": [
@@ -39,6 +41,9 @@
     { "source": "/package.json", "destination": "/api/index?__mm_block=1" },
     { "source": "/package-lock.json", "destination": "/api/index?__mm_block=1" },
     { "source": "/supabase/:path*", "destination": "/api/index?__mm_block=1" },
+    { "source": "/tests/:path*", "destination": "/api/index?__mm_block=1" },
+    { "source": "/docs/:path*", "destination": "/api/index?__mm_block=1" },
+    { "source": "/scripts/:path*", "destination": "/api/index?__mm_block=1" },
     { "source": "/((?!api/|.*\\..*).*)", "destination": "/index.html" }
   ],
   "headers": [

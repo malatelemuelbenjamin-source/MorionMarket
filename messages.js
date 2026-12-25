@@ -13,7 +13,6 @@ window.MMMessages = (function () {
   const MAX_BYTES = 4 * 1024 * 1024;
   const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'text/plain'];
   const PAGE = 30;
-  const ADMIN_EMAILS = ['lemuelbenjamin.malate@gmail.com', 'lemuebenjamin.malate@gmail.com'];
   const OUTBOX_KEY = 'mm_chat_outbox_v1';
   const BROWSER_NOTIF_KEY = 'mm_browser_notif_v1';
 

@@ -1488,7 +1488,6 @@ window.addEventListener('popstate', render);
   if (window.MMDB && MMDB.hasKeys()) {
     try {
       await MMDB.init();
-      toast('Connected to the live database.', 'ok');
     } catch (err) {
       console.warn('Supabase:', err && err.message ? err.message : err);
       toast('Database offline. Running in local demo mode.', 'bad');

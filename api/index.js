@@ -54,7 +54,7 @@ function resolveRequestUrl(req, forcedPrefix) {
     if (fromRewrite.length) {
       urlPath = expectedBase + safeDecode(fromRewrite.join('/').replace(/^\/+/, ''));
     } else if (fromQuery.length) {
-      urlPath = expectedBase + fromQuery.map(s => safeDecode(String(s))).join('/').replace(/^\/+/, '');
+      urlPath = expectedBase + (fromQuery.map(s => safeDecode(String(s)))).join('/').replace(/^\/+/, '');
     } else if (urlObj.pathname.startsWith(expectedBase)) {
       urlPath = safeDecode(urlObj.pathname);
     } else {

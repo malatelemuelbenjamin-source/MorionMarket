@@ -5,13 +5,33 @@
 create extension if not exists pgcrypto;
 
 -- The one owner email. Admin rights come from the signed-in email, not from a stored role.
+/* ---------- administrators (single source of truth) ---------- */
+create table if not exists public.admin_users (
+  email text primary key
+);
+insert into public.admin_users (email)
+values ('lemuelbenjamin.malate@gmail.com'), ('lemuebenjamin.malate@gmail.com')
+on conflict (email) do nothing;
+revoke all on public.admin_users from public;
+revoke all on public.admin_users from anon;
+revoke all on public.admin_users from authenticated;
+
+-- Admin status reads public.admin_users only. The table is not readable by
+-- clients; callers only get a boolean from is_admin() / is_admin_email().
 create or replace function public.is_admin()
 returns boolean
 language sql
 stable
+security definer
+set search_path = public
 as $$
-  select lower(coalesce(auth.jwt() ->> 'email', '')) in ('lemuebenjamin.malate@gmail.com', 'lemuelbenjamin.malate@gmail.com')
+  select exists (
+    select 1 from public.admin_users a
+    where lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  )
 $$;
+revoke all on function public.is_admin() from public;
+grant execute on function public.is_admin() to anon, authenticated, service_role;
 
 /* ---------- settings ---------- */
 create table if not exists public.site_settings (
