@@ -173,11 +173,6 @@ async function remoteReadStoreResult(storeKey) {
   }
 }
 
-async function remoteReadStore(storeKey) {
-  const out = await remoteReadStoreResult(storeKey);
-  return out.ok ? out.payload : null;
-}
-
 function queueRemoteSave(storeKey, snapshotObj) {
   if (!hasRemoteStore()) return;
   const seq = ++remoteWriteSeq;
@@ -2787,7 +2782,6 @@ const shared = {
   adminHasCredential,
   hasRemoteStore,
   getStorageMode,
-  remoteReadStore,
   remoteReadStoreResult,
   queueRemoteSave,
   queueRemoteSyncServiceCategories,
