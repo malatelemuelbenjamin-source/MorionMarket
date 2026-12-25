@@ -36,7 +36,12 @@ const {
   hasRemoteStore,
   getStorageMode,
   remoteReadStore,
-  queueRemoteSave
+  remoteReadStoreResult,
+  queueRemoteSave,
+  ensureDigitalHydrated,
+  registerHydrateHook,
+  remoteWriteMark,
+  markStoreRead
 } = shared;
 
 const JOBS_DB_FILE = path.resolve(DATA_DIR, 'jobs-db.json');
@@ -226,22 +231,32 @@ let lastHydratedAt = 0;
 let hydratePromise = null;
 
 async function ensureJobsHydrated(force) {
-  if (!hasRemoteStore()) return;
+  if (!hasRemoteStore()) return { ok: true };
   const now = Date.now();
-  if (!force && lastHydratedAt && (now - lastHydratedAt) < REMOTE_TTL_MS) return;
+  if (!force && lastHydratedAt && (now - lastHydratedAt) < REMOTE_TTL_MS) return { ok: true };
   if (hydratePromise) return hydratePromise;
   hydratePromise = (async () => {
-    const remote = await remoteReadStore('jobs_db');
+    const read = await remoteReadStoreResult('jobs_db');
+    if (!read.ok) {
+      markStoreRead('jobs_db', false);
+      lastHydratedAt = 0;
+      return { ok: false, error: read.error || 'Remote snapshot could not be read.' };
+    }
+    const remote = read.payload;
     if (remote) {
       Object.assign(jdb, mergeWithDefaults(remote));
       try { writeJobsDbDiskOnly(jdb); } catch (e) { /* ignore */ }
     }
+    markStoreRead('jobs_db', true);
     lastHydratedAt = Date.now();
+    return { ok: true };
   })().finally(() => {
     hydratePromise = null;
   });
   return hydratePromise;
 }
+
+registerHydrateHook('jobs_db', () => ensureJobsHydrated(true));
 
 /* ---------- helpers ---------- */
 function safeDecode(v) {
@@ -1013,8 +1028,17 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       return sendJson(res, 429, { error: 'Too many requests. Please wait a moment and try again.' });
     }
 
-    await ensureJobsHydrated(method !== 'GET');
-    refreshExpiredListings();
+    const isMutation = method !== 'GET';
+    const hyd = await Promise.all([
+      ensureJobsHydrated(isMutation),
+      isMutation ? ensureDigitalHydrated(true) : Promise.resolve({ ok: true })
+    ]);
+    if (isMutation && hasRemoteStore() && hyd.some(h => !h || !h.ok)) {
+      return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+    }
+    res._mmTrackWrites = method !== 'GET';
+    res._mmWriteMark = remoteWriteMark();
+    if (!hasRemoteStore() || hyd[0] && hyd[0].ok) refreshExpiredListings();
 
     /* ================= PRIVATE RESUME / CV VAULT ================= */
     if (method === 'GET' && urlPath.startsWith('/api/jobs/private-cv/')) {
@@ -2100,7 +2124,17 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         const action = String(body.action || '');
         const reason = sanitizeStr(body.reason || '', 500);
 
-        if (action === 'approve') {
+        if (action === 'edit') {
+          const merged = Object.assign({}, job, body);
+          const cleaned = validateJobPayload(merged, false, true, job.ownerEmail || ADMIN_EMAIL);
+          delete cleaned.submissionKey;
+          Object.assign(job, cleaned);
+          if (body.image !== undefined) job.imageUrl = body.image ? resolveUploadedImage(body.image, 'job') : '';
+          if (body.featured !== undefined) job.featured = !!body.featured;
+          if (body.urgent !== undefined) job.urgent = !!body.urgent;
+          addJobHistory(job.id, user.email, 'edited_by_admin', 'Listing details edited by administrator.');
+          addJobAudit(user.email, 'edit_job', 'job', job.id, job.title, {});
+        } else if (action === 'approve') {
           const settleMode = body.waiveFee ? 'waive' : (body.settleFee ? 'settle' : '');
           const feeRes = finalizeFeeOnApprove(job, user.email, settleMode, body.feeNote);
           if (!feeRes.ok) return sendJson(res, 400, { error: feeRes.error, needsFeeSettlement: true });
@@ -2149,7 +2183,22 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         const action = String(body.action || '');
         const reason = sanitizeStr(body.reason || '', 500);
 
-        if (action === 'approve') {
+        if (action === 'edit') {
+          const merged = Object.assign({}, ad, body);
+          const cleaned = validateAdPayload(merged, false, true, ad.ownerEmail || ADMIN_EMAIL);
+          delete cleaned.submissionKey;
+          Object.assign(ad, cleaned);
+          if (Array.isArray(body.images)) {
+            const imgs = [];
+            for (const item of body.images.slice(0, 6)) {
+              const u = resolveUploadedImage(item, 'ad');
+              if (u) imgs.push(u);
+            }
+            ad.images = imgs;
+          }
+          if (body.featured !== undefined) ad.featured = !!body.featured;
+          addJobAudit(user.email, 'edit_ad', 'ad', ad.id, ad.title, {});
+        } else if (action === 'approve') {
           const settleMode = body.waiveFee ? 'waive' : (body.settleFee ? 'settle' : '');
           const feeRes = finalizeFeeOnApprove(ad, user.email, settleMode, body.feeNote);
           if (!feeRes.ok) return sendJson(res, 400, { error: feeRes.error, needsFeeSettlement: true });

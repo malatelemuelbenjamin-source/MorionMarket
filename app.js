@@ -1076,7 +1076,7 @@ function openAuth(tab, noteOrCb) {
 
     const curHead = routeInfo().path.split('/')[0].toLowerCase();
     const stayInPortal = !!curHead && !['account', 'admin'].includes(curHead);
-    const owner = isAdminEmail(email);
+    const owner = typeof isOwnerAccount === 'function' ? isOwnerAccount(email) : isAdminEmail(email);
 
     // Owner admin signs in directly with their admin password — no sign-up step needed and no Supabase rejection block.
     if (owner) {
@@ -1096,12 +1096,13 @@ function openAuth(tab, noteOrCb) {
           return;
         }
       } else if (window.MMDB && MMDB.online) {
-        // Clear any stale non-admin Supabase browser session cleanly without wiping local admin state.
+        // Make sure the browser holds a real admin Supabase session so RLS accepts admin writes.
         try {
-          let curSess = MMDB.client && MMDB.client.auth ? await MMDB.client.auth.getSession() : null;
-          let supaEm = String(curSess && curSess.data && curSess.data.session && curSess.data.session.user && curSess.data.session.user.email || '').trim().toLowerCase();
-          if (supaEm && supaEm !== email) await MMDB.signOut({ keepLocal: true });
-          if (supaEm !== email && digAuth && digAuth.supabaseSession && typeof MMDB.adoptSession === 'function') {
+          const adoptedNow = !!(digAuth && digAuth.supabaseAdopted);
+          const curSess = MMDB.client && MMDB.client.auth ? await MMDB.client.auth.getSession() : null;
+          const supaEm = String(curSess && curSess.data && curSess.data.session && curSess.data.session.user && curSess.data.session.user.email || '').trim().toLowerCase();
+          if (!adoptedNow && supaEm && supaEm !== email) await MMDB.signOut({ keepLocal: true });
+          if (!adoptedNow && digAuth && digAuth.supabaseSession && typeof MMDB.adoptSession === 'function') {
             const adopted = await MMDB.adoptSession(digAuth.supabaseSession);
             if (!adopted || !adopted.ok) toast('Admin session is local only. Sign in again if requests do not load.', 'bad');
           }
@@ -1250,7 +1251,7 @@ function openSell() {
         closeTime: '19:00',
         rating: 5,
         verified: true,
-        ownerEmail: email,
+        ownerEmail: owner ? String((u && u.email) || email).trim().toLowerCase() : email,
         products: [],
         reviews: [],
         questions: []

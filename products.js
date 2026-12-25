@@ -131,6 +131,9 @@ document.addEventListener('click', async e => {
         const gone = s.products.splice(i, 1)[0];
         save(); render(); refreshProductModal();
         if (gone && gone[2]) dropImage(gone[2]);
+        if (gone && gone[6] && window.MMDB && MMDB.online && typeof MMDB.deleteProduct === 'function') {
+          MMDB.deleteProduct(gone[6]).catch(() => {});
+        }
         toast('Product deleted.');
       }, 'Delete');
       return;

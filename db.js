@@ -9,8 +9,24 @@ window.MMDB = (function () {
   let pushTimer = null;
   let pushing = false;
   let pendingPush = false;
+  let syncPending = false;
+  let lastPushWarnAt = 0;
   let lastDocsSig = '';
   let preserveLocalOnNextSignOut = false;
+
+  function pushWarn(msg) {
+    const text = String(msg || 'Could not save to the live database.');
+    console.warn('MorionMarket:', text);
+    if (typeof toast === 'function' && Date.now() - lastPushWarnAt > 4000) {
+      lastPushWarnAt = Date.now();
+      try { toast(text, 'bad'); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function showErr(label, res) {
+    if (res && res.error) { pushWarn(label + ': ' + (res.error.message || res.error)); return true; }
+    return false;
+  }
 
   const cfg = () => window.MM_CONFIG || {};
   const hasKeys = () => !!(cfg().SUPABASE_URL && cfg().SUPABASE_ANON_KEY);
@@ -150,18 +166,126 @@ window.MMDB = (function () {
     };
   }
 
-  async function refresh() {
+  const STORE_COLS = 'id,name,cat,town,barangay,tagline,phone,photo,featured,hidden,paused,open_time,close_time,rating,owner_email,verified,verify,photos,slug,created_at';
+
+  /* ---------- shared row mapping for refresh and refreshLive ---------- */
+  function applySettings(settings) {
+    if (!settings || !settings[0] || !settings[0].data) return;
+    const site = { ...state.site, ...settings[0].data };
+    // Updated rates: store ₱199, rider and COM Sakay ₱99. Migrate legacy defaults automatically.
+    if (!site.price || Number(site.price) === 200 || Number(site.price) === 99) site.price = 199;
+    if (!site.riderPrice || Number(site.riderPrice) === 100) site.riderPrice = 99;
+    if (site.promo === 'Store owners pay ₱200 a month for a storefront. COM Rider and COM Sakay drivers pay ₱100 a month.') {
+      site.promo = 'Store owners pay ₱199 a month for a storefront. COM Rider and COM Sakay drivers pay ₱99 a month.';
+    }
+    state.site = site;
+  }
+
+  const mapRequestRow = r => ({
+    id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
+    cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
+    status: r.status, reason: r.reason || '', date: r.created_at
+  });
+
+  const mapRiderRow = r => ({
+    email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
+    plate: r.plate, status: r.status, reason: r.reason || '',
+    rating: Number(r.rating) || 0, joined: r.joined,
+    verified: !!r.verified, verify: publicVerify(r.verify)
+  });
+
+  const mapDeliveryRow = d => ({
+    id: d.id, storeId: d.store_id, storeName: d.store_name, buyerEmail: d.buyer_email,
+    buyerName: d.buyer_name, phone: d.phone, town: d.town, address: d.address,
+    note: d.note, fee: d.fee, total: d.total, status: d.status,
+    riderEmail: d.rider_email, date: d.created_at,
+    orderStatus: d.order_status || (d.status === 'delivered' ? 'completed' : d.status === 'picked' ? 'out_for_delivery' : d.status === 'accepted' ? 'confirmed' : 'placed'),
+    fulfillmentMethod: d.fulfillment_method || 'delivery',
+    paymentStatus: d.payment_status || 'unpaid',
+    instructions: d.instructions || d.note || '', pickupCode: d.pickup_code || '',
+    deliveryCode: d.delivery_code || '', cancelReason: d.cancel_reason || '',
+    refundStatus: d.refund_status || 'none', completedAt: d.completed_at || '',
+    updatedAt: d.updated_at || ''
+  });
+
+  const mapRideRow = r => ({
+    id: r.id, buyerEmail: r.buyer_email, buyerName: r.buyer_name, phone: r.phone,
+    from: r.from_town, to: r.to_town, vehicle: r.vehicle, fare: r.fare,
+    status: r.status, driverEmail: r.driver_email, date: r.created_at
+  });
+
+  const mapSfReportRow = r => ({
+    id: r.id, storeId: r.store_id, reporterEmail: r.reporter_email || '',
+    reason: r.reason || '', details: r.details || '', status: r.status || 'open',
+    createdAt: r.created_at || '', resolvedBy: r.resolved_by || '', resolvedAt: r.resolved_at || ''
+  });
+
+  function attachVerificationDocs(kind, key, rec, docs) {
+    rec.verify = rec.verify || { status: 'none' };
+    rec.verify.docs = {};
+    const matchKey = kind === 'store' ? String(key || '') : normEmail(key);
+    (docs || []).filter(d => d.owner_kind === kind && (kind === 'store' ? d.owner_key === matchKey : normEmail(d.owner_key) === matchKey)).forEach(d => {
+      rec.verify.docs[d.doc_key] = { name: d.file_name || 'photo.jpg', data: d.data || '', at: d.uploaded_at || '' };
+    });
+  }
+
+  // One mapping path for both the full refresh and the 12-second admin poll.
+  // stores.storefront is read from the storefront_docs view (published, own, or admin only).
+  function applyBaseData({ settings, stores, products, reviews, questions, requests, riders, drivers, deliveries, rides, sfReports, docs, sfDocs }) {
+    applySettings(settings);
+    const sfDocByStore = new Map((sfDocs || []).filter(d => d && d.store_id).map(d => [d.store_id, d]));
+    state.stores = stores.map(s => {
+      const mapped = mapStore(s, products, reviews, questions);
+      const doc = sfDocByStore.get(s.id);
+      if (doc) {
+        mapped.storefront = doc.storefront && typeof doc.storefront === 'object' ? doc.storefront : {};
+        if (doc.slug) mapped.slug = doc.slug;
+      } else {
+        mapped.storefront = { status: s.hidden ? 'draft' : 'unpublished' };
+      }
+      return mapped;
+    });
+    state.storefrontReports = (sfReports || []).map(mapSfReportRow);
+    state.requests = requests.map(mapRequestRow);
+    state.riders = riders.map(mapRiderRow);
+    state.drivers = drivers.map(mapRiderRow);
+    state.deliveries = deliveries.map(mapDeliveryRow);
+    state.rides = rides.map(mapRideRow);
+    state.stores.forEach(s => attachVerificationDocs('store', s.id, s, docs));
+    state.riders.forEach(r => attachVerificationDocs('rider', r.email, r, docs));
+    state.drivers.forEach(r => attachVerificationDocs('driver', r.email, r, docs));
+  }
+
+  // Shared guard: skip while a save is pending, and recover the admin session
+  // before admin reads (RLS hides rows from an anonymous or expired session).
+  async function prepareRefresh(opts) {
     if (!online) return false;
+    if (!(opts && opts.force) && (syncPending || pushing || pendingPush)) return false;
+    if (isAdminEmail(state.session && state.session.email)) {
+      const okAdmin = await ensureAdminSession();
+      if (!okAdmin) {
+        pushWarn('Admin session is not connected to the live database. Refresh skipped.');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function makeGet() {
     const get = async (table, columns) => {
       const { data, error } = await client.from(table).select(columns || '*');
       if (error) throw error;
       return data || [];
     };
-    // stores.storefront is read from the storefront_docs view (published, own, or admin only).
-    const storeCols = 'id,name,cat,town,barangay,tagline,phone,photo,featured,hidden,paused,open_time,close_time,rating,owner_email,verified,verify,photos,slug,created_at';
+    return { get };
+  }
+
+  async function refresh(opts) {
+    if (!(await prepareRefresh(opts))) return false;
+    const { get } = makeGet();
     const [settings, stores, products, reviews, requests, riders, drivers, deliveries, rides, favorites, profiles] =
       await Promise.all([
-        get('site_settings'), get('stores', storeCols), get('products'), get('reviews'),
+        get('site_settings'), get('stores', STORE_COLS), get('products'), get('reviews'),
         get('store_requests'), get('riders'), get('drivers'),
         get('deliveries'), get('rides'), get('favorites'), get('profiles')
       ]);
@@ -217,35 +341,15 @@ window.MMDB = (function () {
         if (!alt.error && Array.isArray(alt.data)) sfDocs = alt.data.map(x => ({ store_id: x.id, slug: x.slug, storefront: x.storefront }));
       }
     } catch (e) { /* storefront_docs view may not exist yet */ }
-    const sfDocByStore = new Map(sfDocs.filter(d => d && d.store_id).map(d => [d.store_id, d]));
-
-    if (settings && settings[0] && settings[0].data) {
-      const site = { ...state.site, ...settings[0].data };
-      // Updated rates: store ₱199, rider and COM Sakay ₱99. Migrate legacy defaults automatically.
-      if (!site.price || Number(site.price) === 200 || Number(site.price) === 99) site.price = 199;
-      if (!site.riderPrice || Number(site.riderPrice) === 100) site.riderPrice = 99;
-      if (site.promo === 'Store owners pay ₱200 a month for a storefront. COM Rider and COM Sakay drivers pay ₱100 a month.') {
-        site.promo = 'Store owners pay ₱199 a month for a storefront. COM Rider and COM Sakay drivers pay ₱99 a month.';
-      }
-      state.site = site;
-    }
-    state.stores = stores.map(s => {
-      const mapped = mapStore(s, products, reviews, questions);
-      const doc = sfDocByStore.get(s.id);
-      if (doc) {
-        mapped.storefront = doc.storefront && typeof doc.storefront === 'object' ? doc.storefront : {};
-        if (doc.slug) mapped.slug = doc.slug;
-      } else {
-        // The view withheld the document (unpublished/suspended storefront of another seller).
-        mapped.storefront = { status: s.hidden ? 'draft' : 'unpublished' };
-      }
-      return mapped;
-    });
-    state.storefrontReports = sfReports.map(r => ({
-      id: r.id, storeId: r.store_id, reporterEmail: r.reporter_email || '',
-      reason: r.reason || '', details: r.details || '', status: r.status || 'open',
-      createdAt: r.created_at || '', resolvedBy: r.resolved_by || '', resolvedAt: r.resolved_at || ''
-    }));
+    // Documents: the database sends only the rows this account may read.
+    // The admin gets every row. A seller, rider or driver gets only their own.
+    let docs = [];
+    try {
+      const res = await client.from('verification_docs').select('*');
+      if (res.error) console.warn('MorionMarket: documents not ready', res.error.message);
+      else docs = res.data || [];
+    } catch (e) { /* the table is not created yet */ }
+    applyBaseData({ settings, stores, products, reviews, questions, requests, riders, drivers, deliveries, rides, sfReports, docs, sfDocs });
     state.qrScans = qrScans.map(r => ({
       id: r.id, storeId: r.store_id, slug: r.slug || '',
       scannedAt: r.scanned_at || '', visitorHash: r.visitor_hash || '',
@@ -395,64 +499,7 @@ window.MMDB = (function () {
       id: r.id, orderId: r.order_id, recipientEmail: r.recipient_email || '', eventType: r.event_type,
       title: r.title, body: r.body || '', dedupeKey: r.dedupe_key || '', read: !!r.read, createdAt: r.created_at
     }));
-    state.requests = requests.map(r => ({
-      id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
-      cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
-      status: r.status, reason: r.reason || '', date: r.created_at
-    }));
-    state.riders = riders.map(r => ({
-      email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
-      plate: r.plate, status: r.status, reason: r.reason || '',
-      rating: Number(r.rating) || 0, joined: r.joined,
-      verified: !!r.verified, verify: publicVerify(r.verify)
-    }));
-    state.drivers = drivers.map(r => ({
-      email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
-      plate: r.plate, status: r.status, reason: r.reason || '',
-      rating: Number(r.rating) || 0, joined: r.joined,
-      verified: !!r.verified, verify: publicVerify(r.verify)
-    }));
-    state.deliveries = deliveries.map(d => ({
-      id: d.id, storeId: d.store_id, storeName: d.store_name, buyerEmail: d.buyer_email,
-      buyerName: d.buyer_name, phone: d.phone, town: d.town, address: d.address,
-      note: d.note, fee: d.fee, total: d.total, status: d.status,
-      riderEmail: d.rider_email, date: d.created_at,
-      orderStatus: d.order_status || (d.status === 'delivered' ? 'completed' : d.status === 'picked' ? 'out_for_delivery' : d.status === 'accepted' ? 'confirmed' : 'placed'),
-      fulfillmentMethod: d.fulfillment_method || 'delivery',
-      paymentStatus: d.payment_status || 'unpaid',
-      instructions: d.instructions || d.note || '', pickupCode: d.pickup_code || '',
-      deliveryCode: d.delivery_code || '', cancelReason: d.cancel_reason || '',
-      refundStatus: d.refund_status || 'none', completedAt: d.completed_at || '',
-      updatedAt: d.updated_at || ''
-    }));
-    state.rides = rides.map(r => ({
-      id: r.id, buyerEmail: r.buyer_email, buyerName: r.buyer_name, phone: r.phone,
-      from: r.from_town, to: r.to_town, vehicle: r.vehicle, fare: r.fare,
-      status: r.status, driverEmail: r.driver_email, date: r.created_at
-    }));
     state.favorites = favorites.map(f => ({ email: f.user_email, id: f.store_id }));
-
-    // Documents: the database sends only the rows this account may read.
-    // The admin gets every row. A seller, rider or driver gets only their own.
-    let docs = [];
-    try {
-      const res = await client.from('verification_docs').select('*');
-      if (res.error) console.warn('MorionMarket: documents not ready', res.error.message);
-      else docs = res.data || [];
-    } catch (e) { /* the table is not created yet */ }
-    const attachDocs = (kind, key, rec) => {
-      rec.verify = rec.verify || { status: 'none' };
-      rec.verify.docs = {};
-      const matchKey = kind === 'store' ? String(key || '') : normEmail(key);
-      docs.filter(d => d.owner_kind === kind && (kind === 'store' ? d.owner_key === matchKey : normEmail(d.owner_key) === matchKey)).forEach(d => {
-        rec.verify.docs[d.doc_key] = {
-          name: d.file_name || 'photo.jpg', data: d.data || '', at: d.uploaded_at || ''
-        };
-      });
-    };
-    state.stores.forEach(s => attachDocs('store', s.id, s));
-    state.riders.forEach(r => attachDocs('rider', r.email, r));
-    state.drivers.forEach(r => attachDocs('driver', r.email, r));
 
     // People list: profiles plus the emails we can see in the data.
     const people = new Map();
@@ -491,8 +538,34 @@ window.MMDB = (function () {
     return true;
   }
 
+  // Light poll for the admin dashboard. It loads only the base marketplace
+  // tables the dashboard shows live. The heavy module tables (suki, reviews,
+  // promotions, analytics, orders, messages) stay untouched until a manual
+  // Refresh or a full page load. Any failed read skips the whole update so the
+  // dashboard keeps its current data instead of showing empty lists.
+  async function refreshLive() {
+    if (!(await prepareRefresh())) return false;
+    const { get } = makeGet();
+    let rows;
+    try {
+      rows = await Promise.all([
+        get('site_settings'), get('stores', STORE_COLS), get('products'), get('reviews'),
+        get('store_questions'), get('store_requests'), get('riders'), get('drivers'),
+        get('deliveries'), get('rides'), get('storefront_reports'), get('verification_docs'),
+        get('storefront_docs', 'store_id,slug,storefront')
+      ]);
+    } catch (e) {
+      console.warn('MorionMarket: live refresh skipped', e && e.message);
+      return false;
+    }
+    const [settings, stores, products, reviews, questions, requests, riders, drivers, deliveries, rides, sfReports, docs, sfDocs] = rows;
+    applyBaseData({ settings, stores, products, reviews, questions, requests, riders, drivers, deliveries, rides, sfReports, docs, sfDocs });
+    saveLocal();
+    return true;
+  }
+
   /* ---------- auth ---------- */
-  async function adoptSession(tokens) {
+  async function adoptSession(tokens, opts) {
     if (!online || !client) return { ok: false, error: 'Supabase is not ready.' };
     const access_token = tokens && tokens.access_token;
     const refresh_token = tokens && tokens.refresh_token;
@@ -501,12 +574,45 @@ window.MMDB = (function () {
     if (error) return { ok: false, error: error.message || 'Could not start the Supabase admin session.' };
     const em = normEmail(data && data.user && data.user.email);
     if (em) {
+      adminCache = null;
       const admin = await checkIsAdmin(em);
       state.session = { email: em, role: admin ? 'admin' : 'buyer' };
       if (admin) await recordSecurityEvent('login_success', em, 'Admin sign-in');
     }
-    await refresh();
+    if (!(opts && opts.skipRefresh)) await refresh({ force: true });
     return { ok: true };
+  }
+
+  // Explicit admin deletes need the same recovered admin session as push().
+  async function adminDeleteReady() {
+    if (!(await ensureAdminSession())) {
+      pushWarn('Admin session is not connected to the live database. Delete skipped.');
+      return false;
+    }
+    return true;
+  }
+
+  // Admin writes need a real Supabase session whose JWT passes is_admin().
+  // If the browser has none (or a buyer session), recover one from the server
+  // owner session before push() sends the changes.
+  async function ensureAdminSession() {
+    if (!online || !client) return false;
+    try {
+      const { data } = await client.auth.getSession();
+      const cur = data && data.session;
+      const curEmail = normEmail(cur && cur.user && cur.user.email);
+      if (curEmail && await checkIsAdmin(curEmail)) return true;
+      if (typeof fetch !== 'function') return false;
+      const r = await fetch('/api/digital/auth/session?supabaseSession=1', {
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' }
+      });
+      if (!r || !r.ok) return false;
+      const body = await r.json().catch(() => ({}));
+      if (!body || !body.supabaseSession) return false;
+      const out = await adoptSession(body.supabaseSession, { skipRefresh: true });
+      return !!(out && out.ok);
+    } catch (e) { return false; }
   }
 
   async function signIn(email, pass) {
@@ -580,8 +686,9 @@ window.MMDB = (function () {
   /* ---------- write back ---------- */
   function queuePush() {
     if (!online) return;
+    syncPending = true;
     clearTimeout(pushTimer);
-    pushTimer = setTimeout(() => push(state), 700);
+    pushTimer = setTimeout(() => { pushTimer = null; push(state); }, 700);
   }
 
   const idList = arr => '(' + arr.map(x => String(x).replace(/[(),]/g, '')).join(',') + ')';
@@ -593,7 +700,12 @@ window.MMDB = (function () {
     try {
       const me = s.session && normEmail(s.session.email);
       const admin = isAdminEmail(me);
-      if (admin) await client.from('site_settings').upsert({ id: 1, data: s.site });
+      if (admin) {
+        const okAdminSession = await ensureAdminSession();
+        if (!okAdminSession) pushWarn('Admin session is not connected to the live database. Changes may not be saved.');
+        const stRes = await client.from('site_settings').upsert({ id: 1, data: s.site });
+        showErr('Site design not saved', stRes);
+      }
 
       const writableStores = admin ? s.stores : s.stores.filter(x => normEmail(x.ownerEmail) === me);
       const storeIds = writableStores.map(x => x.id);
@@ -618,8 +730,10 @@ window.MMDB = (function () {
         }
         if (msg && /slug/i.test(msg)) {
           rows = rows.map(({ slug, ...rest }) => rest);
-          await client.from('stores').upsert(rows);
+          up = await client.from('stores').upsert(rows);
+          msg = (up.error && up.error.message) || '';
         }
+        if (msg) pushWarn('Store not saved: ' + msg);
         // Storefront documents are written with a separate owner/admin-only update.
         // Public and other-seller reads go through the gated storefront_docs view.
         for (const x of writableStores) {
@@ -632,27 +746,9 @@ window.MMDB = (function () {
           } catch (e) { /* live DB may not be migrated yet */ }
         }
       }
-      if (admin) {
-        if (storeIds.length) {
-          await client.from('stores').delete().not('id', 'in', idList(storeIds));
-        } else {
-          await client.from('stores').delete().neq('id', '__none__');
-        }
-      }
-
-      if (admin && storeIds.length) {
-        await client.from('reviews').delete().in('store_id', storeIds);
-      }
-      // Delete products removed from writable stores (only those not present anymore).
-      const keepIds = new Set();
-      writableStores.forEach(x => (x.products || []).forEach(p => { if (p && p[6]) keepIds.add(p[6]); }));
-      if (storeIds.length) {
-        try {
-          const { data: existing } = await client.from('products').select('id').in('store_id', storeIds);
-          const toDel = (existing || []).map(r => r.id).filter(id => !keepIds.has(id));
-          if (toDel.length) await client.from('products').delete().in('id', toDel);
-        } catch (e) { /* fall back: leave stale rows */ }
-      }
+      // Deletes are explicit (deleteStore / deleteProduct / deleteRequest /
+      // deleteApplication). Never delete rows that are missing from a local
+      // list: a stale dashboard would wipe new data from other sessions.
       const products = [];
       writableStores.forEach(x => {
         (x.products || []).forEach((p, j) => {
@@ -666,14 +762,17 @@ window.MMDB = (function () {
         });
       });
       if (products.length) {
-        const pUp = await client.from('products').upsert(products).select();
-        if (pUp.error && /description|available|section/i.test(pUp.error.message || '')) {
-          await client.from('products').upsert(products.map(({ description, available, section, ...rest }) => rest)).select();
+        let pRes = await client.from('products').upsert(products).select();
+        let pMsg = (pRes && pRes.error && pRes.error.message) || '';
+        if (pMsg && /description|available|section/i.test(pMsg)) {
+          pRes = await client.from('products').upsert(products.map(({ description, available, section, ...rest }) => rest)).select();
+          pMsg = (pRes && pRes.error && pRes.error.message) || '';
         }
+        if (pMsg) pushWarn('Product not saved: ' + pMsg);
         // write back generated ids
-        if (Array.isArray(pUp.data)) {
+        if (pRes && Array.isArray(pRes.data)) {
           const byKey = new Map();
-          pUp.data.forEach(r => byKey.set(r.store_id + '|' + r.position, r.id));
+          pRes.data.forEach(r => byKey.set(r.store_id + '|' + r.position, r.id));
           writableStores.forEach(x => {
             (x.products || []).forEach((p, j) => {
               const id = byKey.get(x.id + '|' + j);
@@ -682,32 +781,28 @@ window.MMDB = (function () {
           });
         }
       }
-      if (admin) {
-        const reviews = [];
-        s.stores.forEach(x => {
-          (x.reviews || []).forEach(v => reviews.push({
-            store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
-            created_at: v.date || new Date().toISOString().slice(0, 10)
-          }));
-        });
-        if (reviews.length) await client.from('reviews').insert(reviews);
-      } else {
-        const reviewStoreIds = s.stores.map(x => x.id);
-        const reviews = [];
-        s.stores.forEach(x => {
-          (x.reviews || []).forEach(v => reviews.push({
-            store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
-            created_at: v.date || new Date().toISOString().slice(0, 10)
-          }));
-        });
-        if (reviewStoreIds.length && reviews.length) {
+      // Insert only reviews that are not in the database yet. Admin saves no
+      // longer delete and re-insert every review, so nothing is wiped.
+      const reviewStoreIds = writableStores.map(x => x.id);
+      const reviewRows = [];
+      writableStores.forEach(x => {
+        (x.reviews || []).forEach(v => reviewRows.push({
+          store_id: x.id, by_name: v.by, stars: Number(v.stars) || 5, text: v.text,
+          created_at: v.date || new Date().toISOString().slice(0, 10)
+        }));
+      });
+      if (reviewStoreIds.length && reviewRows.length) {
+        try {
           const reviewSig = r => [r.store_id, r.by_name, Number(r.stars), r.text || '', String(r.created_at || '').slice(0, 10)].join('|');
           const { data: existingReviews } = await client.from('reviews')
             .select('store_id,by_name,stars,text,created_at').in('store_id', reviewStoreIds);
           const seen = new Set((existingReviews || []).map(reviewSig));
-          const fresh = reviews.filter(r => !seen.has(reviewSig(r)));
-          if (fresh.length) await client.from('reviews').insert(fresh);
-        }
+          const fresh = reviewRows.filter(r => !seen.has(reviewSig(r)));
+          if (fresh.length) {
+            const revRes = await client.from('reviews').insert(fresh);
+            showErr('Review not saved', revRes);
+          }
+        } catch (e) { console.warn('MorionMarket: reviews sync skipped', e && e.message); }
       }
 
       // Storefront reports: the reporter writes their own row, the admin updates status.
@@ -725,41 +820,46 @@ window.MMDB = (function () {
         } catch (e) { /* table not migrated yet */ }
       }
 
-      const writableRequests = admin ? s.requests : s.requests.filter(r => normEmail(r.email) === me);
+      // A guest can send a store request without an account. Include every
+      // pending request the browser has so the admin sees new submissions;
+      // ignoreDuplicates keeps existing rows (status, reason) untouched.
+      const writableRequests = admin ? s.requests : s.requests.filter(r => {
+        const re = normEmail(r.email);
+        if (!re) return false;
+        if (me && re === me) return true;
+        return r.status === 'pending';
+      });
       if (writableRequests.length) {
         const requestRows = writableRequests.map(r => ({
           id: r.id, store: r.store, owner: r.owner, email: r.email, phone: r.phone,
           cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
           status: r.status, reason: r.reason || '', created_at: r.date
         }));
-        if (admin) await client.from('store_requests').upsert(requestRows);
-        else await client.from('store_requests').upsert(requestRows, { onConflict: 'id', ignoreDuplicates: true });
-      }
-      if (admin) {
-        if (writableRequests.length) {
-          await client.from('store_requests').delete().not('id', 'in', idList(writableRequests.map(r => r.id)));
-        } else {
-          await client.from('store_requests').delete().neq('id', '__none__');
-        }
+        const rqRes = admin
+          ? await client.from('store_requests').upsert(requestRows)
+          : await client.from('store_requests').upsert(requestRows, { onConflict: 'id', ignoreDuplicates: true });
+        showErr('Store request not saved', rqRes);
       }
 
       const writableRiders = admin ? s.riders : s.riders.filter(r => normEmail(r.email) === me);
       if (writableRiders.length) {
-        await client.from('riders').upsert(writableRiders.map(r => ({
+        const rdRes = await client.from('riders').upsert(writableRiders.map(r => ({
           email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
           plate: r.plate, status: r.status, reason: r.reason || '',
           rating: Number(r.rating) || 0, joined: r.joined,
           verified: !!r.verified, verify: publicVerify(r.verify)
         })));
+        showErr('Rider application not saved', rdRes);
       }
       const writableDrivers = admin ? s.drivers : s.drivers.filter(r => normEmail(r.email) === me);
       if (writableDrivers.length) {
-        await client.from('drivers').upsert(writableDrivers.map(r => ({
+        const dvRes = await client.from('drivers').upsert(writableDrivers.map(r => ({
           email: r.email, name: r.name, phone: r.phone, town: r.town, vehicle: r.vehicle,
           plate: r.plate, status: r.status, reason: r.reason || '',
           rating: Number(r.rating) || 0, joined: r.joined,
           verified: !!r.verified, verify: publicVerify(r.verify)
         })));
+        showErr('Driver application not saved', dvRes);
       }
 
       // The files go to their own table, one row per file.
@@ -801,7 +901,7 @@ window.MMDB = (function () {
       const myOrderStoreIds = (s.stores || []).filter(st => normEmail(st.ownerEmail) === me).map(st => st.id);
       const writableDeliveries = admin ? s.deliveries : s.deliveries.filter(d => normEmail(d.buyerEmail) === me || normEmail(d.riderEmail) === me || d.status === 'requested' || myOrderStoreIds.includes(d.storeId));
       if (writableDeliveries.length) {
-        await client.from('deliveries').upsert(writableDeliveries.map(d => ({
+        const delRes = await client.from('deliveries').upsert(writableDeliveries.map(d => ({
           id: d.id, store_id: d.storeId, store_name: d.storeName, buyer_email: d.buyerEmail || '',
           buyer_name: d.buyerName, phone: d.phone, town: d.town, address: d.address,
           note: d.note || '', fee: Number(d.fee) || 0, total: Number(d.total) || 0,
@@ -812,6 +912,7 @@ window.MMDB = (function () {
           cancel_reason: d.cancelReason || null, refund_status: d.refundStatus || 'none',
           completed_at: d.completedAt || null, updated_at: d.updatedAt || new Date().toISOString()
         })));
+        showErr('Order not saved', delRes);
       }
       // Phase 7 orders push (additive, session-guarded)
       try {
@@ -847,28 +948,14 @@ window.MMDB = (function () {
           title: r.title, body: r.body || '', dedupe_key: r.dedupeKey || '', read: !!r.read, created_at: r.createdAt
         })), { ignoreDuplicates: true });
       } catch (e) { console.warn('MorionMarket: order sync skipped', e && e.message); }
-      if (admin) {
-        if (writableDeliveries.length) {
-          await client.from('deliveries').delete().not('id', 'in', idList(writableDeliveries.map(d => d.id)));
-        } else {
-          await client.from('deliveries').delete().neq('id', '__none__');
-        }
-      }
-
       const writableRides = admin ? s.rides : s.rides.filter(r => r.status === 'requested' || normEmail(r.driverEmail) === me);
       if (writableRides.length) {
-        await client.from('rides').upsert(writableRides.map(r => ({
+        const rideRes = await client.from('rides').upsert(writableRides.map(r => ({
           id: r.id, buyer_email: r.buyerEmail || '', buyer_name: r.buyerName, phone: r.phone,
           from_town: r.from, to_town: r.to, vehicle: r.vehicle, fare: Number(r.fare) || 0,
           status: r.status, driver_email: r.driverEmail || '', created_at: r.date
         })));
-      }
-      if (admin) {
-        if (writableRides.length) {
-          await client.from('rides').delete().not('id', 'in', idList(writableRides.map(r => r.id)));
-        } else {
-          await client.from('rides').delete().neq('id', '__none__');
-        }
+        showErr('Ride not saved', rideRes);
       }
 
       if (me) {
@@ -1056,14 +1143,16 @@ window.MMDB = (function () {
       } catch (e) { console.warn('MorionMarket: reviews sync skipped', e && e.message); }
     } catch (err) {
       console.warn('MorionMarket: sync failed', err);
+      pushWarn('Could not save to the live database: ' + ((err && err.message) || err));
     } finally {
       pushing = false;
       if (pendingPush) { pendingPush = false; queuePush(); }
+      else syncPending = false;
     }
   }
 
   return {
-    hasKeys, init, refresh, signIn, signUp, signOut, adoptSession, queuePush,
+    hasKeys, init, refresh, refreshLive, signIn, signUp, signOut, adoptSession, queuePush,
     get online() { return online; },
     get client() { return client; },
     // A shop photo goes to Storage. The database keeps only the public URL.
@@ -1165,6 +1254,61 @@ window.MMDB = (function () {
         });
         return !error;
       } catch (e) { return false; }
-    }
+    },
+
+    // Explicit admin deletes. push() never deletes rows that are only missing
+    // from the local list, so every removal goes through one of these.
+    async deleteRequest(id) {
+      if (!online || !client || !id) return false;
+      if (!(await adminDeleteReady())) return false;
+      try {
+        const { error } = await client.from('store_requests').delete().eq('id', id);
+        if (error) { pushWarn('Request not deleted: ' + error.message); return false; }
+        return true;
+      } catch (e) { pushWarn('Request not deleted: ' + ((e && e.message) || e)); return false; }
+    },
+    async deleteStore(id) {
+      if (!online || !client || !id) return false;
+      if (!(await adminDeleteReady())) return false;
+      try {
+        await client.from('products').delete().eq('store_id', id);
+        await client.from('reviews').delete().eq('store_id', id);
+        await client.from('store_questions').delete().eq('store_id', id);
+        const { error } = await client.from('stores').delete().eq('id', id);
+        if (error) { pushWarn('Store not deleted: ' + error.message); return false; }
+        return true;
+      } catch (e) { pushWarn('Store not deleted: ' + ((e && e.message) || e)); return false; }
+    },
+    async deleteProduct(id) {
+      if (!online || !client || !id) return false;
+      if (!(await adminDeleteReady())) return false;
+      try {
+        const { error } = await client.from('products').delete().eq('id', id);
+        if (error) { pushWarn('Product not deleted: ' + error.message); return false; }
+        return true;
+      } catch (e) { pushWarn('Product not deleted: ' + ((e && e.message) || e)); return false; }
+    },
+    async deleteStoreReview(storeId, review) {
+      if (!online || !client || !storeId || !review) return false;
+      if (!(await adminDeleteReady())) return false;
+      try {
+        let q = client.from('reviews').delete().eq('store_id', storeId).eq('text', String(review.text || ''));
+        if (review.by) q = q.eq('by_name', review.by);
+        const { error } = await q;
+        if (error) { pushWarn('Review not deleted: ' + error.message); return false; }
+        return true;
+      } catch (e) { pushWarn('Review not deleted: ' + ((e && e.message) || e)); return false; }
+    },
+    async deleteApplication(kind, email) {
+      if (!online || !client || !email) return false;
+      if (!(await adminDeleteReady())) return false;
+      const table = kind === 'driver' ? 'drivers' : 'riders';
+      try {
+        const { error } = await client.from(table).delete().eq('email', email);
+        if (error) { pushWarn('Application not deleted: ' + error.message); return false; }
+        return true;
+      } catch (e) { pushWarn('Application not deleted: ' + ((e && e.message) || e)); return false; }
+    },
+    get syncing() { return syncPending || pushing || pendingPush; }
   };
 })();

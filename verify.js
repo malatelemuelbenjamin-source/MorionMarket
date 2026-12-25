@@ -242,11 +242,19 @@ function adminVerifyList(kind, rec, label) {
       <p>${v.status === 'none' ? 'No file sent yet.' : `${set.filter(d => v.docs[d.key]).length} of ${set.length} files sent${v.sent ? ' · ' + esc(v.sent) : ''}`}${missing.length ? ' · missing ' + missing.length + ' required' : ''}</p>
       ${v.note ? `<p>Reason: ${esc(v.note)}</p>` : ''}
       <div class="docmini">
-        ${set.filter(d => v.docs[d.key] && safeImgSrc(v.docs[d.key].data)).map(d => {
-          const docSrc = safeImgSrc(v.docs[d.key].data);
-          return `<button type="button" class="dmini" data-viewdoc="${esc(docSrc)}" data-docname="${esc(d.name)}">
-          <img src="${esc(docSrc)}" alt="${esc(d.name)}"><span>${esc(d.name)}</span></button>`;
-        }).join('') || '<span class="formnote">No image yet.</span>'}
+        ${set.map(d => {
+          const doc = v.docs[d.key];
+          const docSrc = doc ? safeImgSrc(doc.data) : '';
+          return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0">
+            ${docSrc ? `<button type="button" class="dmini" data-viewdoc="${esc(docSrc)}" data-docname="${esc(d.name)}">
+              <img src="${esc(docSrc)}" alt="${esc(d.name)}"><span>${esc(d.name)}</span></button>`
+              : `<span class="formnote">${esc(d.name)}: no file yet</span>`}
+            <span class="dacts">
+              <button type="button" class="btn sm line" data-doc-upload="${d.key}" data-kind="${kind}" data-key="${esc(verifyKeyOf(kind, rec))}" data-capture="${d.capture || ''}">${doc ? 'Replace' : 'Upload'}</button>
+              ${doc ? `<button type="button" class="btn sm bad" data-doc-remove="${d.key}" data-kind="${kind}" data-key="${esc(verifyKeyOf(kind, rec))}">Remove</button>` : ''}
+            </span>
+          </div>`;
+        }).join('')}
       </div>
     </div>
     <div class="acts">
@@ -298,7 +306,7 @@ document.addEventListener('click', async e => {
       save();
       render();
       if (typeof paintAdmin === 'function' && isAdmin() && location.hash.indexOf('admin') > -1) paintAdmin();
-      toast('File saved. Send it to the admin when every file is ready.', 'ok');
+      toast(isAdmin() ? 'File saved.' : 'File saved. Send it to the admin when every file is ready.', 'ok');
     } catch (err) {
       toast(err.message || 'That file could not be saved.', 'bad');
     }

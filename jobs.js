@@ -1608,7 +1608,7 @@ window.MMJobs = (function () {
         <div class="jb-section-head" style="margin-top:16px">
           <div>
             <h2>Employer Dashboard${data.employer ? ' · ' + safeEsc(data.employer.companyName) : ''}</h2>
-            <p>${data.employer ? safeEsc([data.employer.municipality, data.employer.province].filter(Boolean).join(', ')) + (data.employer.verifiedBadge ? ' · ✓ Verified Employer' : '') : 'Complete your employer profile to publish openings.'}</p>
+            <p>${data.employer ? safeEsc([data.employer.municipality, data.employer.province].filter(Boolean).join(', ')) + (data.employer.verifiedBadge ? ' · ✓ Verified Employer' : '') : (ownerAdmin ? 'Admin mode · post jobs and ads with ₱0 fee and live publishing.' : 'Complete your employer profile to publish openings.')}</p>
           </div>
           ${data.employer ? `<a class="btn sm line" href="#/jobs/employer/${encodeURIComponent(data.employer.id)}">View Public Profile</a>` : ''}
         </div>

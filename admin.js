@@ -10,6 +10,7 @@ function viewAdmin() {
       <h1>🎭 MorionMarket <span class="admin-pill">Admin</span></h1>
       <span class="me">${esc(u ? u.email : '')} · full access</span>
       <div style="margin-left:auto;display:flex;gap:8px">
+        <button class="btn sm line" type="button" data-admrefresh>Refresh</button>
         <a class="btn sm line" href="#/">View site</a>
         <button class="btn sm line" data-signout>Sign out</button>
       </div>
@@ -49,12 +50,10 @@ function adminMounted() {
     if (reqTab && $('#admTabs [data-tab="' + reqTab + '"]')) adminTab = reqTab;
   }
   paintAdmin();
+  startAdminLive();
 }
 
-function paintAdmin() {
-  const panel = $('#adminPanel');
-  if (!panel) return;
-  $$('#admTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === adminTab));
+function updateAdminCounts() {
   const rc = $('#reqCount');
   if (rc) rc.textContent = state.requests.filter(r => r.status === 'pending').length;
   const vc = $('#verCount');
@@ -85,6 +84,97 @@ function paintAdmin() {
     const revoked = (state.stores || []).filter(s => s.storefront && s.storefront.qr && s.storefront.qr.status === 'revoked').length;
     qrc.textContent = openQr ? '⚑ ' + openQr : (revoked ? revoked + ' revoked' : '');
   }
+  const mmtc = $('#mmTabCount');
+  if (mmtc && typeof MMMessages === 'object' && typeof MMMessages.adminBadge === 'function') {
+    const n = Number(MMMessages.adminBadge()) || 0;
+    mmtc.textContent = n ? '⚑ ' + n : '';
+  }
+}
+
+/* ---------- live dashboard refresh ----------
+   New requests and other changes show up without a page reload. Polling is
+   paused while a save is queued, so an in-flight edit is never overwritten. */
+let adminLiveTimer = null;
+let adminLiveBound = false;
+let adminLiveBusy = false;
+
+function adminRouteActive() {
+  return typeof routeInfo === 'function' && routeInfo().path.split('/')[0].toLowerCase() === 'admin';
+}
+
+function adminPendingTotal() {
+  return state.requests.filter(r => r.status === 'pending').length
+    + state.riders.filter(r => r.status === 'pending').length
+    + state.drivers.filter(r => r.status === 'pending').length;
+}
+
+function adminInputFocused() {
+  const a = document.activeElement;
+  const panel = $('#adminPanel');
+  if (!a || !panel || !panel.contains(a)) return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || !!a.isContentEditable;
+}
+
+async function adminLiveRefresh(manual) {
+  if (typeof isAdmin !== 'function' || !isAdmin() || !adminRouteActive()) return;
+  if (!window.MMDB || !MMDB.online || typeof MMDB.refresh !== 'function') {
+    if (manual) toast('Live database is not connected. Demo data stays in this browser.', 'bad');
+    return;
+  }
+  // Do not replace state while an edit modal is open or the admin is typing:
+  // modal forms hold object references from the current state arrays.
+  const openDlg = $('#modal');
+  if (openDlg && openDlg.open) return;
+  if (!manual && adminInputFocused()) return;
+  if (adminLiveBusy) return;
+  adminLiveBusy = true;
+  const beforeReqIds = new Set(state.requests.map(r => r.id));
+  const beforePending = adminPendingTotal();
+  // Manual Refresh reloads everything. The 12-second poll loads only the base
+  // marketplace tables, so it stays light.
+  const useFull = manual || typeof MMDB.refreshLive !== 'function';
+  let refreshed = false;
+  try { refreshed = await (useFull ? MMDB.refresh() : MMDB.refreshLive()); } catch (e) { refreshed = false; }
+  adminLiveBusy = false;
+  if (typeof isAdmin !== 'function' || !isAdmin() || !adminRouteActive()) return;
+  const freshReq = state.requests.filter(r => r.status === 'pending' && !beforeReqIds.has(r.id));
+  const afterPending = adminPendingTotal();
+  if (freshReq.length) {
+    toast('New request: ' + freshReq[0].store + (freshReq.length > 1 ? ' (+' + (freshReq.length - 1) + ' more)' : ''), 'ok');
+  } else if (afterPending > beforePending) {
+    toast('New pending item in the admin dashboard.', 'ok');
+  } else if (manual) {
+    toast(refreshed ? 'Dashboard refreshed.' : 'Refresh skipped or failed. Try again.', refreshed ? 'ok' : 'bad');
+  }
+  const dlg = $('#modal');
+  // Auto-repaint only the core data tabs. Module tabs keep their own view
+  // state (open ticket, subtab), so there we only refresh the counters.
+  const autoPaintTabs = ['overview', 'requests', 'verify', 'stores', 'ops', 'people'];
+  if (!adminInputFocused() && !(dlg && dlg.open) && (manual || autoPaintTabs.includes(adminTab))) paintAdmin();
+  else updateAdminCounts();
+}
+
+function startAdminLive() {
+  if (!adminLiveBound) {
+    adminLiveBound = true;
+    const kick = () => { if (document.visibilityState === 'visible' && adminRouteActive()) adminLiveRefresh(false); };
+    document.addEventListener('visibilitychange', kick);
+    window.addEventListener('focus', kick);
+  }
+  if (!adminLiveTimer) {
+    adminLiveTimer = setInterval(() => {
+      if (!adminRouteActive()) return;
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      adminLiveRefresh(false);
+    }, 12000);
+  }
+  adminLiveRefresh(false);
+}
+
+function paintAdmin() {
+  const panel = $('#adminPanel');
+  if (!panel) return;
+  $$('#admTabs .tab').forEach(b => b.classList.toggle('on', b.dataset.tab === adminTab));
   panel.innerHTML = adminTab === 'overview' ? admOverview()
     : adminTab === 'requests' ? admRequests()
     : adminTab === 'verify' ? admVerify()
@@ -106,11 +196,7 @@ function paintAdmin() {
     : adminTab === 'messages' ? (typeof MMMessages === 'object' ? MMMessages.adminSection() : '<div class="panel">Messages module unavailable.</div>')
     : adminTab === 'security' ? (typeof MMSecurity === 'object' ? MMSecurity.adminSection() : '<div class="panel">Security module unavailable.</div>')
     : admPeople();
-  const mmtc = $('#mmTabCount');
-  if (mmtc && typeof MMMessages === 'object' && typeof MMMessages.adminBadge === 'function') {
-    const n = Number(MMMessages.adminBadge()) || 0;
-    mmtc.textContent = n ? '⚑ ' + n : '';
-  }
+  updateAdminCounts();
   if (adminTab === 'design') attachDesignForm();
 }
 
@@ -153,6 +239,16 @@ function admOverview() {
         <p style="color:var(--muted);margin-top:0">Common admin work.</p>
         <div class="split-actions">
           <button class="btn sm" data-adm="newstore">Add a store</button>
+          <button class="btn sm sun" type="button" data-sell="1">Create my own storefront (₱0)</button>
+          <a class="btn sm line" href="#/seller">Seller portal</a>
+          <a class="btn sm line" href="#/rider">Rider portal</a>
+          <a class="btn sm line" href="#/drive">Sakay driver portal</a>
+          <a class="btn sm line" href="#/digital/seller">Digital seller studio</a>
+          <a class="btn sm line" href="#/services/provider">Services provider</a>
+          <a class="btn sm line" href="#/jobs/employer/new">Post a job (₱0)</a>
+          <a class="btn sm line" href="#/jobs/post-ad">Post an ad (₱0)</a>
+          <a class="btn sm line" href="#/storefronts">Storefronts</a>
+          <a class="btn sm line" href="#/messages">Messages</a>
           <button class="btn sm sun" data-tab-go="digital">Digital Products Portal</button>
           <button class="btn sm sun" data-tab-go="services">Verified Services Portal</button>
           <button class="btn sm line" data-tab-go="service_categories">Manage Service Categories</button>
@@ -218,6 +314,7 @@ function appSection(title, list, kind) {
         <div class="acts">
           ${a.status !== 'approved' ? `<button class="btn sm ok" data-adm="approveapp" data-kind="${kind}" data-email="${esc(a.email)}">Approve</button>` : ''}
           ${a.status !== 'declined' ? `<button class="btn sm bad" data-adm="declineapp" data-kind="${kind}" data-email="${esc(a.email)}">Decline</button>` : ''}
+          <button class="btn sm line" data-adm="editapp" data-kind="${kind}" data-email="${esc(a.email)}">Edit</button>
           <button class="btn sm line" data-adm="delapp" data-kind="${kind}" data-email="${esc(a.email)}">Delete</button>
         </div>
       </div>`).join('') : '<p style="color:var(--muted)">No application yet.</p>'}
@@ -268,7 +365,10 @@ function admStores() {
   return `<div class="panel">
     <div class="block-head row" style="margin-bottom:12px">
       <div><h2 style="margin:0">Stores</h2><p>Edit details, photos, prices, or hide a store.</p></div>
-      <button class="btn sm" data-adm="newstore">Add a store</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn sm sun" type="button" data-sell="1">Create my own storefront (₱0)</button>
+        <button class="btn sm" data-adm="newstore">Add a store</button>
+      </div>
     </div>
     <div class="admin-list">
       ${state.stores.map(s => {
@@ -306,21 +406,23 @@ function admOps() {
   return `<div class="panel">
     <h2>COM Rider deliveries</h2>
     <p class="hint">Any order that needs a rider. The buyer sees the same status.</p>
-    ${ds.length ? `<table class="table"><thead><tr><th>Store</th><th>Buyer</th><th>Drop-off</th><th>Total</th><th>Rider</th><th>Status</th></tr></thead>
+    ${ds.length ? `<table class="table"><thead><tr><th>Store</th><th>Buyer</th><th>Drop-off</th><th>Total</th><th>Rider</th><th>Status</th><th></th></tr></thead>
       <tbody>${ds.map(d => `<tr>
         <td>${esc(d.storeName)}</td><td>${esc(d.buyerName)}</td><td>${esc(d.address)}, ${esc(d.town)}</td>
         <td>${peso(d.total + d.fee)}</td><td>${esc(riderName(d.riderEmail))}</td>
         <td><span class="badge ${d.status === 'delivered' ? 'approved' : 'pending'}">${esc(STATUS_LABEL[d.status] || d.status)}</span></td>
+        <td><button class="btn sm line" data-adm="editdelivery" data-id="${esc(d.id)}">Edit</button></td>
       </tr>`).join('')}</tbody></table>` : '<p style="color:var(--muted)">No delivery yet.</p>'}
   </div>
   <div class="panel">
     <h2>COM Sakay rides</h2>
-    ${rs.length ? `<table class="table"><thead><tr><th>Route</th><th>Buyer</th><th>Vehicle</th><th>Fare</th><th>Driver</th><th>Status</th></tr></thead>
+    ${rs.length ? `<table class="table"><thead><tr><th>Route</th><th>Buyer</th><th>Vehicle</th><th>Fare</th><th>Driver</th><th>Status</th><th></th></tr></thead>
       <tbody>${rs.map(r => `<tr>
         <td>${esc(r.from)} → ${esc(r.to)}</td><td>${esc(r.buyerName)}</td>
         <td>${esc(vehOf(r.vehicle).name)}</td><td>${peso(r.fare)}</td>
         <td>${esc(driverName(r.driverEmail))}</td>
         <td><span class="badge ${r.status === 'done' ? 'approved' : 'pending'}">${esc(RIDE_LABEL[r.status] || r.status)}</span></td>
+        <td><button class="btn sm line" data-adm="editride" data-id="${esc(r.id)}">Edit</button></td>
       </tr>`).join('')}</tbody></table>` : '<p style="color:var(--muted)">No ride yet.</p>'}
   </div>`;
 }
@@ -662,7 +764,15 @@ function openStoreForm(id) {
       hidden: !!fd.get('hidden'),
       products
     };
-    if (existing) { Object.assign(existing, data); toast('Store updated.', 'ok'); }
+    if (existing) {
+      const keepIds = new Set(products.map(p => p[6]).filter(Boolean));
+      const removedIds = oldList.map(p => p[6]).filter(pid => pid && !keepIds.has(pid));
+      removedIds.forEach(pid => {
+        if (window.MMDB && MMDB.online && typeof MMDB.deleteProduct === 'function') MMDB.deleteProduct(pid).catch(() => {});
+      });
+      Object.assign(existing, data);
+      toast('Store updated.', 'ok');
+    }
     else {
       const created = { id: uid('s'), rating: 4.5, reviews: [], questions: [], ...data };
       if (typeof initStorefrontForStore === 'function') initStorefrontForStore(created);
@@ -769,8 +879,154 @@ function declineRequest(id) {
   });
 }
 
+/* ---------- admin edit forms ---------- */
+function openAppEdit(kind, email) {
+  const list = kind === 'driver' ? state.drivers : state.riders;
+  const rec = list.find(r => normEmail(r.email) === normEmail(email));
+  if (!rec) return;
+  const curVeh = kind === 'driver' ? vehOf(rec.vehicle).key : rec.vehicle;
+  const vehField = kind === 'driver'
+    ? `<label class="field"><span>Vehicle</span><select name="vehicle">${VEHICLES.map(v => `<option value="${v.key}" ${v.key === curVeh ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>`
+    : `<label class="field"><span>Vehicle</span><select name="vehicle">${['Motorcycle', 'Tricycle', 'Bicycle'].map(v => `<option ${v === curVeh ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>`;
+  openModal(`<div class="modal-body">
+    <h3>Edit ${kind === 'driver' ? 'Sakay driver' : 'rider'} application</h3>
+    <p class="sub">As admin you can change any detail or status.</p>
+    <form id="admAppForm">
+      <div class="grid2">
+        <label class="field"><span>Full name</span><input name="name" value="${esc(rec.name || '')}" required></label>
+        <label class="field"><span>Mobile number</span><input name="phone" value="${esc(rec.phone || '')}"></label>
+        <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option ${t === rec.town ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        ${vehField}
+        <label class="field"><span>Plate number</span><input name="plate" value="${esc(rec.plate || '')}"></label>
+        <label class="field"><span>Status</span><select name="status">
+          ${['pending', 'approved', 'declined'].map(st => `<option ${st === rec.status ? 'selected' : ''}>${st}</option>`).join('')}
+        </select></label>
+      </div>
+      <label class="field"><span>Reason / note (optional)</span><textarea name="reason" rows="2" maxlength="300">${esc(rec.reason || '')}</textarea></label>
+      <div class="modal-actions">
+        <button class="btn line" type="button" id="admAppCancel">Cancel</button>
+        <button class="btn" type="submit">Save application</button>
+      </div>
+    </form>
+  </div>`, true);
+  $('#admAppCancel')?.addEventListener('click', closeModal);
+  $('#admAppForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    Object.assign(rec, {
+      name: String(fd.get('name') || '').trim() || rec.name,
+      phone: String(fd.get('phone') || '').trim(),
+      town: String(fd.get('town') || rec.town),
+      vehicle: String(fd.get('vehicle') || rec.vehicle),
+      plate: String(fd.get('plate') || '').trim(),
+      status: String(fd.get('status') || rec.status),
+      reason: String(fd.get('reason') || '').trim()
+    });
+    if (rec.status === 'approved') rec.reason = '';
+    save(); closeModal(); paintAdmin();
+    toast('Application saved.', 'ok');
+  });
+}
+
+function openDeliveryEdit(id) {
+  const d = state.deliveries.find(x => x.id === id);
+  if (!d) return;
+  const statuses = ['requested', 'accepted', 'picked', 'delivered'];
+  const orderMap = { requested: 'placed', accepted: 'confirmed', picked: 'out_for_delivery', delivered: 'completed' };
+  openModal(`<div class="modal-body">
+    <h3>Edit delivery order</h3>
+    <p class="sub">Change the buyer details, amount or status.</p>
+    <form id="admDelForm">
+      <div class="grid2">
+        <label class="field"><span>Buyer name</span><input name="buyerName" value="${esc(d.buyerName || '')}" required></label>
+        <label class="field"><span>Phone</span><input name="phone" value="${esc(d.phone || '')}"></label>
+        <label class="field"><span>Town</span><select name="town">${TOWNS.map(t => `<option ${t === d.town ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field"><span>Status</span><select name="status">${statuses.map(st => `<option value="${st}" ${st === d.status ? 'selected' : ''}>${esc(STATUS_LABEL[st] || st)}</option>`).join('')}</select></label>
+        <label class="field"><span>Delivery fee (₱)</span><input name="fee" type="number" min="0" value="${Number(d.fee) || 0}"></label>
+        <label class="field"><span>Order total (₱)</span><input name="total" type="number" min="0" value="${Number(d.total) || 0}"></label>
+      </div>
+      <label class="field"><span>Drop-off address</span><input name="address" value="${esc(d.address || '')}"></label>
+      <label class="field"><span>Note for the rider</span><textarea name="note" rows="2" maxlength="300">${esc(d.note || '')}</textarea></label>
+      <div class="modal-actions">
+        <button class="btn line" type="button" id="admDelCancel">Cancel</button>
+        <button class="btn" type="submit">Save delivery</button>
+      </div>
+    </form>
+  </div>`, true);
+  $('#admDelCancel')?.addEventListener('click', closeModal);
+  $('#admDelForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const status = String(fd.get('status') || d.status);
+    Object.assign(d, {
+      buyerName: String(fd.get('buyerName') || '').trim() || d.buyerName,
+      phone: String(fd.get('phone') || '').trim(),
+      town: String(fd.get('town') || d.town),
+      address: String(fd.get('address') || '').trim(),
+      note: String(fd.get('note') || '').trim(),
+      fee: Math.max(0, Number(fd.get('fee')) || 0),
+      total: Math.max(0, Number(fd.get('total')) || 0),
+      status,
+      orderStatus: orderMap[status] || d.orderStatus || 'placed',
+      updatedAt: new Date().toISOString()
+    });
+    save(); closeModal(); paintAdmin();
+    toast('Delivery saved.', 'ok');
+  });
+}
+
+function openRideEdit(id) {
+  const r = state.rides.find(x => x.id === id);
+  if (!r) return;
+  const statuses = ['requested', 'accepted', 'ongoing', 'done'];
+  const drivers = state.drivers || [];
+  openModal(`<div class="modal-body">
+    <h3>Edit ride booking</h3>
+    <p class="sub">Change the booking details, driver or status.</p>
+    <form id="admRideForm">
+      <div class="grid2">
+        <label class="field"><span>Buyer name</span><input name="buyerName" value="${esc(r.buyerName || '')}" required></label>
+        <label class="field"><span>Phone</span><input name="phone" value="${esc(r.phone || '')}"></label>
+        <label class="field"><span>From</span><select name="from">${TOWNS.map(t => `<option ${t === r.from ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field"><span>To</span><select name="to">${TOWNS.map(t => `<option ${t === r.to ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <label class="field"><span>Vehicle</span><select name="vehicle">${VEHICLES.map(v => `<option value="${v.key}" ${v.key === r.vehicle ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Fare (₱)</span><input name="fare" type="number" min="0" value="${Number(r.fare) || 0}"></label>
+        <label class="field"><span>Status</span><select name="status">${statuses.map(st => `<option value="${st}" ${st === r.status ? 'selected' : ''}>${esc(RIDE_LABEL[st] || st)}</option>`).join('')}</select></label>
+        <label class="field"><span>Driver</span><select name="driverEmail"><option value="">— unassigned —</option>${drivers.map(dr => `<option value="${esc(dr.email)}" ${normEmail(dr.email) === normEmail(r.driverEmail) ? 'selected' : ''}>${esc(dr.name)} (${esc(dr.email)})</option>`).join('')}</select></label>
+      </div>
+      <div class="modal-actions">
+        <button class="btn line" type="button" id="admRideCancel">Cancel</button>
+        <button class="btn" type="submit">Save ride</button>
+      </div>
+    </form>
+  </div>`, true);
+  $('#admRideCancel')?.addEventListener('click', closeModal);
+  $('#admRideForm')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    Object.assign(r, {
+      buyerName: String(fd.get('buyerName') || '').trim() || r.buyerName,
+      phone: String(fd.get('phone') || '').trim(),
+      from: String(fd.get('from') || r.from),
+      to: String(fd.get('to') || r.to),
+      vehicle: String(fd.get('vehicle') || r.vehicle),
+      fare: Math.max(0, Number(fd.get('fare')) || 0),
+      status: String(fd.get('status') || r.status),
+      driverEmail: String(fd.get('driverEmail') || '').trim()
+    });
+    save(); closeModal(); paintAdmin();
+    toast('Ride saved.', 'ok');
+  });
+}
+
 /* ---------- admin events ---------- */
 document.addEventListener('click', e => {
+  const refreshBtn = e.target.closest('[data-admrefresh]');
+  if (refreshBtn) {
+    e.preventDefault();
+    adminLiveRefresh(true);
+    return;
+  }
   const tabBtn = e.target.closest('[data-tab]');
   if (tabBtn && $('#adminPanel')) {
     e.preventDefault();
@@ -790,10 +1046,14 @@ document.addEventListener('click', e => {
   if (act === 'approve') approveRequest(id);
   else if (act === 'decline') declineRequest(id);
   else if (act === 'editreq') openRequestEdit(id);
+  else if (act === 'editapp') openAppEdit(btn.dataset.kind, btn.dataset.email);
+  else if (act === 'editdelivery') openDeliveryEdit(id);
+  else if (act === 'editride') openRideEdit(id);
   else if (act === 'delreq') {
     openConfirmModal('Delete request?', 'Remove this storefront request permanently?', () => {
       state.requests = state.requests.filter(r => r.id !== id);
       save(); paintAdmin();
+      if (window.MMDB && MMDB.online && typeof MMDB.deleteRequest === 'function') MMDB.deleteRequest(id).catch(() => {});
       toast('Request deleted.');
     }, 'Delete');
   } else if (act === 'newstore') openStoreForm();
@@ -815,6 +1075,7 @@ document.addEventListener('click', e => {
         files.forEach(url => { if (url) dropImage(url); });
       }
       MMDB.deleteDocs('store', id);
+      if (typeof MMDB.deleteStore === 'function') MMDB.deleteStore(id).catch(() => {});
       toast('Store deleted.');
     }, 'Delete');
   } else if (act === 'delapp') {
@@ -825,6 +1086,7 @@ document.addEventListener('click', e => {
       else state.drivers = state.drivers.filter(r => normEmail(r.email) !== normEmail(email));
       save(); paintAdmin();
       MMDB.deleteDocs(kind, email);
+      if (typeof MMDB.deleteApplication === 'function') MMDB.deleteApplication(kind, email).catch(() => {});
       toast('Application deleted.');
     }, 'Delete');
   } else if (act === 'deluser') {
@@ -835,10 +1097,15 @@ document.addEventListener('click', e => {
     }, 'Remove');
   } else if (act === 'delreview') {
     const s = state.stores.find(x => x.id === btn.dataset.store);
+    const reviewIndex = Number(btn.dataset.i);
     if (s) {
       openConfirmModal('Remove review?', 'Remove this customer review from the store?', () => {
-        s.reviews.splice(Number(btn.dataset.i), 1);
+        const goneReview = s.reviews[reviewIndex];
+        s.reviews.splice(reviewIndex, 1);
         save(); paintAdmin();
+        if (goneReview && window.MMDB && MMDB.online && typeof MMDB.deleteStoreReview === 'function') {
+          MMDB.deleteStoreReview(s.id, goneReview).catch(() => {});
+        }
         toast('Review removed.');
       }, 'Remove');
     }

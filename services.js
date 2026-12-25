@@ -2976,6 +2976,7 @@ const MMServices = (function () {
           <p>${esc(s.categoryName)} · by <b>${esc(s.providerName)}</b> (${esc(s.providerStatus)}) · <b>${esc(s.priceDisplay)}</b></p>
         </div>
         <div class="sv-row-acts">
+          <button class="btn sm line" type="button" data-edit-srv="${esc(s.id)}">Edit</button>
           <button class="btn sm line" type="button" data-rev-srv="${esc(s.id)}">Review</button>
           ${['pending_review', 'submitted', 'revision_required', 'approved'].includes(s.status) ? `<button class="btn sm ok" type="button" data-sact="publish" data-sid="${esc(s.id)}">Approve &amp; Publish</button>` : ''}
           ${['pending_review', 'submitted', 'revision_required'].includes(s.status) ? `<button class="btn sm bad" type="button" data-sact="reject" data-sid="${esc(s.id)}">Reject</button>` : ''}
@@ -2997,6 +2998,11 @@ const MMServices = (function () {
           <div class="sv-field full"><label>Description *</label><textarea id="svAqDesc" required minlength="5" placeholder="Describe scope and inclusions…"></textarea></div>
           <div class="sv-field"><label>Contact Info</label><input id="svAqContact" placeholder="Phone or email"></div>
           <div class="sv-field"><label>Schedule</label><input id="svAqSched" placeholder="e.g. Mon–Sat 8am–5pm"></div>
+          <div class="sv-field full">
+            <label>Service Photos (up to 8 images — JPG, PNG, WEBP, max 5 MB each)</label>
+            <input type="file" id="svAqImgs" accept="image/jpeg,image/png,image/webp" multiple>
+            <div class="sv-upload-chips" id="svAqImgChips"></div>
+          </div>
           <div class="full"><label class="sv-check"><input type="checkbox" id="svAqFeatured" checked> Feature this service listing</label></div>
           <div class="full" style="display:flex;gap:8px;justify-content:flex-end">
             <button type="button" class="btn line" id="svAqCancel">Cancel</button>
@@ -3005,6 +3011,33 @@ const MMServices = (function () {
         </form>
       </div>`);
       document.getElementById('svAqCancel')?.addEventListener('click', closeModal);
+      let aqImgs = [];
+      const paintAqImgs = () => {
+        const box = document.getElementById('svAqImgChips');
+        if (!box) return;
+        box.innerHTML = aqImgs.map((img, idx) => `<span class="sv-upload-chip">
+          <img src="${esc(img.dataUrl)}" alt="">
+          <span>${esc(img.fileName)}</span>
+          <button type="button" data-rm-aq="${idx}">×</button>
+        </span>`).join('');
+        box.querySelectorAll('[data-rm-aq]').forEach(b => b.addEventListener('click', () => {
+          aqImgs.splice(Number(b.dataset.rmAq), 1);
+          paintAqImgs();
+        }));
+      };
+      document.getElementById('svAqImgs')?.addEventListener('change', async e => {
+        for (const f of Array.from(e.target.files || [])) {
+          if (aqImgs.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
+          if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
+          try {
+            aqImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+          } catch (err) {
+            toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
+          }
+        }
+        e.target.value = '';
+        paintAqImgs();
+      });
       document.getElementById('svAdmQuickForm')?.addEventListener('submit', async e => {
         e.preventDefault();
         const btn = document.getElementById('svAqSubmit');
@@ -3021,6 +3054,7 @@ const MMServices = (function () {
               description: document.getElementById('svAqDesc').value.trim(),
               contactInfo: document.getElementById('svAqContact').value.trim(),
               schedule: document.getElementById('svAqSched').value.trim(),
+              images: aqImgs,
               featured: !!document.getElementById('svAqFeatured').checked,
               mobileService: true,
               submitForReview: true
@@ -3038,6 +3072,10 @@ const MMServices = (function () {
     });
 
     body.querySelectorAll('[data-sf]').forEach(b => b.addEventListener('click', () => { adminSrvFilter = b.dataset.sf; paintAdmServices(body); }));
+    body.querySelectorAll('[data-edit-srv]').forEach(b => b.addEventListener('click', () => {
+      const s = adminData.services.find(x => x.id === b.dataset.editSrv);
+      if (s) openAdminEditServiceModal(s);
+    }));
     body.querySelectorAll('[data-rev-srv]').forEach(b => b.addEventListener('click', () => {
       const s = adminData.services.find(x => x.id === b.dataset.revSrv);
       if (s) openReviewServiceModal(s);
@@ -3064,6 +3102,118 @@ const MMServices = (function () {
       toast('Service listing updated.', 'ok');
       mountAdminServices();
     } catch (err) { toast(err.message, 'bad'); }
+  }
+
+  function openAdminEditServiceModal(s) {
+    const cats = (adminData.categories || []).filter(c => c.active !== false || c.id === s.categoryId);
+    const towns = MARINDUQUE_TOWNS || [];
+    const covSet = new Set(s.coverageAreas || []);
+    const pType = ['fixed', 'starting', 'range', 'negotiable'].includes(s.priceType) ? s.priceType : 'fixed';
+    let editImgs = (s.images || []).map(u => ({ url: u, fileName: 'Existing photo' }));
+    openModal(`<div class="modal-body">
+      <h3>Edit Service (Admin): ${esc(s.title)}</h3>
+      <p class="sub">As administrator you can edit any service listing and replace its photos. Provider and status stay the same.</p>
+      <form id="svAdmEditForm" class="sv-form-grid">
+        <div class="sv-field"><label>Service Title *</label><input id="svETitle" required minlength="3" value="${esc(s.title)}"></div>
+        <div class="sv-field"><label>Category</label><select id="svECat">
+          ${cats.map(c => `<option value="${esc(c.id)}" ${c.id === s.categoryId ? 'selected' : ''}>${esc(c.ico)} ${esc(c.name)}</option>`).join('')}
+        </select></div>
+        <div class="sv-field"><label>Pricing Format</label><select id="svEPType">
+          <option value="fixed" ${pType === 'fixed' ? 'selected' : ''}>Fixed price (₱)</option>
+          <option value="starting" ${pType === 'starting' ? 'selected' : ''}>Starting at (₱)</option>
+          <option value="range" ${pType === 'range' ? 'selected' : ''}>Price range (₱ min – max)</option>
+          <option value="negotiable" ${pType === 'negotiable' ? 'selected' : ''}>Request quote / negotiable</option>
+        </select></div>
+        <div class="sv-field"><label>Price / Starting Price (₱)</label><input id="svEMin" type="number" min="0" value="${esc(s.priceMin ?? 0)}"></div>
+        <div class="sv-field"><label>Maximum Price (range only)</label><input id="svEMax" type="number" min="0" value="${esc(s.priceMax ?? 0)}"></div>
+        <div class="sv-field full"><label>Detailed Description *</label><textarea id="svEDesc" required minlength="5">${esc(s.description || '')}</textarea></div>
+        <div class="sv-field"><label>Schedule</label><input id="svESched" value="${esc(s.schedule || '')}"></div>
+        <div class="sv-field"><label>Contact Info</label><input id="svEContact" value="${esc(s.contactInfo || '')}"></div>
+        <div class="sv-field"><label>Warranty Information</label><input id="svEWarranty" value="${esc(s.warranty || '')}"></div>
+        <div class="sv-field"><label>Service Requirements</label><input id="svEReq" value="${esc(s.requirements || '')}"></div>
+        <div class="sv-field full"><label>Certifications / Credentials (comma separated)</label><input id="svECreds" value="${esc((s.credentials || []).join(', '))}"></div>
+        <div class="sv-field full"><label>Service Coverage Areas *</label>
+          <div class="sv-town-checks">
+            ${towns.map(t => `<label class="sv-check"><input type="checkbox" name="svECov" value="${esc(t)}" ${covSet.has(t) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}
+          </div>
+          <label class="sv-check" style="margin-top:8px"><input type="checkbox" id="svEMob" ${s.mobileService ? 'checked' : ''}> Available for mobile / home / on-site visits</label>
+          <label class="sv-check" style="margin-top:8px"><input type="checkbox" id="svEFeatured" ${s.featured ? 'checked' : ''}> Feature this service on Verified Services Portal</label>
+        </div>
+        <div class="sv-field full">
+          <label>Service Photos (up to 8 images — JPG, PNG, WEBP, max 5 MB each)</label>
+          <input type="file" id="svEImgs" accept="image/jpeg,image/png,image/webp" multiple>
+          <div class="sv-upload-chips" id="svEImgChips"></div>
+        </div>
+        <div class="full" style="display:flex;gap:8px;justify-content:flex-end">
+          <button type="button" class="btn line" id="svECancel">Cancel</button>
+          <button type="submit" class="btn sun" id="svESave">Save Changes</button>
+        </div>
+      </form>
+    </div>`, true);
+    const paintImgs = () => {
+      const box = document.getElementById('svEImgChips');
+      if (!box) return;
+      box.innerHTML = editImgs.map((img, idx) => `<span class="sv-upload-chip">
+        <img src="${esc(safeUrl(img.dataUrl || img.url))}" alt="">
+        <span>${esc(img.fileName || `Photo ${idx + 1}`)}</span>
+        <button type="button" data-rm-eimg="${idx}">×</button>
+      </span>`).join('');
+      box.querySelectorAll('[data-rm-eimg]').forEach(b => b.addEventListener('click', () => {
+        editImgs.splice(Number(b.dataset.rmEimg), 1);
+        paintImgs();
+      }));
+    };
+    paintImgs();
+    document.getElementById('svEImgs')?.addEventListener('change', async e => {
+      for (const f of Array.from(e.target.files || [])) {
+        if (editImgs.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
+        if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
+        try {
+          editImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+        } catch (err) {
+          toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
+        }
+      }
+      e.target.value = '';
+      paintImgs();
+    });
+    document.getElementById('svECancel')?.addEventListener('click', closeModal);
+    document.getElementById('svAdmEditForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = document.getElementById('svESave');
+      if (btn && btn.disabled) return;
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      let cov = Array.from(document.querySelectorAll('input[name="svECov"]:checked')).map(c => c.value);
+      if (!cov.length) cov = s.coverageAreas && s.coverageAreas.length ? s.coverageAreas : ['Boac'];
+      try {
+        await api('/api/services/provider/services/' + encodeURIComponent(s.id), {
+          method: 'PATCH',
+          body: {
+            title: document.getElementById('svETitle').value.trim(),
+            categoryId: document.getElementById('svECat').value,
+            description: document.getElementById('svEDesc').value.trim(),
+            priceType: document.getElementById('svEPType').value,
+            priceMin: Number(document.getElementById('svEMin').value) || 0,
+            priceMax: Number(document.getElementById('svEMax').value) || 0,
+            coverageAreas: cov,
+            schedule: document.getElementById('svESched').value.trim(),
+            contactInfo: document.getElementById('svEContact').value.trim(),
+            warranty: document.getElementById('svEWarranty').value.trim(),
+            requirements: document.getElementById('svEReq').value.trim(),
+            credentials: document.getElementById('svECreds').value,
+            mobileService: document.getElementById('svEMob').checked,
+            featured: document.getElementById('svEFeatured').checked,
+            images: editImgs
+          }
+        });
+        closeModal();
+        toast('Service listing updated.', 'ok');
+        mountAdminServices();
+      } catch (err) {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Save Changes'; }
+        toast(err.message, 'bad');
+      }
+    });
   }
 
   function openReviewServiceModal(s) {

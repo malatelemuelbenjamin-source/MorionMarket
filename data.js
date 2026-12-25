@@ -190,6 +190,21 @@ const isAdminEmail = email => {
   return DEMO_ADMIN_EMAILS.includes(em);
 };
 
+// True when the email is a platform owner account. Online this asks the server
+// (adminEmails from /api/digital/auth/session), so a fresh owner sign-in always
+// takes the admin path and gets a real Supabase admin session for RLS writes.
+function isOwnerAccount(email) {
+  const em = normEmail(email);
+  if (!em) return false;
+  if (isAdminEmail(email)) return true;
+  try {
+    if (typeof window !== 'undefined' && window.MMDigital && typeof window.MMDigital.isOwnerEmail === 'function') {
+      return window.MMDigital.isOwnerEmail(email);
+    }
+  } catch (e) { /* ignore */ }
+  return false;
+}
+
 let state = load();
 
 function load() {
@@ -251,9 +266,14 @@ function load() {
         repliedAt: String(q.repliedAt || ''),
         createdAt: String(q.createdAt || new Date().toISOString().slice(0, 10))
       }));
-      // Products are [name, price, photo, description, available, section].
-      // Older saved rows have only the first three values.
-      s.products = (s.products || []).map(p => [p[0], Number(p[1]) || 0, p[2] || '', String(p[3] || ''), p[4] !== false, String(p[5] || '')]);
+      // Products are [name, price, photo, description, available, section, id].
+      // Older saved rows have only the first three values. Keep the database id
+      // when it is present so a save updates the row instead of adding a copy.
+      s.products = (s.products || []).map(p => {
+        const row = [p[0], Number(p[1]) || 0, p[2] || '', String(p[3] || ''), p[4] !== false, String(p[5] || '')];
+        if (p[6]) row.push(String(p[6]));
+        return row;
+      });
     });
     merged.storefrontReports = Array.isArray(merged.storefrontReports) ? merged.storefrontReports : [];
     merged.qrScans = Array.isArray(merged.qrScans) ? merged.qrScans : [];

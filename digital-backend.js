@@ -91,6 +91,29 @@ let remoteTableReady = true;
 let digitalLastHydratedAt = 0;
 let digitalHydratePromise = null;
 
+// Save safety ledger. Every remote write gets a sequence number. A response
+// must not report success when the live database did not confirm the save.
+let remoteWriteSeq = 0;
+let remoteFailSeq = 0;
+const storeReadOk = {};       // storeKey -> true only after a good remote read
+const hydrateHooks = {};      // storeKey -> () => hydrate from remote (rollback)
+
+function registerHydrateHook(storeKey, fn) {
+  if (storeKey && typeof fn === 'function') hydrateHooks[storeKey] = fn;
+}
+
+function remoteWriteMark() {
+  return remoteWriteSeq;
+}
+
+function markRemoteWriteFailed(seq) {
+  if (Number.isFinite(seq) && seq > remoteFailSeq) remoteFailSeq = seq;
+}
+
+function markStoreRead(storeKey, ok) {
+  if (storeKey) storeReadOk[storeKey] = !!ok;
+}
+
 function hasRemoteStore() {
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) return false;
   if (SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_publishable_')) return false;
@@ -115,8 +138,10 @@ function remoteHeaders(extra) {
   return headers;
 }
 
-async function remoteReadStore(storeKey) {
-  if (!hasRemoteStore()) return null;
+// Strict remote read. It tells the caller the difference between "read failed"
+// and "no snapshot exists yet", so a failed read never looks like an empty store.
+async function remoteReadStoreResult(storeKey) {
+  if (!hasRemoteStore()) return { ok: true, payload: null };
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 7000);
   try {
@@ -132,28 +157,35 @@ async function remoteReadStore(storeKey) {
         remoteTableReady = false;
       }
       console.warn('[MorionMarket] Remote read failed:', res.status);
-      return null;
+      return { ok: false, error: 'HTTP ' + res.status };
     }
     remoteTableReady = true;
     const rows = await res.json();
     if (Array.isArray(rows) && rows[0] && rows[0].payload && typeof rows[0].payload === 'object') {
-      return rows[0].payload;
+      return { ok: true, payload: rows[0].payload };
     }
-    return null;
+    return { ok: true, payload: null };
   } catch (err) {
     console.warn('[MorionMarket] Remote read skipped:', err && err.message);
-    return null;
+    return { ok: false, error: (err && err.message) || 'Read failed.' };
   } finally {
     clearTimeout(timer);
   }
 }
 
+async function remoteReadStore(storeKey) {
+  const out = await remoteReadStoreResult(storeKey);
+  return out.ok ? out.payload : null;
+}
+
 function queueRemoteSave(storeKey, snapshotObj) {
   if (!hasRemoteStore()) return;
+  const seq = ++remoteWriteSeq;
   let cloned;
   try {
     cloned = JSON.parse(JSON.stringify(snapshotObj));
   } catch (e) {
+    markRemoteWriteFailed(seq);
     return;
   }
   pendingRemoteWrites += 1;
@@ -161,6 +193,12 @@ function queueRemoteSave(storeKey, snapshotObj) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
     try {
+      // Never write a snapshot that was not read from the live store first.
+      if (storeReadOk[storeKey] !== true) {
+        markRemoteWriteFailed(seq);
+        console.warn('[MorionMarket] Remote write blocked: snapshot not read first.');
+        return;
+      }
       const endpoint = `${SUPABASE_URL}/rest/v1/portal_kv_store?on_conflict=store_key`;
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -177,15 +215,25 @@ function queueRemoteSave(storeKey, snapshotObj) {
         if (res.status === 401 || res.status === 403 || res.status === 404 || msg.includes('portal_kv_store')) {
           remoteTableReady = false;
         }
+        markRemoteWriteFailed(seq);
         console.warn('[MorionMarket] Remote write failed:', res.status);
       } else {
         remoteTableReady = true;
       }
     } catch (err) {
+      markRemoteWriteFailed(seq);
       console.warn('[MorionMarket] Remote write error:', err && err.message);
     } finally {
       clearTimeout(timer);
       pendingRemoteWrites = Math.max(0, pendingRemoteWrites - 1);
+      if (remoteFailSeq >= seq) {
+        // Roll back the unsaved change: reload the live snapshot so the
+        // phantom post is removed from memory and cannot be saved later.
+        try {
+          const hook = hydrateHooks[storeKey];
+          if (hook) Promise.resolve().then(() => hook(true)).catch(() => {});
+        } catch (e) { /* ignore */ }
+      }
     }
   });
 }
@@ -376,12 +424,18 @@ function saveDb(dbObj) {
 const db = loadDb();
 
 async function ensureDigitalHydrated(force) {
-  if (!hasRemoteStore()) return;
+  if (!hasRemoteStore()) return { ok: true };
   const now = Date.now();
-  if (!force && digitalLastHydratedAt && (now - digitalLastHydratedAt) < REMOTE_CACHE_TTL_MS) return;
+  if (!force && digitalLastHydratedAt && (now - digitalLastHydratedAt) < REMOTE_CACHE_TTL_MS) return { ok: true };
   if (digitalHydratePromise) return digitalHydratePromise;
   digitalHydratePromise = (async () => {
-    const remote = await remoteReadStore('digital_db');
+    const read = await remoteReadStoreResult('digital_db');
+    if (!read.ok) {
+      storeReadOk.digital_db = false;
+      digitalLastHydratedAt = 0;
+      return { ok: false, error: read.error || 'Remote snapshot could not be read.' };
+    }
+    const remote = read.payload;
     if (remote) {
       const base = emptyDb();
       const merged = {
@@ -395,12 +449,16 @@ async function ensureDigitalHydrated(force) {
       Object.assign(db, merged);
       try { writeDbDiskOnly(db); } catch (e) { /* ignore */ }
     }
+    storeReadOk.digital_db = true;
     digitalLastHydratedAt = Date.now();
+    return { ok: true };
   })().finally(() => {
     digitalHydratePromise = null;
   });
   return digitalHydratePromise;
 }
+
+registerHydrateHook('digital_db', () => ensureDigitalHydrated(true));
 
 /* ---------- helpers & security primitives ---------- */
 const nowIso = () => new Date().toISOString();
@@ -618,16 +676,23 @@ function clearSessionCookie(req, res) {
 }
 
 function sendJson(res, status, data, extraHeaders) {
-  const body = JSON.stringify(data);
+  const okBody = JSON.stringify(data);
+  const writeFailed = () => !!(res._mmTrackWrites && hasRemoteStore() && remoteFailSeq > (Number(res._mmWriteMark) || 0));
   const finish = () => {
     if (res.writableEnded) return;
-    res.writeHead(status, {
+    const failed = writeFailed();
+    const outStatus = failed ? 503 : status;
+    const outBody = failed
+      ? JSON.stringify({ error: 'Hindi naka-save sa live database. Hindi sigurado ang pag-save. Subukan ulit.', saved: false })
+      : okBody;
+    const headers = {
       'Content-Type': 'application/json; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'no-store',
-      ...(extraHeaders || {})
-    });
-    res.end(body);
+      'Cache-Control': 'no-store'
+    };
+    if (!failed && extraHeaders) Object.assign(headers, extraHeaders);
+    res.writeHead(outStatus, headers);
+    res.end(outBody);
   };
   if (pendingRemoteWrites > 0) {
     return flushRemoteSaves().then(finish);
@@ -1223,8 +1288,13 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
   if (method !== 'OPTIONS' && !(method === 'GET' && urlPath.startsWith('/api/digital/media/'))) {
-    await ensureDigitalHydrated(method !== 'GET');
+    const hyd = await ensureDigitalHydrated(method !== 'GET');
+    if (method !== 'GET' && hasRemoteStore() && (!hyd || !hyd.ok)) {
+      return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+    }
   }
+  res._mmTrackWrites = method !== 'GET';
+  res._mmWriteMark = remoteWriteMark();
 
   // Media serving (validated thumbnails, previews, seller avatars — never vault files!)
   if (method === 'GET' && urlPath.startsWith('/api/digital/media/')) {
@@ -1329,11 +1399,20 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const token = user
         ? signToken({ email: user.email, name: user.name, authMode: user.authMode || 'local' }, SESSION_SECRET, 7 * 86400 * 1000)
         : '';
+      // Admin recovery: the browser asks for a fresh Supabase admin session when
+      // its own session is missing or belongs to another account. This keeps
+      // admin dashboard saves accepted by RLS after a reload or token expiry.
+      let supabaseSession = null;
+      if (user && user.isAdmin && urlObj.searchParams.get('supabaseSession') === '1') {
+        try { supabaseSession = await createAdminSupabaseSession(); } catch (e) { supabaseSession = null; }
+      }
       return sendJson(res, 200, {
         user,
         token,
         adminClaimed: adminHasCredential(),
-        adminEmail: ADMIN_EMAIL
+        adminEmail: ADMIN_EMAIL,
+        adminEmails: ADMIN_EMAILS,
+        supabaseSession
       });
     }
 
@@ -2709,9 +2788,14 @@ const shared = {
   hasRemoteStore,
   getStorageMode,
   remoteReadStore,
+  remoteReadStoreResult,
   queueRemoteSave,
   queueRemoteSyncServiceCategories,
-  flushRemoteSaves
+  flushRemoteSaves,
+  ensureDigitalHydrated,
+  registerHydrateHook,
+  remoteWriteMark,
+  markStoreRead
 };
 
 module.exports = { handleDigitalApi, shared };

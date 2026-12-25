@@ -34,8 +34,13 @@ const {
   hasRemoteStore,
   getStorageMode,
   remoteReadStore,
+  remoteReadStoreResult,
   queueRemoteSave,
-  queueRemoteSyncServiceCategories
+  queueRemoteSyncServiceCategories,
+  ensureDigitalHydrated,
+  registerHydrateHook,
+  remoteWriteMark,
+  markStoreRead
 } = shared;
 
 const SRV_DB_FILE = path.resolve(DATA_DIR, 'services-db.json');
@@ -200,12 +205,18 @@ let srvLastHydratedAt = 0;
 let srvHydratePromise = null;
 
 async function ensureServicesHydrated(force) {
-  if (!hasRemoteStore()) return;
+  if (!hasRemoteStore()) return { ok: true };
   const now = Date.now();
-  if (!force && srvLastHydratedAt && (now - srvLastHydratedAt) < SRV_REMOTE_CACHE_TTL_MS) return;
+  if (!force && srvLastHydratedAt && (now - srvLastHydratedAt) < SRV_REMOTE_CACHE_TTL_MS) return { ok: true };
   if (srvHydratePromise) return srvHydratePromise;
   srvHydratePromise = (async () => {
-    const remote = await remoteReadStore('services_db');
+    const read = await remoteReadStoreResult('services_db');
+    if (!read.ok) {
+      markStoreRead('services_db', false);
+      srvLastHydratedAt = 0;
+      return { ok: false, error: read.error || 'Remote snapshot could not be read.' };
+    }
+    const remote = read.payload;
     if (remote) {
       const base = emptyServicesDb();
       const merged = { ...base, ...remote };
@@ -215,12 +226,16 @@ async function ensureServicesHydrated(force) {
       Object.assign(sdb, merged);
       try { writeSrvDbDiskOnly(sdb); } catch (e) { /* ignore */ }
     }
+    markStoreRead('services_db', true);
     srvLastHydratedAt = Date.now();
+    return { ok: true };
   })().finally(() => {
     srvHydratePromise = null;
   });
   return srvHydratePromise;
 }
+
+registerHydrateHook('services_db', () => ensureServicesHydrated(true));
 
 function makeCategorySlug(name) {
   return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 64);
@@ -664,7 +679,16 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     }
 
-    await ensureServicesHydrated(method !== 'GET');
+    const isMutation = method !== 'GET';
+    const hyd = await Promise.all([
+      ensureServicesHydrated(isMutation),
+      isMutation ? ensureDigitalHydrated(true) : Promise.resolve({ ok: true })
+    ]);
+    if (isMutation && hasRemoteStore() && hyd.some(h => !h || !h.ok)) {
+      return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+    }
+    res._mmTrackWrites = method !== 'GET';
+    res._mmWriteMark = remoteWriteMark();
 
     /* ================= PRIVATE VERIFICATION DOCUMENT VAULT ================= */
     if (method === 'GET' && urlPath.startsWith('/api/services/private-doc/')) {

@@ -21,6 +21,21 @@ const MMDigital = (function () {
   let sessionToken = loadTok();
   let sessionUser = null;
   let adminClaimed = true;
+  let serverAdminEmails = [];
+
+  function setServerAdminEmails(list) {
+    const src = Array.isArray(list) ? list : [list];
+    serverAdminEmails = [...new Set(src.map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  }
+
+  // Owner check for sign-in: database role, demo owner list (offline only),
+  // or the owner emails reported by the server session endpoint.
+  function isOwnerEmail(email) {
+    const em = String(email || '').trim().toLowerCase();
+    if (!em) return false;
+    if (typeof isAdminEmail === 'function' && isAdminEmail(email)) return true;
+    return serverAdminEmails.includes(em);
+  }
   let catalogCache = null;
   let sellerDashCache = null;
   let adminCache = null;
@@ -250,6 +265,7 @@ const MMDigital = (function () {
     try {
       const sess = await api('/api/digital/auth/session');
       adminClaimed = sess.adminClaimed !== false;
+      setServerAdminEmails(sess.adminEmails || sess.adminEmail || []);
       const serverUser = sess.user || null;
       const at = await getSupabaseJwt(false);
       if (at) {
@@ -275,6 +291,21 @@ const MMDigital = (function () {
       if (serverUser) {
         sessionUser = serverUser;
         applyResolvedStateSession(sessionUser);
+        // Restore a real Supabase admin session when the browser lost it or
+        // still holds a buyer session. Admin dashboard writes need it for RLS.
+        if (serverUser.isAdmin && window.MMDB && window.MMDB.online && window.MMDB.client && typeof window.MMDB.adoptSession === 'function') {
+          try {
+            let curEm = '';
+            if (window.MMDB.client.auth) {
+              const cur = await window.MMDB.client.auth.getSession();
+              curEm = String(cur && cur.data && cur.data.session && cur.data.session.user && cur.data.session.user.email || '').trim().toLowerCase();
+            }
+            if (!curEm || !serverAdminEmails.includes(curEm)) {
+              const full = await api('/api/digital/auth/session?supabaseSession=1');
+              if (full && full.supabaseSession) await window.MMDB.adoptSession(full.supabaseSession);
+            }
+          } catch (e) { /* local dashboard still opens */ }
+        }
         return sessionUser;
       }
       saveTok('');
@@ -288,7 +319,7 @@ const MMDigital = (function () {
   async function onAuthSuccess(mode, email, pass, name) {
     try {
       const targetEmail = typeof normEmail === 'function' ? normEmail(email) : String(email || '').trim().toLowerCase();
-      if (isAdminEmail(email) && pass) {
+      if (isOwnerEmail(email) && pass) {
         const res = await api('/api/digital/auth/login', {
           method: 'POST',
           body: { email: targetEmail, password: pass, autoClaim: true }
@@ -323,7 +354,7 @@ const MMDigital = (function () {
           return { ok: true };
         } catch (e) { /* fall back to credentials login if provided */ }
       }
-      if (isAdminEmail(email)) {
+      if (isOwnerEmail(email)) {
         const res = await api('/api/digital/auth/login', {
           method: 'POST',
           body: { email: targetEmail, password: pass, autoClaim: true }
@@ -2816,6 +2847,7 @@ const MMDigital = (function () {
             <div class="acts">
               ${['submitted', 'pending_review', 'revision_required', 'approved'].includes(p.status) ? `<button class="btn sm ok" data-adm-prod="publish" data-id="${esc(p.id)}">Approve &amp; Publish</button>` : ''}
               ${['submitted', 'pending_review', 'revision_required'].includes(p.status) ? `<button class="btn sm bad" data-adm-quickrej="${esc(p.id)}">Reject</button>` : ''}
+              <button class="btn sm line" data-adm-editprod="${esc(p.id)}">Edit</button>
               <button class="btn sm line" data-adm-review="${esc(p.id)}">Review &amp; Checklist</button>
               <button class="btn sm line" data-adm-inspect="${esc(p.id)}">Inspect File</button>
               ${p.status === 'published' ? `<button class="btn sm line" data-adm-prod="toggle_feature" data-id="${esc(p.id)}">${p.featured ? 'Unfeature' : 'Feature'}</button>` : ''}
@@ -3081,6 +3113,10 @@ const MMDigital = (function () {
     });
 
     $$('[data-adm-inspect]', root).forEach(b => b.addEventListener('click', () => triggerSecureDownload(b.dataset.admInspect)));
+    $$('[data-adm-editprod]', root).forEach(b => b.addEventListener('click', () => {
+      const p = (data.products || []).find(x => x.id === b.dataset.admEditprod);
+      if (p) openAdminProductEditModal(p, data.categories || []);
+    }));
     $$('[data-adm-review]', root).forEach(b => b.addEventListener('click', () => {
       const p = (data.products || []).find(x => x.id === b.dataset.admReview);
       if (p) openAdminProductReviewModal(p, data.checklistItems || []);
@@ -3181,6 +3217,106 @@ const MMDigital = (function () {
         mountAdminDigital();
       } catch (err) { toast(err.message, 'bad'); }
     }));
+  }
+
+  function openAdminProductEditModal(p, categories) {
+    const cats = (categories || []).filter(c => c.active !== false || c.id === p.categoryId);
+    const editItems = (p.previewImages || []).map(safeUrl).filter(Boolean).map((url, i) => ({ url, existingUrl: url, name: 'mockup_' + (i + 1) }));
+    openModal(`<div class="modal-body">
+      <h3>Edit Digital Product (Admin): ${esc(p.name)}</h3>
+      <p class="sub">As administrator you can edit any listing and replace its files or photos. Existing credits and status are kept.</p>
+      <form id="dpAdmEditProdForm">
+        <div class="grid2">
+          <label class="field"><span>Product Name *</span><input name="name" required maxlength="140" value="${esc(p.name)}"></label>
+          <label class="field"><span>Category</span><select name="categoryId">
+            ${cats.map(c => `<option value="${esc(c.id)}" ${c.id === p.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select></label>
+          <label class="field"><span>Price (₱ — 0 for Free)</span><input name="price" type="number" min="0" value="${esc(p.price)}"></label>
+          <label class="field"><span>Usage License</span><input name="license" maxlength="120" value="${esc(p.license || '')}"></label>
+        </div>
+        <label class="field"><span>Description *</span><textarea name="description" required maxlength="3000">${esc(p.description || '')}</textarea></label>
+        <label class="field"><span>Instructions</span><textarea name="instructions" maxlength="2000">${esc(p.instructions || '')}</textarea></label>
+        <label class="field"><span><input type="checkbox" name="featured" style="width:auto" ${p.featured ? 'checked' : ''}> Feature this product</span></label>
+        <div class="grid2">
+          <label class="field"><span>Replace Cover Thumbnail (optional)</span><input type="file" id="dpAdmEditThumb" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="field"><span>Replace Downloadable File (optional)</span><input type="file" id="dpAdmEditFile"></label>
+        </div>
+        ${p.thumbnail ? `<div style="margin-bottom:10px"><small style="color:var(--muted)">Current cover</small><br><img src="${esc(safeUrl(p.thumbnail))}" alt="Current cover" style="width:110px;height:76px;object-fit:cover;border-radius:8px"></div>` : ''}
+        <label class="field"><span>Add Mock-ups &amp; Product Photos (up to 8 total)</span><input type="file" id="dpAdmEditPreviews" accept="image/jpeg,image/png,image/webp" multiple></label>
+        <div class="dp-mockup-box" id="dpAdmEditMockupBox" hidden>
+          <b style="font-size:12.5px">Mock-ups &amp; Product Photos (<span id="dpAdmEditMockupCnt">0</span>/8)</b>
+          <div class="dp-mockup-grid" id="dpAdmEditMockupGrid"></div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn line" type="button" id="dpAdmEditCancel">Cancel</button>
+          <button class="btn" type="submit">Save Changes</button>
+        </div>
+      </form>
+    </div>`, true);
+    const paintEditMocks = () => {
+      const box = $('#dpAdmEditMockupBox');
+      const grid = $('#dpAdmEditMockupGrid');
+      const cnt = $('#dpAdmEditMockupCnt');
+      if (cnt) cnt.textContent = String(editItems.length);
+      if (box) box.hidden = editItems.length === 0;
+      if (!grid) return;
+      grid.innerHTML = editItems.map((it, idx) => `<div class="dp-mockup-item">
+        <img src="${esc(it.url)}" alt="${esc(it.name)}">
+        <button type="button" class="dp-mockup-rm" data-adm-erm-mock="${idx}" aria-label="Remove photo ${idx + 1}">×</button>
+      </div>`).join('');
+      $$('[data-adm-erm-mock]', grid).forEach(b => b.addEventListener('click', () => {
+        const rem = editItems.splice(Number(b.dataset.admErmMock), 1)[0];
+        if (rem && rem.isBlob) URL.revokeObjectURL(rem.url);
+        paintEditMocks();
+      }));
+    };
+    paintEditMocks();
+    $('#dpAdmEditPreviews')?.addEventListener('change', e => {
+      for (const f of [...(e.target.files || [])]) {
+        if (editItems.length >= 8) { toast('Maximum of 8 mockups/photos reached.', 'info'); break; }
+        editItems.push({ file: f, url: URL.createObjectURL(f), name: f.name, isBlob: true });
+      }
+      e.target.value = '';
+      paintEditMocks();
+    });
+    $('#dpAdmEditCancel')?.addEventListener('click', closeModal);
+    $('#dpAdmEditProdForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = e.target;
+      const btn = form.querySelector('button[type="submit"]');
+      if (btn && btn.disabled) return;
+      const prevTxt = btn ? btn.textContent : '';
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      const fd = new FormData(form);
+      try {
+        const nextPreviews = [];
+        for (const it of editItems.slice(0, 8)) {
+          if (it.existingUrl) nextPreviews.push(it.existingUrl);
+          else if (it.file) nextPreviews.push({ name: it.file.name, data: await readFileAsDataUrl(it.file) });
+        }
+        const body = {
+          name: String(fd.get('name')),
+          categoryId: String(fd.get('categoryId')),
+          price: Number(fd.get('price')) || 0,
+          license: String(fd.get('license') || ''),
+          description: String(fd.get('description')),
+          instructions: String(fd.get('instructions') || ''),
+          featured: !!fd.get('featured'),
+          previewImages: nextPreviews
+        };
+        const tf = $('#dpAdmEditThumb')?.files?.[0];
+        if (tf) { body.thumbnailName = tf.name; body.thumbnailData = await readFileAsDataUrl(tf); }
+        const ff = $('#dpAdmEditFile')?.files?.[0];
+        if (ff) { body.fileName = ff.name; body.fileData = await readFileAsDataUrl(ff); }
+        await api('/api/digital/seller/products/' + encodeURIComponent(p.id), { method: 'PATCH', body });
+        closeModal();
+        toast('Digital product updated.', 'ok');
+        mountAdminDigital();
+      } catch (err) {
+        if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = prevTxt; }
+        toast(err.message, 'bad');
+      }
+    });
   }
 
   function openAdminProductReviewModal(p, checklistItems) {
@@ -3321,6 +3457,7 @@ const MMDigital = (function () {
   return {
     getToken: () => sessionToken,
     getUser: () => sessionUser,
+    isOwnerEmail,
     syncSession,
     onAuthSuccess,
     onSignOut,

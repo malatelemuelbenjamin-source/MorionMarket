@@ -176,6 +176,7 @@ window.MMJobsAdmin = (function () {
                        <button class="btn sm line" data-adm-job="approve_waive" data-id="${safeEsc(j.id)}">Waive &amp; Approve</button>`
                     : `<button class="btn sm ok" data-adm-job="approve" data-id="${safeEsc(j.id)}">Approve</button>`}
                   <button class="btn sm line" data-adm-job="reject" data-id="${safeEsc(j.id)}">Decline</button>
+                  <button class="btn sm line" data-edit-job="${safeEsc(j.id)}">Edit</button>
                 </div>
               </div>`).join('')}
             ${pendingAdRows.map(a => `
@@ -194,6 +195,7 @@ window.MMJobsAdmin = (function () {
                        <button class="btn sm line" data-adm-ad="approve_waive" data-id="${safeEsc(a.id)}">Waive &amp; Approve</button>`
                     : `<button class="btn sm ok" data-adm-ad="approve" data-id="${safeEsc(a.id)}">Approve</button>`}
                   <button class="btn sm line" data-adm-ad="reject" data-id="${safeEsc(a.id)}">Decline</button>
+                  <button class="btn sm line" data-edit-ad="${safeEsc(a.id)}">Edit</button>
                 </div>
               </div>`).join('')}
           </div>
@@ -246,6 +248,7 @@ window.MMJobsAdmin = (function () {
                    <button class="btn sm line" data-adm-job="approve_waive" data-id="${safeEsc(j.id)}">Waive &amp; Approve</button>`
                 : `<button class="btn sm ok" data-adm-job="approve" data-id="${safeEsc(j.id)}">Approve</button>`) : ''}
               ${['pending_review', 'published'].includes(j.status) ? `<button class="btn sm line" data-adm-job="reject" data-id="${safeEsc(j.id)}">Decline</button>` : ''}
+              <button class="btn sm line" data-edit-job="${safeEsc(j.id)}">Edit</button>
               <button class="btn sm line" data-adm-job="toggle_featured" data-id="${safeEsc(j.id)}">${j.featured ? 'Unfeature' : 'Feature'}</button>
               <button class="btn sm line" data-adm-job="toggle_urgent" data-id="${safeEsc(j.id)}">${j.urgent ? 'Clear Urgent' : 'Mark Urgent'}</button>
               ${j.status === 'published' ? `<button class="btn sm line" data-adm-job="expire" data-id="${safeEsc(j.id)}">Expire</button>` : ''}
@@ -279,6 +282,7 @@ window.MMJobsAdmin = (function () {
                    <button class="btn sm line" data-adm-ad="approve_waive" data-id="${safeEsc(a.id)}">Waive &amp; Approve</button>`
                 : `<button class="btn sm ok" data-adm-ad="approve" data-id="${safeEsc(a.id)}">Approve</button>`) : ''}
               ${['pending_review', 'published'].includes(a.status) ? `<button class="btn sm line" data-adm-ad="reject" data-id="${safeEsc(a.id)}">Decline</button>` : ''}
+              <button class="btn sm line" data-edit-ad="${safeEsc(a.id)}">Edit</button>
               <button class="btn sm line" data-adm-ad="toggle_featured" data-id="${safeEsc(a.id)}">${a.featured ? 'Unfeature' : 'Feature'}</button>
             </div>
           </div>`).join('')}</div>` : '<div class="jb-empty"><p>No advertisements in this view.</p></div>'}`;
@@ -676,6 +680,171 @@ window.MMJobsAdmin = (function () {
         await onConfirm(reason);
       });
     };
+
+    const openAdminEditJob = id => {
+      const j = (data.jobs || []).find(x => x.id === id);
+      if (!j) return;
+      const jcats = (data.jobCategories || []).filter(c => c.active || c.id === j.categoryId);
+      const imgUrl = safeUrl(j.imageUrl) || '';
+      let newJobImg = '';
+      openModal(`
+        <h2 style="margin-top:0">Edit Job (Admin)</h2>
+        <p class="jb-hint" style="margin-top:0">Admin edit keeps the owner, status, and fee. You can replace the banner photo from your browser.</p>
+        <form id="jbaEditJobForm" class="jb-form-grid" style="margin-top:12px">
+          <div class="jb-field"><label for="ejTitle">Job Title *</label><input id="ejTitle" required minlength="3" maxlength="120" value="${safeEsc(j.title)}"></div>
+          <div class="jb-field"><label for="ejCat">Category</label><select id="ejCat">${jcats.map(c => `<option value="${safeEsc(c.id)}"${c.id === j.categoryId ? ' selected' : ''}>${safeEsc(c.ico || '💼')} ${safeEsc(c.name)}</option>`).join('')}</select></div>
+          <div class="jb-field"><label for="ejComp">Company / Office</label><input id="ejComp" maxlength="120" value="${safeEsc(j.companyName || '')}"></div>
+          <div class="jb-field"><label for="ejTown">Municipality</label><select id="ejTown">${townOptions(j.municipality || 'Boac')}</select></div>
+          <div class="jb-field"><label for="ejType">Employment Type</label><select id="ejType">${EMP_TYPES.map(t => `<option value="${safeEsc(t.id)}"${t.id === j.employmentType ? ' selected' : ''}>${safeEsc(t.label)}</option>`).join('')}</select></div>
+          <div class="jb-field"><label for="ejDeadline">Deadline</label><input id="ejDeadline" type="date" value="${safeEsc(String(j.deadline || '').slice(0, 10))}"></div>
+          <div class="jb-field"><label for="ejSal">Salary Note</label><input id="ejSal" maxlength="80" value="${safeEsc(j.salaryNote || '')}"></div>
+          <div class="jb-field"><label for="ejContact">Contact Info</label><input id="ejContact" maxlength="220" value="${safeEsc(j.contactInfo || '')}"></div>
+          <div class="jb-field span-2"><label for="ejDesc">Description *</label><textarea id="ejDesc" required minlength="5" maxlength="4000" rows="4">${safeEsc(j.description || '')}</textarea></div>
+          <div class="jb-field span-2">
+            <label for="ejImg">Banner / Flyer Image (optional)</label>
+            <input id="ejImg" type="file" accept="image/jpeg,image/png,image/webp,image/gif">
+            <div id="ejImgPv" style="margin-top:6px">${imgUrl ? `<img src="${safeEsc(imgUrl)}" alt="Job banner" style="max-height:110px;border-radius:8px">` : ''}</div>
+          </div>
+          <div class="jb-field span-2" style="display:flex;gap:18px;flex-wrap:wrap;flex-direction:row">
+            <label class="jb-check"><input type="checkbox" id="ejUrgent"${j.urgent ? ' checked' : ''}> Urgent Hiring</label>
+            <label class="jb-check"><input type="checkbox" id="ejFeatured"${j.featured ? ' checked' : ''}> Feature on Homepage</label>
+          </div>
+          <div class="span-2 split-actions">
+            <button class="btn" type="submit" id="ejSave">Save Changes</button>
+            <button class="btn line" type="button" id="ejCancel">Cancel</button>
+          </div>
+        </form>
+      `);
+      document.getElementById('ejCancel')?.addEventListener('click', closeModal);
+      document.getElementById('ejImg')?.addEventListener('change', async e => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          newJobImg = await uploadImageFile(f);
+          const pv = document.getElementById('ejImgPv');
+          if (pv && safeUrl(newJobImg)) pv.innerHTML = `<img src="${safeEsc(safeUrl(newJobImg))}" alt="Job banner" style="max-height:110px;border-radius:8px">`;
+        } catch (err) { say(err.message); }
+        e.target.value = '';
+      });
+      document.getElementById('jbaEditJobForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = document.getElementById('ejSave');
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+          const payload = {
+            action: 'edit',
+            title: document.getElementById('ejTitle').value.trim(),
+            categoryId: document.getElementById('ejCat').value,
+            companyName: document.getElementById('ejComp').value.trim(),
+            municipality: document.getElementById('ejTown').value,
+            employmentType: document.getElementById('ejType').value,
+            deadline: document.getElementById('ejDeadline').value,
+            salaryNote: document.getElementById('ejSal').value.trim(),
+            contactInfo: document.getElementById('ejContact').value.trim(),
+            description: document.getElementById('ejDesc').value.trim(),
+            urgent: document.getElementById('ejUrgent').checked,
+            featured: document.getElementById('ejFeatured').checked
+          };
+          if (newJobImg) payload.image = newJobImg;
+          await api('/admin/jobs/' + encodeURIComponent(j.id), { method: 'POST', requireAuth: true, body: payload });
+          closeModal();
+          say('Job updated.');
+          mount(seq);
+        } catch (err) {
+          if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Save Changes'; }
+          say(err.message);
+        }
+      });
+    };
+
+    const openAdminEditAd = id => {
+      const a = (data.ads || []).find(x => x.id === id);
+      if (!a) return;
+      const acats = (data.adCategories || []).filter(c => c.active || c.id === a.categoryId);
+      let adImgs = (a.images || []).map(safeUrl).filter(Boolean);
+      openModal(`
+        <h2 style="margin-top:0">Edit Advertisement (Admin)</h2>
+        <p class="jb-hint" style="margin-top:0">Admin edit keeps the owner, status, and fee. You can add or remove photos from your browser.</p>
+        <form id="jbaEditAdForm" class="jb-form-grid" style="margin-top:12px">
+          <div class="jb-field"><label for="aaTitle">Post Title *</label><input id="aaTitle" required minlength="3" maxlength="120" value="${safeEsc(a.title)}"></div>
+          <div class="jb-field"><label for="aaCat">Category</label><select id="aaCat">${acats.map(c => `<option value="${safeEsc(c.id)}"${c.id === a.categoryId ? ' selected' : ''}>${safeEsc(c.ico || '📢')} ${safeEsc(c.name)}</option>`).join('')}</select></div>
+          <div class="jb-field"><label for="aaBiz">Business / Organization</label><input id="aaBiz" maxlength="120" value="${safeEsc(a.businessName || '')}"></div>
+          <div class="jb-field"><label for="aaTown">Municipality</label><select id="aaTown">${townOptions(a.municipality || 'Boac')}</select></div>
+          <div class="jb-field"><label for="aaDur">Duration</label><select id="aaDur">${AD_DURATIONS.map(d => `<option value="${d}"${Number(a.durationDays) === Number(d) ? ' selected' : ''}>${d} days</option>`).join('')}</select></div>
+          <div class="jb-field"><label for="aaContact">Contact Info</label><input id="aaContact" maxlength="220" value="${safeEsc(a.contactInfo || '')}"></div>
+          <div class="jb-field"><label for="aaLoc">Venue / Address</label><input id="aaLoc" maxlength="220" value="${safeEsc(a.location || '')}"></div>
+          <div class="jb-field"><label for="aaLink">External Link</label><input id="aaLink" type="url" maxlength="400" value="${safeEsc(a.externalUrl || '')}"></div>
+          <div class="jb-field span-2"><label for="aaDesc">Details / Announcement *</label><textarea id="aaDesc" required minlength="5" maxlength="3500" rows="4">${safeEsc(a.description || '')}</textarea></div>
+          <div class="jb-field span-2">
+            <label for="aaImgs">Photos / Flyers (up to 6)</label>
+            <input id="aaImgs" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple>
+            <div id="aaImgChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>
+          </div>
+          <div class="jb-field span-2"><label class="jb-check"><input type="checkbox" id="aaFeatured"${a.featured ? ' checked' : ''}> Feature on Homepage</label></div>
+          <div class="span-2 split-actions">
+            <button class="btn sun" type="submit" id="aaSave">Save Changes</button>
+            <button class="btn line" type="button" id="aaCancel">Cancel</button>
+          </div>
+        </form>
+      `);
+      const paintAdImgs = () => {
+        const box = document.getElementById('aaImgChips');
+        if (!box) return;
+        box.innerHTML = adImgs.map((u, i) => `<span style="display:inline-flex;align-items:center;gap:4px;background:#f5f1ea;padding:3px 6px;border-radius:8px;font-size:12px"><img src="${safeEsc(safeUrl(u))}" alt="Ad photo" style="width:44px;height:36px;object-fit:cover;border-radius:5px"><button type="button" class="btn sm line" data-rm-adimg="${i}">×</button></span>`).join('');
+        box.querySelectorAll('[data-rm-adimg]').forEach(b => b.addEventListener('click', () => {
+          adImgs.splice(Number(b.dataset.rmAdimg), 1);
+          paintAdImgs();
+        }));
+      };
+      paintAdImgs();
+      document.getElementById('aaCancel')?.addEventListener('click', closeModal);
+      document.getElementById('aaImgs')?.addEventListener('change', async e => {
+        for (const f of Array.from(e.target.files || [])) {
+          if (adImgs.length >= 6) { say('Maximum 6 photos reached.'); break; }
+          try {
+            const u = await uploadImageFile(f);
+            if (safeUrl(u)) adImgs.push(u);
+          } catch (err) { say(err.message); }
+        }
+        e.target.value = '';
+        paintAdImgs();
+      });
+      document.getElementById('jbaEditAdForm')?.addEventListener('submit', async e => {
+        e.preventDefault();
+        const btn = document.getElementById('aaSave');
+        if (btn && btn.disabled) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+          await api('/admin/ads/' + encodeURIComponent(a.id), {
+            method: 'POST', requireAuth: true,
+            body: {
+              action: 'edit',
+              title: document.getElementById('aaTitle').value.trim(),
+              categoryId: document.getElementById('aaCat').value,
+              businessName: document.getElementById('aaBiz').value.trim(),
+              municipality: document.getElementById('aaTown').value,
+              durationDays: Number(document.getElementById('aaDur').value) || 30,
+              contactInfo: document.getElementById('aaContact').value.trim(),
+              location: document.getElementById('aaLoc').value.trim(),
+              externalUrl: document.getElementById('aaLink').value.trim(),
+              description: document.getElementById('aaDesc').value.trim(),
+              featured: document.getElementById('aaFeatured').checked,
+              images: adImgs
+            }
+          });
+          closeModal();
+          say('Advertisement updated.');
+          mount(seq);
+        } catch (err) {
+          if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Save Changes'; }
+          say(err.message);
+        }
+      });
+    };
+
+    host.querySelectorAll('[data-edit-job]').forEach(btn => btn.addEventListener('click', () => openAdminEditJob(btn.dataset.editJob)));
+    host.querySelectorAll('[data-edit-ad]').forEach(btn => btn.addEventListener('click', () => openAdminEditAd(btn.dataset.editAd)));
 
     // Jobs actions
     host.querySelector('#jbaJobFilter')?.addEventListener('change', e => { jobFilter = e.target.value; mount(seq); });
