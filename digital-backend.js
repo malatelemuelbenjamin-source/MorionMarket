@@ -1237,45 +1237,79 @@ function adminHasCredential() {
 
 // Start a real Supabase Auth session for the owner so RLS admin policies work
 // on the main dashboard (requests, riders, verification files, site settings).
-async function createAdminSupabaseSession() {
-  if (!hasRemoteStore()) return null;
+async function ensureAdminAuthUser() {
+  // Make sure the owner email exists in Supabase Auth so generate_link works.
+  // Safe to call repeatedly; duplicate-user errors are ignored.
+  if (!hasRemoteStore()) return false;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const linkRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
       method: 'POST',
       headers: remoteHeaders({ Accept: 'application/json' }),
-      body: JSON.stringify({ type: 'magiclink', email: ADMIN_EMAIL }),
+      body: JSON.stringify({ email: ADMIN_EMAIL, email_confirm: true }),
       signal: ctrl.signal
     });
-    const linkData = await linkRes.json().catch(() => ({}));
-    const tokenHash = String(linkData.hashed_token || (linkData.properties && linkData.properties.hashed_token) || '').trim();
-    if (!linkRes.ok || !tokenHash) {
-      console.warn('[MorionMarket] Admin Supabase link failed:', linkRes.status);
-      return null;
-    }
-    const verifyRes = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
-      method: 'POST',
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ type: 'magiclink', token_hash: tokenHash }),
-      signal: ctrl.signal
-    });
-    const session = await verifyRes.json().catch(() => ({}));
-    if (!verifyRes.ok || !session.access_token || !session.refresh_token) {
-      console.warn('[MorionMarket] Admin Supabase verify failed:', verifyRes.status);
-      return null;
-    }
-    return { access_token: session.access_token, refresh_token: session.refresh_token };
-  } catch (err) {
-    console.warn('[MorionMarket] Admin Supabase session skipped');
-    return null;
+    if (res.ok) return true;
+    // 422/409/400 usually means the user already exists.
+    if (res.status === 422 || res.status === 409 || res.status === 400) return true;
+    return false;
+  } catch (e) {
+    return false;
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function createAdminSupabaseSession() {
+  if (!hasRemoteStore()) return null;
+
+  async function generateAndVerify() {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const linkRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: remoteHeaders({ Accept: 'application/json' }),
+        body: JSON.stringify({ type: 'magiclink', email: ADMIN_EMAIL }),
+        signal: ctrl.signal
+      });
+      const linkData = await linkRes.json().catch(() => ({}));
+      const tokenHash = String(linkData.hashed_token || (linkData.properties && linkData.properties.hashed_token) || '').trim();
+      if (!linkRes.ok || !tokenHash) {
+        return null;
+      }
+      const verifyRes = await fetch(`${SUPABASE_URL}/auth/v1/verify`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ type: 'magiclink', token_hash: tokenHash }),
+        signal: ctrl.signal
+      });
+      const session = await verifyRes.json().catch(() => ({}));
+      if (!verifyRes.ok || !session.access_token || !session.refresh_token) {
+        return null;
+      }
+      return { access_token: session.access_token, refresh_token: session.refresh_token };
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  let session = await generateAndVerify();
+  if (!session) {
+    await ensureAdminAuthUser();
+    session = await generateAndVerify();
+  }
+  if (!session) {
+    console.warn('[MorionMarket] Admin Supabase session skipped');
+  }
+  return session;
 }
 
 /* ---------- main API router ---------- */
