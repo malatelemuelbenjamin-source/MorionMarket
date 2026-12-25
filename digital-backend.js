@@ -1237,30 +1237,6 @@ function adminHasCredential() {
 
 // Start a real Supabase Auth session for the owner so RLS admin policies work
 // on the main dashboard (requests, riders, verification files, site settings).
-async function ensureAdminAuthUser() {
-  // Make sure the owner email exists in Supabase Auth so generate_link works.
-  // Safe to call repeatedly; duplicate-user errors are ignored.
-  if (!hasRemoteStore()) return false;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
-  try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
-      method: 'POST',
-      headers: remoteHeaders({ Accept: 'application/json' }),
-      body: JSON.stringify({ email: ADMIN_EMAIL, email_confirm: true }),
-      signal: ctrl.signal
-    });
-    if (res.ok) return true;
-    // 422/409/400 usually means the user already exists.
-    if (res.status === 422 || res.status === 409 || res.status === 400) return true;
-    return false;
-  } catch (e) {
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 async function createAdminSupabaseSession() {
   if (!hasRemoteStore()) return null;
 
@@ -1301,9 +1277,11 @@ async function createAdminSupabaseSession() {
     }
   }
 
+  // Supabase's generate_link creates an unconfirmed auth user on the first
+  // call and returns a confirmation link whose verify() fails. A second call
+  // returns a recovery link that verifies into a real session. Retry once.
   let session = await generateAndVerify();
   if (!session) {
-    await ensureAdminAuthUser();
     session = await generateAndVerify();
   }
   if (!session) {
