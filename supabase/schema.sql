@@ -351,7 +351,7 @@ drop policy if exists "requests insert" on public.store_requests;
 drop policy if exists "requests owner read" on public.store_requests;
 drop policy if exists "requests admin update" on public.store_requests;
 drop policy if exists "requests admin delete" on public.store_requests;
-create policy "requests insert" on public.store_requests for insert with check (true);
+create policy "requests insert" on public.store_requests for insert to anon, authenticated with check (true);
 create policy "requests owner read" on public.store_requests
   for select using (public.is_admin() or email = auth.jwt() ->> 'email');
 create policy "requests admin update" on public.store_requests

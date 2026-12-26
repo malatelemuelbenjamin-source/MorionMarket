@@ -629,17 +629,29 @@ window.MMDB = (function () {
     // created while email confirmation is on never reached signUp's upsert.
     if (!admin && data.user && data.user.id) {
       try {
-        const { data: existingProfile } = await client.from('profiles').select('id').eq('id', data.user.id).maybeSingle();
-        if (!existingProfile) {
-          const metaName = String((data.user.user_metadata && data.user.user_metadata.name) || '').trim();
-          await client.from('profiles').insert({
-            id: data.user.id,
-            email: em,
-            name: metaName || em.split('@')[0],
-            role: 'buyer'
-          });
-        }
-      } catch (e) { /* profile creation is best-effort */ }
+        const metaName = String((data.user.user_metadata && data.user.user_metadata.name) || '').trim();
+        const { error: profErr } = await client.from('profiles').upsert({
+          id: data.user.id,
+          email: em,
+          name: metaName || em.split('@')[0],
+          role: 'buyer'
+        }, { onConflict: 'id' });
+        if (profErr) console.warn('MorionMarket: profile not saved', profErr.message);
+      } catch (e) { console.warn('MorionMarket: profile not saved', e && e.message); }
+    }
+    // Admins are tracked in admin_users; make sure they also have a profile
+    // row so they appear in the People list on every device.
+    if (admin && data.user && data.user.id) {
+      try {
+        const metaName = String((data.user.user_metadata && data.user.user_metadata.name) || '').trim() || 'Lemuel Benjamin Malate';
+        const { error: profErr } = await client.from('profiles').upsert({
+          id: data.user.id,
+          email: em,
+          name: metaName,
+          role: 'admin'
+        }, { onConflict: 'id' });
+        if (profErr) console.warn('MorionMarket: admin profile not saved', profErr.message);
+      } catch (e) { console.warn('MorionMarket: admin profile not saved', e && e.message); }
     }
     state.session = { email: em, role: admin ? 'admin' : 'buyer' };
     await recordSecurityEvent('login_success', em, 'Password sign-in');
@@ -820,13 +832,13 @@ window.MMDB = (function () {
         } catch (e) { /* table not migrated yet */ }
       }
 
-      // A guest can send a store request without an account. Include every
-      // pending request the browser has so the admin sees new submissions;
-      // ignoreDuplicates keeps existing rows (status, reason) untouched.
+      // A guest can send a store request without an account. Only pending
+      // (new) requests are pushed by non-admins; approved/rejected rows are
+      // managed by the admin and must not be re-pushed (they would violate
+      // the store_requests RLS policy and make the whole save fail).
       const writableRequests = admin ? s.requests : s.requests.filter(r => {
         const re = normEmail(r.email);
         if (!re) return false;
-        if (me && re === me) return true;
         return r.status === 'pending';
       });
       if (writableRequests.length) {
