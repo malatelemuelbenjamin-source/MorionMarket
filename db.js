@@ -712,6 +712,8 @@ window.MMDB = (function () {
     if (online && client) {
       const leaving = state.session && state.session.email ? normEmail(state.session.email) : '';
       if (leaving) await recordSecurityEvent('logout', leaving, keepLocal ? 'Switched account' : 'Signed out');
+      // Flush pending writes before the session ends.
+      await flushPush();
       if (keepLocal) preserveLocalOnNextSignOut = true;
       try { await client.auth.signOut(); } catch (e) { /* ignore */ }
     }
@@ -729,6 +731,31 @@ window.MMDB = (function () {
     syncPending = true;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => { pushTimer = null; push(state); }, 700);
+  }
+
+  async function flushPush() {
+    if (!online) return;
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    // Wait for any in-flight or queued push to finish before the page goes away.
+    let guard = 0;
+    while (syncPending || pushing || pendingPush) {
+      if (!pushing && syncPending) {
+        await push(state);
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      guard += 1;
+      if (guard > 200) break;
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const flushOnHide = () => { flushPush().catch(() => {}); };
+    window.addEventListener('pagehide', flushOnHide);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushOnHide();
+    });
   }
 
   const idList = arr => '(' + arr.map(x => String(x).replace(/[(),]/g, '')).join(',') + ')';
@@ -1201,7 +1228,7 @@ window.MMDB = (function () {
   }
 
   return {
-    hasKeys, init, refresh, refreshLive, signIn, signUp, signOut, adoptSession, queuePush,
+    hasKeys, init, refresh, refreshLive, signIn, signUp, signOut, adoptSession, queuePush, flushPush,
     get online() { return online; },
     get client() { return client; },
     // A shop photo goes to Storage. The database keeps only the public URL.

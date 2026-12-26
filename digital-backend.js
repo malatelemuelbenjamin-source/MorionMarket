@@ -10,6 +10,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const ROOT = __dirname;
+const { acquireStoreLock } = require('./portal-store-lock');
 
 function resolveDataDir() {
   if (process.env.MM_DATA_DIR) return path.resolve(process.env.MM_DATA_DIR);
@@ -1531,9 +1532,35 @@ async function createAdminSupabaseSession() {
 async function handleDigitalApi(req, res, urlPath, urlObj) {
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
+  let storeLock = null;
+  let lockReleased = false;
+  const releaseStoreLock = async () => {
+    if (lockReleased || !storeLock) return;
+    lockReleased = true;
+    try { await storeLock.release(); } catch (e) { /* ignore */ }
+  };
+  res.on('finish', releaseStoreLock);
+  res.on('close', releaseStoreLock);
+
+  // Serialize writes across serverless instances so one request cannot
+  // overwrite another request's saved snapshot.
+  if (method !== 'GET' && method !== 'OPTIONS') {
+    storeLock = await acquireStoreLock({
+      storeKey: 'digital_db',
+      supabaseUrl: SUPABASE_URL,
+      hasRemoteStore,
+      remoteHeaders
+    }, 8000);
+    if (!storeLock.ok) {
+      await releaseStoreLock();
+      return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+    }
+  }
+
   if (method !== 'OPTIONS' && !(method === 'GET' && urlPath.startsWith('/api/digital/media/'))) {
     const hyd = await ensureDigitalHydrated(method !== 'GET');
     if (method !== 'GET' && hasRemoteStore() && (!hyd || !hyd.ok)) {
+      await releaseStoreLock();
       return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
     }
   }
@@ -1948,8 +1975,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
         return sendJson(res, 404, { error: 'Product not available.' });
       }
       if (p.status === 'published') {
+        // Keep the view counter in memory only. Writing the whole snapshot on
+        // every view can overwrite a concurrent portal write.
         p.views = (p.views || 0) + 1;
-        saveDb(db);
       }
       const reviews = db.reviews
         .filter(r => r.productId === p.id)
@@ -3155,6 +3183,8 @@ const shared = {
   adminHasCredential,
   hasRemoteStore,
   getStorageMode,
+  SUPABASE_URL,
+  remoteHeaders,
   remoteReadStoreResult,
   queueRemoteSave,
   queueRemoteSyncServiceCategories,

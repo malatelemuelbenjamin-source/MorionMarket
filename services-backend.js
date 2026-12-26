@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { shared } = require('./digital-backend');
+const { acquireStoreLock } = require('./portal-store-lock');
 
 const {
   DATA_DIR,
@@ -37,6 +38,8 @@ const {
   adminHasCredential,
   hasRemoteStore,
   getStorageMode,
+  SUPABASE_URL,
+  remoteHeaders,
   remoteReadStoreResult,
   queueRemoteSave,
   queueRemoteSyncServiceCategories,
@@ -683,28 +686,54 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
   if (urlPath && urlPath.length > 1) urlPath = urlPath.replace(/\/+$/, '');
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
+  let storeLock = null;
+  let lockReleased = false;
+  const releaseStoreLock = async () => {
+    if (lockReleased || !storeLock) return;
+    lockReleased = true;
+    try { await storeLock.release(); } catch (e) { /* ignore */ }
+  };
+  res.on('finish', releaseStoreLock);
+  res.on('close', releaseStoreLock);
 
   try {
     // Reject unexpected HTTP verbs cleanly.
     if (!['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)) {
+      await releaseStoreLock();
       return sendJson(res, 405, { error: 'Method not allowed.' });
     }
     if (method === 'OPTIONS') {
+      await releaseStoreLock();
       res.writeHead(204);
       return res.end();
     }
 
     // CSRF protection on every state-changing request.
     if (method !== 'GET' && !verifyMutationOrigin(req)) {
+      await releaseStoreLock();
       return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     }
 
     const isMutation = method !== 'GET';
+    if (isMutation) {
+      storeLock = await acquireStoreLock({
+        storeKey: 'services_db',
+        supabaseUrl: SUPABASE_URL,
+        hasRemoteStore,
+        remoteHeaders
+      }, 8000);
+      if (!storeLock.ok) {
+        await releaseStoreLock();
+        return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+      }
+    }
+
     const hyd = await Promise.all([
       ensureServicesHydrated(isMutation),
       isMutation ? ensureDigitalHydrated(true) : Promise.resolve({ ok: true })
     ]);
     if (isMutation && hasRemoteStore() && hyd.some(h => !h || !h.ok)) {
+      await releaseStoreLock();
       return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
     }
     res._mmTrackWrites = method !== 'GET';
@@ -929,8 +958,8 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         return sendJson(res, 404, { error: 'Service listing is not publicly available.' });
       }
       if (srv.status === 'published' && isApprovedProvider(provider)) {
+        // Keep the view counter in memory only to avoid whole-snapshot writes on reads.
         srv.views = (Number(srv.views) || 0) + 1;
-        saveSrvDb(sdb);
       }
       const providerMap = new Map(provider ? [[provider.id, provider]] : []);
       const catMap = mapById(sdb.categories);

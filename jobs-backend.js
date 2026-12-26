@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { shared } = require('./digital-backend');
+const { acquireStoreLock } = require('./portal-store-lock');
 
 const {
   DATA_DIR,
@@ -39,6 +40,8 @@ const {
   adminHasCredential,
   hasRemoteStore,
   getStorageMode,
+  SUPABASE_URL,
+  remoteHeaders,
   remoteReadStoreResult,
   queueRemoteSave,
   ensureDigitalHydrated,
@@ -710,7 +713,9 @@ function refreshExpiredListings() {
     }
   }
 
-  if (changed) saveJobsDb(jdb);
+  // Expiry changes stay in memory. Persisting them from a read path can
+  // overwrite a concurrent portal write; the next mutation persists them.
+  if (changed) { /* views/expired status updated in memory only */ }
 }
 
 function publicEmployerShape(emp, jobCounts, adCounts) {
@@ -1036,28 +1041,55 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
   if (urlPath && urlPath.length > 1) urlPath = urlPath.replace(/\/+$/, '');
   const method = req.method.toUpperCase();
   const ip = clientIp(req);
+  let storeLock = null;
+  let lockReleased = false;
+  const releaseStoreLock = async () => {
+    if (lockReleased || !storeLock) return;
+    lockReleased = true;
+    try { await storeLock.release(); } catch (e) { /* ignore */ }
+  };
+  res.on('finish', releaseStoreLock);
+  res.on('close', releaseStoreLock);
 
   try {
     if (!['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'].includes(method)) {
+      await releaseStoreLock();
       return sendJson(res, 405, { error: 'Method not allowed.' });
     }
     if (method === 'OPTIONS') {
+      await releaseStoreLock();
       res.writeHead(204);
       return res.end();
     }
     if (method !== 'GET' && !verifyMutationOrigin(req)) {
+      await releaseStoreLock();
       return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     }
     if (method !== 'GET' && !checkRateLimit(clientRateKey(req, 'jobs_mut', '_'), 90, 60 * 1000)) {
+      await releaseStoreLock();
       return sendJson(res, 429, { error: 'Too many requests. Please wait a moment and try again.' });
     }
 
     const isMutation = method !== 'GET';
+    if (isMutation) {
+      storeLock = await acquireStoreLock({
+        storeKey: 'jobs_db',
+        supabaseUrl: SUPABASE_URL,
+        hasRemoteStore,
+        remoteHeaders
+      }, 8000);
+      if (!storeLock.ok) {
+        await releaseStoreLock();
+        return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
+      }
+    }
+
     const hyd = await Promise.all([
       ensureJobsHydrated(isMutation),
       isMutation ? ensureDigitalHydrated(true) : Promise.resolve({ ok: true })
     ]);
     if (isMutation && hasRemoteStore() && hyd.some(h => !h || !h.ok)) {
+      await releaseStoreLock();
       return sendJson(res, 503, { error: 'Hindi mabasa ang live database. Hindi nai-save ang pagbabago. Subukan ulit.', saved: false });
     }
     res._mmTrackWrites = method !== 'GET';
@@ -1228,8 +1260,8 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         return sendJson(res, 404, { error: 'This job listing is not publicly available.' });
       }
       if (job.status === 'published' && !isOwner) {
+        // Keep the view counter in memory only to avoid whole-snapshot writes on reads.
         job.views = (Number(job.views) || 0) + 1;
-        saveJobsDb(jdb);
       }
       const catMap = mapById(jdb.categories);
       const empMap = mapById(jdb.employers);
@@ -1294,8 +1326,8 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
         return sendJson(res, 404, { error: 'This advertisement is not publicly available.' });
       }
       if (ad.status === 'published' && !isOwner) {
+        // Keep the view counter in memory only to avoid whole-snapshot writes on reads.
         ad.views = (Number(ad.views) || 0) + 1;
-        saveJobsDb(jdb);
       }
       const catMap = mapById(jdb.categories);
       const empMap = mapById(jdb.employers);
