@@ -1242,6 +1242,7 @@ const MMServices = (function () {
           <span style="color:var(--muted)">${esc(s.categoryIco)} ${esc(s.categoryName)}</span>
           ${s.status && s.status !== 'published' ? statusPill(s.status) : ''}
         </div>
+        ${s.status && s.status !== 'published' ? `<div style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#fff7ed;color:#9a3412;font-size:13px;border:1px solid #fed7aa">👁️ Preview mode — this listing is <b>${esc(s.status)}</b>. Only you and the admin can see it.</div>` : ''}
 
         <div class="sv-detail-grid">
           <div>
@@ -2125,6 +2126,7 @@ const MMServices = (function () {
         </div>
         <div class="sv-row-acts">
           ${s.status === 'published' ? `<a class="btn sm line" href="#/services/item/${encodeURIComponent(s.id)}">View Live</a>` : ''}
+          ${s.status !== 'published' && s.status !== 'archived' ? `<a class="btn sm line" href="#/services/item/${encodeURIComponent(s.id)}">Preview</a>` : ''}
           ${s.status !== 'archived' ? `<button class="btn sm line" type="button" data-sv-edit="${esc(s.id)}">Edit (Free)</button>` : ''}
           ${['draft', 'rejected', 'revision_required'].includes(s.status) ? `<button class="btn sm sun" type="button" data-sv-submit="${esc(s.id)}">${ownerAdmin ? 'Publish Live (₱0)' : (s.creditState === 'reserved' ? 'Resubmit (Held Credit)' : 'Submit (1 Credit)')}</button>` : ''}
           ${s.status !== 'archived' ? `<button class="btn sm line" type="button" data-sv-arch="${esc(s.id)}">Archive</button>` : ''}

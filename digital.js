@@ -1034,6 +1034,7 @@ const MMDigital = (function () {
 
       host.innerHTML = `<section class="block wrap">
         <p style="margin:0 0 12px"><a href="#/digital">← Back to Digital Products</a></p>
+        ${p.status && p.status !== 'published' ? `<div style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#fff7ed;color:#9a3412;font-size:13px;border:1px solid #fed7aa">👁️ Preview mode — this listing is <b>${esc(p.status)}</b>. Only you and the admin can see it.</div>` : ''}
         <div class="dp-detail-top">
           <div>
             ${gallery.length ? `
@@ -2191,6 +2192,7 @@ const MMDigital = (function () {
               ${p.status !== 'suspended' ? `<button type="button" class="btn sm line" data-ds-edit="${esc(p.id)}">Edit</button>` : ''}
               ${['draft', 'revision_required', 'rejected'].includes(p.status) ? `<button type="button" class="btn sm ok" data-ds-submit="${esc(p.id)}">${isUnlimited ? 'Publish Live (₱0)' : (p.status === 'revision_required' ? 'Resubmit Revision' : 'Submit for Review (1 Credit)')}</button>` : ''}
               ${p.status === 'published' ? `<a class="btn sm line" href="#/digital/product/${esc(p.id)}">View Live</a>` : ''}
+              ${p.status !== 'published' && p.status !== 'archived' && p.status !== 'suspended' ? `<a class="btn sm line" href="#/digital/product/${esc(p.id)}">Preview</a>` : ''}
               ${p.status !== 'archived' && p.status !== 'suspended' ? `<button type="button" class="btn sm bad" data-ds-archive="${esc(p.id)}">Archive</button>` : ''}
             </div>
           </div>`;

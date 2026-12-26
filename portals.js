@@ -700,7 +700,8 @@ function portalMounted() {
       s.closeTime = normalizeHhmm(fd.get('closeTime'), s.closeTime || '19:00');
       s.photo = String(fd.get('photo') || '');
       s.paused = !!fd.get('paused');
-      save(); render();
+      save();
+      render();
       toast('Store settings saved.', 'ok');
     });
   }

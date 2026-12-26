@@ -1252,6 +1252,8 @@ function openSell() {
         rating: 5,
         verified: true,
         ownerEmail: owner ? String((u && u.email) || email).trim().toLowerCase() : email,
+        photos: [],
+        verify: { status: 'approved', docs: {} },
         products: [],
         reviews: [],
         questions: []

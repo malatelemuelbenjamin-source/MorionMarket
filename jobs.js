@@ -947,6 +947,7 @@ window.MMJobs = (function () {
       <div class="wrap jb-shell">
         ${subnavHtml('browse')}
         <div style="margin-top:14px"><a class="jb-hint" href="#/jobs/browse">← Back to Browse Jobs</a></div>
+        ${job.status && job.status !== 'published' ? `<div style="margin:0 0 12px;padding:8px 12px;border-radius:8px;background:#fff7ed;color:#9a3412;font-size:13px;border:1px solid #fed7aa">👁️ Preview mode — this listing is <b>${safeEsc(job.status)}</b>. Only you and the admin can see it.</div>` : ''}
 
         ${isOwner && feeRecord ? `
           <div class="jb-fee-banner" style="margin-top:12px">

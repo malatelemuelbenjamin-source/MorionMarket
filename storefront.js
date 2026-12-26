@@ -923,14 +923,16 @@ document.addEventListener('click', async e => {
         const old = store.storefront.cover;
         store.storefront.cover = data;
         store.storefront.updatedAt = new Date().toISOString();
-        save(); render();
+        save();
+      render();
         if (old && old !== data) dropImage(old);
         toast('Storefront cover saved.', 'ok');
       } else {
         const old = store.photo;
         store.photo = data;
         store.storefront.updatedAt = new Date().toISOString();
-        save(); render();
+        save();
+      render();
         if (old && old !== data) dropImage(old);
         toast('Business logo saved.', 'ok');
       }
@@ -949,7 +951,8 @@ document.addEventListener('click', async e => {
     if (clear.dataset.sfClear === 'cover') {
       const old = sf.cover;
       sf.cover = ''; sf.updatedAt = new Date().toISOString();
-      save(); render();
+      save();
+      render();
       if (old) dropImage(old);
       toast('Cover image removed.');
     }
@@ -973,17 +976,20 @@ document.addEventListener('click', async e => {
       if (!sf.publishedAt) sf.publishedAt = new Date().toISOString();
       sf.updatedAt = new Date().toISOString();
       if (typeof qrEnsure === 'function') qrEnsure(store);
-      save(); render();
+      save();
+      render();
       toast('Storefront published. Your public link is live.', 'ok');
     } else if (act.dataset.sfAction === 'unpublish') {
       sf.status = 'unpublished';
       sf.updatedAt = new Date().toISOString();
-      save(); render();
+      save();
+      render();
       toast('Storefront unpublished. The public link is now hidden; your marketplace store stays as is.');
     } else if (act.dataset.sfAction === 'draft') {
       sf.status = 'draft';
       sf.updatedAt = new Date().toISOString();
-      save(); render();
+      save();
+      render();
       toast('Storefront moved to draft.');
     }
     return;

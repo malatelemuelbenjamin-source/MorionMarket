@@ -815,7 +815,7 @@ function openRequestEdit(id) {
     const fd = new FormData(e.target);
     Object.assign(r, {
       store: String(fd.get('store')).trim(), owner: String(fd.get('owner')).trim(),
-      email: String(fd.get('email')).trim(), phone: String(fd.get('phone')).trim(),
+      email: String(fd.get('email')).trim().toLowerCase(), phone: String(fd.get('phone')).trim(),
       cat: String(fd.get('cat')), town: String(fd.get('town')),
       barangay: String(fd.get('barangay')).trim(), status: String(fd.get('status')),
       tagline: String(fd.get('tagline')).trim()
@@ -832,9 +832,10 @@ function approveRequest(id) {
   if (!exists) {
     const created = {
       id: uid('s'), name: r.store, cat: r.cat, town: r.town, barangay: r.barangay,
-      tagline: r.tagline, phone: r.phone || '', photo: '', featured: false, hidden: false, paused: false,
+      tagline: r.tagline, phone: r.phone || '', photo: '', photos: [], featured: false, hidden: false, paused: false,
       openTime: '07:00', closeTime: '19:00',
-      rating: 5, ownerEmail: r.email, products: [], reviews: [], questions: []
+      rating: 5, ownerEmail: String(r.email || '').trim().toLowerCase(), verified: false,
+      verify: { status: 'none', docs: {} }, products: [], reviews: [], questions: []
     };
     if (typeof initStorefrontForStore === 'function') initStorefrontForStore(created);
     state.stores.push(created);
@@ -843,7 +844,8 @@ function approveRequest(id) {
     if (store && !store.phone) store.phone = r.phone;
   }
   r.status = 'approved';
-  save(); paintAdmin(); renderHeader();
+  save();
+  paintAdmin(); renderHeader();
   toast(`${r.store} is now live.`, 'ok');
 }
 
