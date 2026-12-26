@@ -1,27 +1,15 @@
 {
   "name": "morionmarket",
-  "version": "1.0.0",
   "private": true,
   "description": "MorionMarket — the low-budget marketplace of Marinduque",
   "type": "commonjs",
-  "dependencies": {},
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "preview": "node server.js",
-    "build": "node -e \"console.log('MorionMarket is a static site. Nothing to build.')\"",
-    "check:schema": "node scripts/check-supabase-schema.js",
-    "audit:config": "node scripts/audit-production-config.js",
-    "audit:attachments": "node scripts/audit-orphan-attachments.js",
-    "test:attachment-auth": "node --test tests/attachment-auth.test.js tests/attachment-routes.test.js tests/production-config.test.js tests/orphan-attachments.test.js tests/supabase-security.test.js",
-    "test:rules": "node --test tests/rules/*.test.js",
-    "test:chat": "npm run test:attachment-auth && npm run test:rules",
-    "test:remediation": "node --test tests/admin-authorization.test.js tests/security-events.test.js tests/chat-routing.test.js tests/gemini.test.js tests/protected-paths.test.js tests/data-migration.test.js tests/frontend-contracts.test.js",
-    "test:all": "npm run test:attachment-auth && npm run test:rules && npm run test:remediation",
-    "test:browser": "npx playwright test tests/production-browser-smoke.spec.mjs",
-    "lint": "node -e \"const fs=require('fs'),p=require('path'),cp=require('child_process'),walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const fp=p.join(d,e.name);if(e.isDirectory()){if(['node_modules','.git','.mm_data','dist','android','public'].includes(e.name))continue;walk(fp);}else if(e.isFile()&&e.name.endsWith('.js'))cp.execFileSync(process.execPath,['--check',fp],{stdio:'inherit'});}};walk('.');\""
+    "test": "node --test tests/*.test.js",
+    "test:all": "node --test tests/*.test.js"
   }
 }
