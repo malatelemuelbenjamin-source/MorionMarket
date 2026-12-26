@@ -321,9 +321,14 @@ function saveLocal() {
 }
 
 // Local cache first, then Supabase when it is connected.
+// The flush is centralized here so every mutation persists right away,
+// even if the page is closed before the debounced push fires.
 function save() {
   saveLocal();
-  if (window.MMDB && window.MMDB.online) window.MMDB.queuePush();
+  if (window.MMDB && window.MMDB.online) {
+    window.MMDB.queuePush();
+    if (typeof window.MMDB.flushPush === 'function') window.MMDB.flushPush().catch(() => {});
+  }
 }
 
 const $ = (sel, root = document) => root.querySelector(sel);
