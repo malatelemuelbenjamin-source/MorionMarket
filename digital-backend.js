@@ -1334,6 +1334,31 @@ function adminHasCredential() {
   return !!(process.env.ADMIN_PASSCODE || (db.adminCredential && db.adminCredential.hash));
 }
 
+// Owner accounts can sign in with either the portal admin password or their
+// real Supabase account password. Check the password against Supabase Auth.
+async function verifyOwnerSupabasePassword(email, password) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !email || !password) return false;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ email, password }),
+      signal: ctrl.signal
+    });
+    return res.ok;
+  } catch (e) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Start a real Supabase Auth session for the owner so RLS admin policies work
 // on the main dashboard (requests, riders, verification files, site settings).
 async function createAdminSupabaseSession() {
@@ -1656,28 +1681,36 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
       if (isAdminEmail(email)) {
         const envPass = process.env.ADMIN_PASSCODE || '';
+        const hasPortalPass = !!(envPass || (db.adminCredential && db.adminCredential.hash));
+        let portalPassOk = false;
         if (envPass) {
           const a = Buffer.from(password);
           const b = Buffer.from(envPass);
-          if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-            return sendJson(res, 401, { error: 'Invalid admin password.' });
-          }
+          portalPassOk = a.length === b.length && crypto.timingSafeEqual(a, b);
         } else if (db.adminCredential && db.adminCredential.hash) {
-          if (!verifyPassword(password, db.adminCredential.salt, db.adminCredential.hash)) {
-            return sendJson(res, 401, { error: 'Invalid admin password.' });
-          }
+          portalPassOk = verifyPassword(password, db.adminCredential.salt, db.adminCredential.hash);
         } else if (body.autoClaim && password.length >= 4) {
           const { salt, hash } = hashPassword(password);
           db.adminCredential = { salt, hash, claimedAt: nowIso() };
           addAudit(email, 'admin_claim', 'auth', email, 'Initial admin password claimed via login', {});
           saveDb(db);
-        } else {
-          return sendJson(res, 403, {
-            error: password.length < 4
-              ? 'First-time admin setup requires a password of at least 4 characters.'
-              : 'Claim the admin password first.',
-            needsAdminClaim: true
-          });
+          portalPassOk = true;
+        }
+        if (!portalPassOk) {
+          // Accept the real Supabase account password of the owner too.
+          portalPassOk = await verifyOwnerSupabasePassword(email, password);
+        }
+        if (!portalPassOk) {
+          if (!hasPortalPass && password.length < 4) {
+            return sendJson(res, 403, {
+              error: 'First-time admin setup requires a password of at least 4 characters.',
+              needsAdminClaim: true
+            });
+          }
+          if (!hasPortalPass && !body.autoClaim) {
+            return sendJson(res, 403, { error: 'Claim the admin password first.', needsAdminClaim: true });
+          }
+          return sendJson(res, 401, { error: 'Invalid admin password.' });
         }
         const supabaseSession = await createAdminSupabaseSession();
         const token = signToken({ email, name: 'Lemuel Benjamin Malate', authMode: 'local' }, SESSION_SECRET, 7 * 86400 * 1000);
