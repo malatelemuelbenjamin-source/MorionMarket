@@ -1463,6 +1463,53 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       });
     }
 
+    // Account creation for the main app. Email confirmation is on in the live
+    // project and the built-in mailer rate-limits sign-ups, so create the
+    // account already confirmed with the service role. The browser signs in
+    // with email and password right after this succeeds.
+    if (method === 'POST' && urlPath === '/api/digital/auth/signup') {
+      const fwdIp = forwardedClientIp(req);
+      if (fwdIp && !checkRateLimit('auth:' + fwdIp, 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
+      const body = await readJsonBody(req, 32 * 1024);
+      const email = normEmail(body.email);
+      if (!fwdIp && !checkRateLimit(localAuthKey('signup', email), 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
+      const password = String(body.password || '');
+      const name = sanitizeStr(body.name || (email ? email.split('@')[0] : 'Member'), 120);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 4) {
+        return sendJson(res, 400, { error: 'Use a valid email and a password of 4 or more characters.' });
+      }
+      if (isAdminEmail(email)) {
+        return sendJson(res, 403, { error: 'Owner account cannot be registered here.' });
+      }
+      if (!hasRemoteStore()) {
+        return sendJson(res, 503, { error: 'Sign-up is not set up on the server.' });
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9000);
+      try {
+        const r = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+          method: 'POST',
+          headers: remoteHeaders({ Accept: 'application/json' }),
+          body: JSON.stringify({ email, password, email_confirm: true, user_metadata: { name } }),
+          signal: ctrl.signal
+        });
+        const created = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          const code = String(created.error_code || created.code || '');
+          const msg = String(created.msg || created.message || created.error || '');
+          if (r.status === 422 || code === 'email_exists' || code === 'user_already_exists' || /already|registered|exists/i.test(msg)) {
+            return sendJson(res, 409, { error: 'Account already exists. Sign in instead.' });
+          }
+          return sendJson(res, 502, { error: 'Account was not created. ' + (msg || ('HTTP ' + r.status)) });
+        }
+        return sendJson(res, 200, { ok: true });
+      } catch (e) {
+        return sendJson(res, 502, { error: 'Account was not created. Try again.' });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     if (method === 'POST' && urlPath === '/api/digital/auth/register') {
       const fwdIp = forwardedClientIp(req);
       if (fwdIp && !checkRateLimit('auth:' + fwdIp, 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });

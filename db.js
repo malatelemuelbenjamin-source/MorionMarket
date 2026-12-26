@@ -661,10 +661,38 @@ window.MMDB = (function () {
 
   async function signUp(email, pass, name) {
     if (!online) return { ok: false, error: 'Supabase is not set up yet.' };
-    const { data, error } = await client.auth.signUp({
-      email, password: pass, options: { data: { name: name || email } }
-    });
-    if (error) return { ok: false, error: error.message };
+    // Email confirmation is on in the live project and the built-in mailer
+    // rate-limits sign-ups, so the account is never created. Create it already
+    // confirmed through the server (service role), then sign in for a session.
+    let createdOnServer = false;
+    try {
+      if (typeof fetch === 'function' && typeof location !== 'undefined' && location.protocol !== 'file:') {
+        const r = await fetch('/api/digital/auth/signup', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ email, password: pass, name: name || email.split('@')[0] })
+        });
+        const body = await r.json().catch(() => ({}));
+        if (r.status === 409) return { ok: false, error: body.error || 'Account already exists. Sign in instead.' };
+        if (r.ok && body && body.ok) createdOnServer = true;
+      }
+    } catch (e) { /* fall back to direct Supabase sign-up */ }
+    let data, error;
+    if (createdOnServer) {
+      const out = await client.auth.signInWithPassword({ email, password: pass });
+      data = out.data; error = out.error;
+    } else {
+      const out = await client.auth.signUp({
+        email, password: pass, options: { data: { name: name || email } }
+      });
+      data = out.data; error = out.error;
+    }
+    if (error) {
+      const m = String(error.message || '');
+      if (/rate limit/i.test(m)) return { ok: false, error: 'Sign-up is busy right now. Try again in a minute.' };
+      return { ok: false, error: m || 'Sign up failed.' };
+    }
     if (!data.session) {
       return { ok: false, error: 'Check your email for the confirm link, then sign in.' };
     }
@@ -847,10 +875,19 @@ window.MMDB = (function () {
           cat: r.cat, town: r.town, barangay: r.barangay, tagline: r.tagline,
           status: r.status, reason: r.reason || '', created_at: r.date
         }));
+        // Only the admin has a SELECT policy on store_requests. ON CONFLICT
+        // (upsert / ignoreDuplicates) needs SELECT, so a non-admin upsert fails
+        // RLS with 42501. Guests and buyers use a plain insert. A duplicate id
+        // means the row is already saved, so it is not an error.
         const rqRes = admin
           ? await client.from('store_requests').upsert(requestRows)
-          : await client.from('store_requests').upsert(requestRows, { onConflict: 'id', ignoreDuplicates: true });
-        showErr('Store request not saved', rqRes);
+          : await client.from('store_requests').insert(requestRows);
+        if (rqRes && rqRes.error) {
+          const rqCode = String(rqRes.error.code || '');
+          const rqMsg = String(rqRes.error.message || '');
+          const alreadySaved = rqCode === '23505' || /duplicate key/i.test(rqMsg);
+          if (!alreadySaved) showErr('Store request not saved', rqRes);
+        }
       }
 
       const writableRiders = admin ? s.riders : s.riders.filter(r => normEmail(r.email) === me);
