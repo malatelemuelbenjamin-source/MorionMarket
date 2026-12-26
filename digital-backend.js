@@ -369,6 +369,109 @@ async function fetchStoredObject(kind, key) {
   }
 }
 
+function isSafeUploadKey(key) {
+  const k = String(key || '');
+  return /^[a-zA-Z0-9._-]{8,140}$/.test(k) && !k.includes('..') && path.basename(k) === k;
+}
+
+function makeUploadKey(scope, ext) {
+  const conf = UPLOAD_SCOPES[scope];
+  if (!conf) return '';
+  const id = crypto.randomUUID();
+  if (conf.kind === 'media') return id + ext;
+  return (conf.keyPrefix || '') + id + (conf.keyExt || ext);
+}
+
+// Ask Supabase Storage for a short-lived signed upload URL for one exact key.
+async function createSignedUploadUrl(bucket, key) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/upload/sign/${bucket}/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ expiresIn: 600 }),
+      signal: ctrl.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.url) return null;
+    const rawUrl = String(data.url);
+    // Supabase returns a relative path like /object/upload/sign/... (storage client base is /storage/v1).
+    const uploadUrl = /^https?:\/\//i.test(rawUrl)
+      ? rawUrl
+      : `${SUPABASE_URL}/storage/v1${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+    return { uploadUrl };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Read a file the browser uploaded directly to Storage and check it exists.
+async function fetchUploadedBuffer(kind, uploadKey) {
+  const key = path.basename(String(uploadKey || ''));
+  if (!isSafeUploadKey(key)) {
+    throw Object.assign(new Error('Invalid upload reference. Upload the file again.'), { statusCode: 400 });
+  }
+  const buf = await fetchStoredObject(kind, key);
+  if (!buf || !buf.length) {
+    throw Object.assign(new Error('Uploaded file was not found. Upload it again.'), { statusCode: 400 });
+  }
+  return buf;
+}
+
+function cacheLocalFile(dir, key, buf) {
+  try {
+    ensureDirs();
+    const target = path.resolve(dir, key);
+    if (key && target.startsWith(dir + path.sep)) fs.writeFileSync(target, buf, { mode: 0o600 });
+  } catch (e) { /* cache only */ }
+}
+
+async function readUploadedMediaImage(uploadKey) {
+  const key = path.basename(String(uploadKey || ''));
+  const ext = path.extname(key).toLowerCase();
+  if (!isSafeUploadKey(key) || !['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
+    throw Object.assign(new Error('Invalid image upload.'), { statusCode: 400 });
+  }
+  const buf = await fetchUploadedBuffer('media', key);
+  if (buf.length > MAX_IMAGE_FILE_BYTES) {
+    throw Object.assign(new Error('Image exceeds the 5 MB limit.'), { statusCode: 400 });
+  }
+  const errMsg = validateSafeBuffer(buf, ext);
+  if (errMsg && ext !== '.webp') throw Object.assign(new Error(errMsg), { statusCode: 400 });
+  cacheLocalFile(MEDIA_DIR, key, buf);
+  return '/api/digital/media/' + encodeURIComponent(key);
+}
+
+async function readUploadedProductFile(uploadKey, fileName) {
+  const key = path.basename(String(uploadKey || ''));
+  const cleanName = path.basename(sanitizeStr(fileName, 160)).replace(/[^a-zA-Z0-9._ -]/g, '_');
+  const ext = path.extname(cleanName).toLowerCase();
+  if (!cleanName || !ext) throw Object.assign(new Error('File name with a valid extension is required.'), { statusCode: 400 });
+  if (BLOCKED_EXTS.has(ext) || !ALLOWED_PRODUCT_EXTS.has(ext)) {
+    throw Object.assign(new Error('File type "' + ext + '" is not permitted.'), { statusCode: 400 });
+  }
+  if (!isSafeUploadKey(key)) {
+    throw Object.assign(new Error('Invalid upload reference. Upload the file again.'), { statusCode: 400 });
+  }
+  const buf = await fetchUploadedBuffer('vault', key);
+  if (buf.length > MAX_PRODUCT_FILE_BYTES) {
+    throw Object.assign(new Error('File exceeds the 25 MB limit.'), { statusCode: 400 });
+  }
+  const errMsg = validateSafeBuffer(buf, ext);
+  if (errMsg) throw Object.assign(new Error(errMsg), { statusCode: 400 });
+  cacheLocalFile(VAULT_DIR, key, buf);
+  return {
+    storageKey: key,
+    fileName: cleanName,
+    fileFormat: ext.slice(1).toUpperCase(),
+    fileSizeBytes: buf.length,
+    sha256: crypto.createHash('sha256').update(buf).digest('hex')
+  };
+}
+
 async function flushRemoteSaves() {
   if (pendingRemoteWrites > 0) {
     try { await remoteFlushChain; } catch (e) { /* logged above */ }
@@ -422,6 +525,16 @@ const ALLOWED_IMAGE_MIMES = new Map([
   ['image/png', '.png'],
   ['image/webp', '.webp']
 ]);
+
+// Scopes for direct browser -> Supabase Storage uploads. The browser asks for
+// a signed upload URL, puts the file straight into Storage, then sends only
+// the small upload key with the post. Max sizes match the normal validators.
+const UPLOAD_SCOPES = {
+  'media-image': { kind: 'media', maxBytes: MAX_IMAGE_FILE_BYTES, exts: ['.jpg', '.jpeg', '.png', '.webp'] },
+  'digital-product-file': { kind: 'vault', maxBytes: MAX_PRODUCT_FILE_BYTES, exts: Array.from(ALLOWED_PRODUCT_EXTS), keyExt: '.dat' },
+  'service-doc': { kind: 'vault', maxBytes: 10 * 1024 * 1024, exts: ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.docx'], keyPrefix: 'srvdoc_', keyExt: '.dat' },
+  'job-cv': { kind: 'vault', maxBytes: 10 * 1024 * 1024, exts: ['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png'], keyPrefix: 'cv_' }
+};
 
 const REVIEW_CHECKLIST_ITEMS = [
   { key: 'quality', label: 'Product quality' },
@@ -1740,6 +1853,37 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       return sendJson(res, 200, { token, user: { email, name: rec.name, isAdmin: false, authMode: 'local' } });
     }
 
+    // Direct upload: the browser sends big files straight to Supabase Storage,
+    // then only the small upload key goes to the post request. This avoids the
+    // ~4.5 MB request body limit on Vercel serverless functions.
+    if (method === 'POST' && urlPath === '/api/digital/uploads/sign') {
+      const user = await resolveSessionUser(req, res);
+      if (!user) return sendJson(res, 401, { error: 'Sign in first to upload a file.' });
+      if (!checkRateLimit('upload:' + user.email, 80, 60000)) return sendJson(res, 429, { error: 'Too many uploads. Wait a moment.' });
+      if (!hasRemoteStore()) return sendJson(res, 503, { error: 'File uploads are not set up on the server.' });
+      const body = await readJsonBody(req, 16 * 1024);
+      const scope = sanitizeStr(body.scope, 40);
+      const conf = UPLOAD_SCOPES[scope];
+      if (!conf) return sendJson(res, 400, { error: 'Unknown upload type.' });
+      const rawName = path.basename(sanitizeStr(body.fileName, 160)).replace(/[^a-zA-Z0-9._ -]/g, '_');
+      const ext = path.extname(rawName).toLowerCase();
+      if (!ext || !conf.exts.includes(ext)) {
+        return sendJson(res, 400, { error: 'File type "' + (ext || '?') + '" is not allowed for this upload.' });
+      }
+      const size = Math.round(Number(body.size) || 0);
+      if (size < 1) return sendJson(res, 400, { error: 'The file is empty.' });
+      if (size > conf.maxBytes) {
+        return sendJson(res, 400, { error: 'File exceeds the ' + Math.round(conf.maxBytes / (1024 * 1024)) + ' MB limit.' });
+      }
+      const bucket = PORTAL_STORAGE_BUCKETS[conf.kind];
+      const ready = await ensureStorageBucket(bucket, conf.kind === 'media');
+      if (!ready) return sendJson(res, 503, { error: 'File storage is not ready. Try again.' });
+      const key = makeUploadKey(scope, ext);
+      const signed = await createSignedUploadUrl(bucket, key);
+      if (!signed) return sendJson(res, 502, { error: 'Could not prepare the upload. Try again.' });
+      return sendJson(res, 200, { key, bucket, uploadUrl: signed.uploadUrl, apikey: SUPABASE_ANON_KEY });
+    }
+
     if (method === 'POST' && urlPath === '/api/digital/auth/logout') {
       clearSessionCookie(req, res);
       return sendJson(res, 200, { ok: true });
@@ -2216,15 +2360,21 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       }
 
       let profileImage = sanitizeStr(body.profileImageUrl || '', 300);
-      if (body.profileImageData) {
+      if (body.profileImageUploadKey) {
+        profileImage = await readUploadedMediaImage(body.profileImageUploadKey);
+      } else if (body.profileImageData) {
         profileImage = storeMediaImage(body.profileImageName || 'avatar.jpg', body.profileImageData);
       }
       let bannerImage = sanitizeStr(body.bannerImageUrl || '', 300);
-      if (body.bannerImageData) {
+      if (body.bannerImageUploadKey) {
+        bannerImage = await readUploadedMediaImage(body.bannerImageUploadKey);
+      } else if (body.bannerImageData) {
         bannerImage = storeMediaImage(body.bannerImageName || 'banner.jpg', body.bannerImageData);
       }
       let verificationDocUrl = sanitizeStr(body.verificationDocUrl || '', 300);
-      if (body.verificationDocData) {
+      if (body.verificationDocUploadKey) {
+        verificationDocUrl = await readUploadedMediaImage(body.verificationDocUploadKey);
+      } else if (body.verificationDocData) {
         verificationDocUrl = storeMediaImage(body.verificationDocName || 'id.jpg', body.verificationDocData);
       }
 
@@ -2302,10 +2452,14 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       if (body.storeName) seller.storeName = sanitizeStr(body.storeName, 120);
       if (body.contactNumber) seller.contactNumber = sanitizeStr(body.contactNumber, 40);
       if (body.storeDescription != null) seller.storeDescription = sanitizeStr(body.storeDescription, 800);
-      if (body.profileImageData) {
+      if (body.profileImageUploadKey) {
+        seller.profileImage = await readUploadedMediaImage(body.profileImageUploadKey);
+      } else if (body.profileImageData) {
         seller.profileImage = storeMediaImage(body.profileImageName || 'avatar.jpg', body.profileImageData);
       }
-      if (body.bannerImageData) {
+      if (body.bannerImageUploadKey) {
+        seller.bannerImage = await readUploadedMediaImage(body.bannerImageUploadKey);
+      } else if (body.bannerImageData) {
         seller.bannerImage = storeMediaImage(body.bannerImageName || 'banner.jpg', body.bannerImageData);
       }
       seller.updatedAt = nowIso();
@@ -2407,17 +2561,22 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const cat = db.categories.find(c => c.id === categoryId && (c.active || user.isAdmin));
       if (!cat) return sendJson(res, 400, { error: 'Select a valid active product category.' });
 
-      if (!body.thumbnailData) return sendJson(res, 400, { error: 'Product thumbnail image is required.' });
-      if (!body.fileData || !body.fileName) return sendJson(res, 400, { error: 'Downloadable product file is required.' });
+      if (!body.thumbnailData && !body.thumbnailUploadKey) return sendJson(res, 400, { error: 'Product thumbnail image is required.' });
+      if ((!body.fileData && !body.fileUploadKey) || !body.fileName) return sendJson(res, 400, { error: 'Downloadable product file is required.' });
 
-      const thumbnail = storeMediaImage(body.thumbnailName || 'thumb.jpg', body.thumbnailData);
+      const thumbnail = body.thumbnailUploadKey
+        ? await readUploadedMediaImage(body.thumbnailUploadKey)
+        : storeMediaImage(body.thumbnailName || 'thumb.jpg', body.thumbnailData);
       const previewImages = [];
       if (Array.isArray(body.previewImages)) {
         for (const img of body.previewImages.slice(0, MAX_PREVIEW_IMAGES)) {
-          if (img && img.data) previewImages.push(storeMediaImage(img.name || 'preview.jpg', img.data));
+          if (img && img.uploadKey) previewImages.push(await readUploadedMediaImage(img.uploadKey));
+          else if (img && img.data) previewImages.push(storeMediaImage(img.name || 'preview.jpg', img.data));
         }
       }
-      const vaultFile = storeVaultFile(body.fileName, body.fileData);
+      const vaultFile = body.fileUploadKey
+        ? await readUploadedProductFile(body.fileUploadKey, body.fileName)
+        : storeVaultFile(body.fileName, body.fileData);
 
       const acct = ensureCreditAccount(seller);
       if (submitNow && !user.isAdmin && acct.available < 1) {
@@ -2516,20 +2675,25 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       if (body.instructions) product.instructions = sanitizeStr(body.instructions, 2000);
       if (body.license) product.license = sanitizeStr(body.license, 120);
       if (user.isAdmin && body.featured !== undefined) product.featured = !!body.featured;
-      if (body.thumbnailData) {
+      if (body.thumbnailUploadKey) {
+        product.thumbnail = await readUploadedMediaImage(body.thumbnailUploadKey);
+      } else if (body.thumbnailData) {
         product.thumbnail = storeMediaImage(body.thumbnailName || 'thumb.jpg', body.thumbnailData);
       }
       if (Array.isArray(body.previewImages)) {
         const nextPreviews = [];
         for (const img of body.previewImages.slice(0, MAX_PREVIEW_IMAGES)) {
           if (typeof img === 'string' && img.startsWith('/api/digital/media/')) nextPreviews.push(img);
+          else if (img && img.uploadKey) nextPreviews.push(await readUploadedMediaImage(img.uploadKey));
           else if (img && img.data) nextPreviews.push(storeMediaImage(img.name || 'preview.jpg', img.data));
         }
         product.previewImages = nextPreviews;
       }
-      if (body.fileData && body.fileName) {
+      if ((body.fileUploadKey || body.fileData) && body.fileName) {
         const oldKey = product.storageKey;
-        const vaultFile = storeVaultFile(body.fileName, body.fileData);
+        const vaultFile = body.fileUploadKey
+          ? await readUploadedProductFile(body.fileUploadKey, body.fileName)
+          : storeVaultFile(body.fileName, body.fileData);
         product.storageKey = vaultFile.storageKey;
         product.fileName = vaultFile.fileName;
         product.fileFormat = vaultFile.fileFormat;
@@ -2983,6 +3147,9 @@ const shared = {
   queueStorageUpload,
   queueStorageDelete,
   fetchStoredObject,
+  fetchUploadedBuffer,
+  readUploadedMediaImage,
+  isSafeUploadKey,
   deleteVaultFile,
   addSharedNotification,
   adminHasCredential,

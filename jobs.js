@@ -339,7 +339,13 @@ window.MMJobs = (function () {
       try {
         const remoteUrl = await MMDB.uploadPhoto(file, 'jobs');
         if (remoteUrl && /^https?:\/\//i.test(remoteUrl)) return remoteUrl;
-      } catch (e) { /* fall back to local API media store */ }
+      } catch (e) { /* fall back to signed Storage upload / local API media store */ }
+    }
+    if (window.MMUpload && /^image\/(jpeg|png|webp)$/i.test(file.type)) {
+      try {
+        const key = await window.MMUpload.upload(file, 'media-image');
+        if (key) return '/api/digital/media/' + encodeURIComponent(key);
+      } catch (e) { /* fall back to legacy base64 upload */ }
     }
     const dataUrl = await readFileAsDataUrl(file);
     const out = await api('/upload-image', {
@@ -1115,7 +1121,9 @@ window.MMJobs = (function () {
           if (fileInput && fileInput.files && fileInput.files[0]) {
             const f = fileInput.files[0];
             if (f.size > 10 * 1024 * 1024) throw new Error('Resume/CV exceeds 10 MB.');
-            cvFile = { name: f.name, data: await readFileAsDataUrl(f) };
+            btn.textContent = 'Uploading resume...';
+            cvFile = { name: f.name, mime: f.type || '', uploadKey: await window.MMUpload.upload(f, 'job-cv') };
+            btn.textContent = 'Submitting...';
           }
           const out = await api('/listings/' + encodeURIComponent(job.id) + '/apply', {
             method: 'POST',
@@ -2065,7 +2073,7 @@ window.MMJobs = (function () {
         const cf = root.querySelector('#jsCv')?.files?.[0];
         if (cf) {
           if (cf.size > 10 * 1024 * 1024) throw new Error('Resume/CV exceeds 10 MB.');
-          cvFile = { name: cf.name, data: await readFileAsDataUrl(cf) };
+          cvFile = { name: cf.name, mime: cf.type || '', uploadKey: await window.MMUpload.upload(cf, 'job-cv') };
         }
         const payload = {
           fullName: root.querySelector('#jsName').value.trim(),

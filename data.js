@@ -547,3 +547,58 @@ const ORDER_STATUS_LABEL = {
   out_for_delivery: 'Out for delivery', delivered: 'Delivered', completed: 'Completed',
   cancelled: 'Cancelled', refund_processing: 'Refund processing', refunded: 'Refunded'
 };
+
+// Direct upload to Supabase Storage for large files (5-25 MB).
+// The server only signs the upload; the browser sends the file straight to
+// Storage, then the post request carries just the small upload key. This keeps
+// post requests under Vercel's ~4.5 MB request body limit.
+window.MMUpload = (function () {
+  async function authHeaders() {
+    const h = { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'MorionMarket' };
+    try {
+      if (window.MMDB && MMDB.client && MMDB.client.auth && MMDB.client.auth.getSession) {
+        const { data } = await MMDB.client.auth.getSession();
+        const tok = data && data.session && data.session.access_token;
+        if (tok) h.Authorization = 'Bearer ' + tok;
+      }
+    } catch (e) { /* ignore */ }
+    if (!h.Authorization) {
+      try {
+        const t = (typeof MMDigital !== 'undefined' && MMDigital && typeof MMDigital.getToken === 'function') ? MMDigital.getToken() : '';
+        if (t) h.Authorization = 'Bearer ' + t;
+      } catch (e) { /* ignore */ }
+    }
+    return h;
+  }
+  async function upload(file, scope, onProgress) {
+    if (!file) throw new Error('No file selected.');
+    if (typeof onProgress === 'function') onProgress(0);
+    const signRes = await fetch('/api/digital/uploads/sign', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: await authHeaders(),
+      body: JSON.stringify({ scope, fileName: file.name || 'file', size: file.size || 0, contentType: file.type || '' })
+    });
+    const info = await signRes.json().catch(() => ({}));
+    if (!signRes.ok || !info.uploadUrl || !info.key) {
+      throw new Error(info.error || 'Could not start the upload. Sign in again and retry.');
+    }
+    const apikey = info.apikey || '';
+    const put = await fetch(info.uploadUrl, {
+      method: 'PUT',
+      headers: Object.assign(
+        { 'Content-Type': file.type || 'application/octet-stream', 'x-upsert': 'false' },
+        apikey ? { apikey, Authorization: 'Bearer ' + apikey } : {}
+      ),
+      body: file
+    });
+    if (!put.ok) {
+      let msg = 'The file could not be uploaded. Check your connection and try again.';
+      try { const e = await put.json(); msg = (e && (e.message || e.error)) || msg; } catch (e) { /* ignore */ }
+      throw new Error(msg);
+    }
+    if (typeof onProgress === 'function') onProgress(100);
+    return info.key;
+  }
+  return { upload };
+})();

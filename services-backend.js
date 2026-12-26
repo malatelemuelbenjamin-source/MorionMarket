@@ -31,6 +31,8 @@ const {
   storeMediaImage,
   queueStorageUpload,
   fetchStoredObject,
+  fetchUploadedBuffer,
+  readUploadedMediaImage,
   addSharedNotification,
   adminHasCredential,
   hasRemoteStore,
@@ -325,10 +327,9 @@ function validateWebpMagic(buf) {
     buf.slice(8, 12).toString('ascii') === 'WEBP';
 }
 
-function storePrivateServiceDoc(fileName, dataPayload, ownerEmail, label) {
+function validateServiceDocInput(fileName, mime, buf) {
   const cleanName = path.basename(sanitizeStr(fileName, 160)).replace(/[^a-zA-Z0-9._ -]/g, '_');
-  const { mime, buf } = decodeBase64Payload(dataPayload);
-  if (!buf.length) throw Object.assign(new Error('Uploaded supporting document is empty.'), { statusCode: 400 });
+  if (!buf || !buf.length) throw Object.assign(new Error('Uploaded supporting document is empty.'), { statusCode: 400 });
   if (buf.length > MAX_DOC_BYTES) {
     throw Object.assign(new Error('Supporting document exceeds the 10 MB limit.'), { statusCode: 400 });
   }
@@ -349,23 +350,25 @@ function storePrivateServiceDoc(fileName, dataPayload, ownerEmail, label) {
   if (ext === '.webp' && !validateWebpMagic(buf)) {
     throw Object.assign(new Error('Invalid WEBP file signature.'), { statusCode: 400 });
   }
+  return { cleanName, ext, contentType: contentType || ALLOWED_DOC_EXT_CT[ext] };
+}
 
+function persistPrivateServiceDoc(cleanName, ext, contentType, buf, ownerEmail, label, existingKey) {
   ensureDirs();
-  const storageKey = 'srvdoc_' + crypto.randomUUID() + '.dat';
+  const storageKey = existingKey || ('srvdoc_' + crypto.randomUUID() + '.dat');
   const target = path.resolve(VAULT_DIR, storageKey);
   if (!target.startsWith(VAULT_DIR + path.sep)) {
     throw Object.assign(new Error('Invalid storage path.'), { statusCode: 400 });
   }
   fs.writeFileSync(target, buf, { mode: 0o600 });
   queueStorageUpload('vault', storageKey, buf);
-
   const doc = {
     id: makeId('sdoc'),
     ownerEmail: normEmail(ownerEmail),
     label: sanitizeStr(label || 'Supporting Document', 100),
     fileName: cleanName || ('document' + ext),
     ext,
-    contentType: contentType || ALLOWED_DOC_EXT_CT[ext],
+    contentType,
     sizeBytes: buf.length,
     sha256: crypto.createHash('sha256').update(buf).digest('hex'),
     storageKey,
@@ -382,7 +385,21 @@ function storePrivateServiceDoc(fileName, dataPayload, ownerEmail, label) {
   };
 }
 
-function storeServiceImageOrUrl(item) {
+function storePrivateServiceDoc(fileName, dataPayload, ownerEmail, label) {
+  const { mime, buf } = decodeBase64Payload(dataPayload);
+  const v = validateServiceDocInput(fileName, mime, buf);
+  return persistPrivateServiceDoc(v.cleanName, v.ext, v.contentType, buf, ownerEmail, label);
+}
+
+// Direct upload path: the browser already put the file in Storage; validate it again server-side.
+async function storePrivateServiceDocUpload(uploadKey, fileName, mime, ownerEmail, label) {
+  const key = path.basename(sanitizeStr(uploadKey, 140));
+  const buf = await fetchUploadedBuffer('vault', key);
+  const v = validateServiceDocInput(fileName, mime, buf);
+  return persistPrivateServiceDoc(v.cleanName, v.ext, v.contentType, buf, ownerEmail, label, key);
+}
+
+async function storeServiceImageOrUrl(item) {
   if (!item) return '';
   if (typeof item === 'string') {
     const existing = safeExternalUrl(item);
@@ -393,6 +410,7 @@ function storeServiceImageOrUrl(item) {
     return '';
   }
   if (typeof item === 'object') {
+    if (item.uploadKey) return readUploadedMediaImage(item.uploadKey);
     if (item.dataUrl || item.data) {
       return storeMediaImage(item.fileName || 'service.png', item.dataUrl || item.data);
     }
@@ -1368,7 +1386,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       }
 
       let logoUrl = existing ? existing.logoUrl : '';
-      if (body.logoUpload && (body.logoUpload.dataUrl || body.logoUpload.data)) {
+      if (body.logoUpload && body.logoUpload.uploadKey) {
+        logoUrl = await readUploadedMediaImage(body.logoUpload.uploadKey);
+      } else if (body.logoUpload && (body.logoUpload.dataUrl || body.logoUpload.data)) {
         logoUrl = storeMediaImage(body.logoUpload.fileName || 'logo.png', body.logoUpload.dataUrl || body.logoUpload.data);
       }
 
@@ -1376,7 +1396,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const savedDocs = existing && Array.isArray(existing.supportingDocs) ? existing.supportingDocs.slice() : [];
       for (const d of uploadedDocs) {
         if (savedDocs.length >= MAX_SUPPORTING_DOCS) break;
-        if (d && (d.dataUrl || d.data) && d.fileName) {
+        if (d && d.uploadKey && d.fileName) {
+          savedDocs.push(await storePrivateServiceDocUpload(d.uploadKey, d.fileName, d.mime || '', user.email, d.label || 'Verification Document'));
+        } else if (d && (d.dataUrl || d.data) && d.fileName) {
           savedDocs.push(storePrivateServiceDoc(d.fileName, d.dataUrl || d.data, user.email, d.label || 'Verification Document'));
         }
       }
@@ -1505,10 +1527,14 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       if (body.yearsExperience !== undefined) {
         provider.yearsExperience = Math.max(0, Math.min(80, Math.round(Number(body.yearsExperience) || 0)));
       }
-      if (body.logoUpload && (body.logoUpload.dataUrl || body.logoUpload.data)) {
+      if (body.logoUpload && body.logoUpload.uploadKey) {
+        provider.logoUrl = await readUploadedMediaImage(body.logoUpload.uploadKey);
+      } else if (body.logoUpload && (body.logoUpload.dataUrl || body.logoUpload.data)) {
         provider.logoUrl = storeMediaImage(body.logoUpload.fileName || 'logo.png', body.logoUpload.dataUrl || body.logoUpload.data);
       }
-      if (body.bannerUpload && (body.bannerUpload.dataUrl || body.bannerUpload.data)) {
+      if (body.bannerUpload && body.bannerUpload.uploadKey) {
+        provider.bannerUrl = await readUploadedMediaImage(body.bannerUpload.uploadKey);
+      } else if (body.bannerUpload && (body.bannerUpload.dataUrl || body.bannerUpload.data)) {
         provider.bannerUrl = storeMediaImage(body.bannerUpload.fileName || 'banner.png', body.bannerUpload.dataUrl || body.bannerUpload.data);
       }
       provider.updatedAt = nowIso();
@@ -1616,7 +1642,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const rawImages = Array.isArray(body.images) ? body.images.slice(0, MAX_SERVICE_IMAGES) : [];
       const images = [];
       for (const img of rawImages) {
-        const stored = storeServiceImageOrUrl(img);
+        const stored = await storeServiceImageOrUrl(img);
         if (stored) images.push(stored);
       }
 
@@ -1624,7 +1650,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const portfolio = [];
       for (const p of rawPort) {
         if (!p || typeof p !== 'object') continue;
-        const url = storeServiceImageOrUrl(p.image || p.url || p.dataUrl);
+        const url = p.imageUploadKey
+          ? await readUploadedMediaImage(p.imageUploadKey)
+          : await storeServiceImageOrUrl(p.image || p.url || p.dataUrl);
         const link = safeExternalUrl(p.link);
         if (!url && !link) continue;
         portfolio.push({
@@ -1832,7 +1860,7 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       if (Array.isArray(body.images)) {
         const imgs = [];
         for (const img of body.images.slice(0, MAX_SERVICE_IMAGES)) {
-          const stored = storeServiceImageOrUrl(img);
+          const stored = await storeServiceImageOrUrl(img);
           if (stored) imgs.push(stored);
         }
         srv.images = imgs;
@@ -1841,7 +1869,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
         const ports = [];
         for (const p of body.portfolio.slice(0, MAX_PORTFOLIO_PER_SERVICE)) {
           if (!p || typeof p !== 'object') continue;
-          const url = storeServiceImageOrUrl(p.image || p.url || p.dataUrl);
+          const url = p.imageUploadKey
+            ? await readUploadedMediaImage(p.imageUploadKey)
+            : await storeServiceImageOrUrl(p.image || p.url || p.dataUrl);
           const link = safeExternalUrl(p.link);
           if (!url && !link) continue;
           ports.push({
@@ -1940,7 +1970,9 @@ async function handleServicesApi(req, res, urlPath, urlObj) {
       const description = sanitizeStr(body.description, 400);
       const location = sanitizeStr(body.location, 80);
       const completedDate = sanitizeStr(body.completedDate, 30);
-      const imageUrl = storeServiceImageOrUrl(body.image || body.dataUrl);
+      const imageUrl = body.imageUploadKey
+        ? await readUploadedMediaImage(body.imageUploadKey)
+        : await storeServiceImageOrUrl(body.image || body.dataUrl);
       if (!title || !imageUrl) {
         return sendJson(res, 400, { error: 'Project title and photo are required.' });
       }

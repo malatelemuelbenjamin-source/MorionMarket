@@ -328,6 +328,30 @@ const MMServices = (function () {
     });
   }
 
+  // Large files go straight to Supabase Storage (see window.MMUpload in data.js).
+  // Pending items keep the File plus a data URL preview for the chips only.
+  async function uploadPendingImage(item, scope) {
+    if (!item) return item;
+    if (item.file) return { fileName: item.fileName || item.file.name, uploadKey: await window.MMUpload.upload(item.file, scope || 'media-image') };
+    if (item.uploadKey) return { fileName: item.fileName, uploadKey: item.uploadKey };
+    if (item.url) return item.url;
+    if (item.dataUrl) return { fileName: item.fileName, dataUrl: item.dataUrl };
+    return item;
+  }
+  async function uploadPendingDoc(item) {
+    if (!item) return item;
+    if (item.file) {
+      return {
+        fileName: item.fileName || item.file.name,
+        mime: item.mime || item.file.type || '',
+        label: item.label || 'Supporting Document',
+        uploadKey: await window.MMUpload.upload(item.file, 'service-doc')
+      };
+    }
+    if (item.uploadKey) return item;
+    return { fileName: item.fileName, label: item.label, dataUrl: item.dataUrl };
+  }
+
   function revokeBlobs() {
     while (activeBlobUrls.length) {
       try { URL.revokeObjectURL(activeBlobUrls.pop()); } catch (e) { /* ignore */ }
@@ -1854,7 +1878,7 @@ const MMServices = (function () {
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Logo exceeds 5 MB limit.', 'bad'); e.target.value = ''; return; }
       try {
-        pendingAppLogo = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+        pendingAppLogo = { fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f };
         const hint = document.getElementById('svAppLogoHint');
         if (hint) hint.textContent = 'Selected: ' + f.name;
       } catch (err) {
@@ -1867,7 +1891,7 @@ const MMServices = (function () {
         if (pendingAppDocs.length >= 6) { toast('Up to 6 supporting documents allowed.', 'bad'); break; }
         if (f.size > 10 * 1024 * 1024) { toast(`${f.name} exceeds 10 MB.`, 'bad'); continue; }
         try {
-          pendingAppDocs.push({ fileName: f.name, label: 'Supporting Document', dataUrl: await readFileAsDataUrl(f) });
+          pendingAppDocs.push({ fileName: f.name, label: 'Supporting Document', dataUrl: await readFileAsDataUrl(f), file: f });
         } catch (err) {
           toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
         }
@@ -1884,6 +1908,9 @@ const MMServices = (function () {
       btn.disabled = true;
       btn.textContent = 'Submitting securely…';
       try {
+        const logoPayload = pendingAppLogo ? await uploadPendingImage(pendingAppLogo, 'media-image') : null;
+        const docsPayload = [];
+        for (const d of pendingAppDocs) docsPayload.push(await uploadPendingDoc(d));
         await api('/api/services/provider/apply', {
           method: 'POST',
           body: {
@@ -1900,8 +1927,8 @@ const MMServices = (function () {
             coverageAreas: cov,
             mobileService: document.getElementById('svAppMobile').checked,
             credentials: document.getElementById('svAppCreds').value,
-            logoUpload: pendingAppLogo,
-            supportingDocs: pendingAppDocs
+            logoUpload: logoPayload,
+            supportingDocs: docsPayload
           }
         });
         toast('Application submitted for free admin verification!', 'ok');
@@ -2237,7 +2264,7 @@ const MMServices = (function () {
         if (pendingSrvImages.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
         if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
         try {
-          pendingSrvImages.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+          pendingSrvImages.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f });
         } catch (err) {
           toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
         }
@@ -2275,11 +2302,12 @@ const MMServices = (function () {
         credentials: document.getElementById('svFCreds').value,
         coverageAreas: cov,
         mobileService: document.getElementById('svFMob').checked,
-        images: pendingSrvImages
+        images: []
       };
       const featEl = document.getElementById('svFFeatured');
       if (featEl) payload.featured = !!featEl.checked;
       try {
+        for (const img of pendingSrvImages) payload.images.push(await uploadPendingImage(img, 'media-image'));
         let res;
         if (existing) {
           payload.action = submitForReview ? 'submit' : 'save';
@@ -2458,7 +2486,7 @@ const MMServices = (function () {
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
       try {
-        pendingPhoto = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+        pendingPhoto = { fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f };
       } catch (err) {
         toast(err.message || 'Could not read image.', 'bad');
         e.target.value = '';
@@ -2468,16 +2496,15 @@ const MMServices = (function () {
       e.preventDefault();
       if (!pendingPhoto) { toast('Please select a photo.', 'bad'); return; }
       try {
-        await api('/api/services/provider/portfolio', {
-          method: 'POST',
-          body: {
-            title: document.getElementById('svPtTitle').value.trim(),
-            location: document.getElementById('svPtLoc').value.trim(),
-            completedDate: document.getElementById('svPtDate').value.trim(),
-            description: document.getElementById('svPtDesc').value.trim(),
-            image: pendingPhoto
-          }
-        });
+        const body = {
+          title: document.getElementById('svPtTitle').value.trim(),
+          location: document.getElementById('svPtLoc').value.trim(),
+          completedDate: document.getElementById('svPtDate').value.trim(),
+          description: document.getElementById('svPtDesc').value.trim()
+        };
+        if (pendingPhoto.file) body.imageUploadKey = await window.MMUpload.upload(pendingPhoto.file, 'media-image');
+        else body.image = pendingPhoto;
+        await api('/api/services/provider/portfolio', { method: 'POST', body });
         toast('Portfolio project added!', 'ok');
         mountProviderDashboard('portfolio', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
@@ -2670,7 +2697,7 @@ const MMServices = (function () {
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Logo image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
       try {
-        logoUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+        logoUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f };
       } catch (err) {
         toast(err.message || 'Could not read logo image.', 'bad');
         e.target.value = '';
@@ -2681,7 +2708,7 @@ const MMServices = (function () {
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) { toast('Banner image exceeds 5 MB.', 'bad'); e.target.value = ''; return; }
       try {
-        bannerUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f) };
+        bannerUp = { fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f };
       } catch (err) {
         toast(err.message || 'Could not read banner image.', 'bad');
         e.target.value = '';
@@ -2690,25 +2717,23 @@ const MMServices = (function () {
     document.getElementById('svProfEditForm').addEventListener('submit', async e => {
       e.preventDefault();
       try {
-        await api('/api/services/provider/profile', {
-          method: 'PATCH',
-          body: {
-            fullName: document.getElementById('svPEFull').value.trim(),
-            businessName: document.getElementById('svPEBiz').value.trim(),
-            contactNumber: document.getElementById('svPEPhone').value.trim(),
-            yearsExperience: Number(document.getElementById('svPEExp').value) || 0,
-            description: document.getElementById('svPEDesc').value.trim(),
-            province: document.getElementById('svPEProv').value.trim(),
-            municipality: document.getElementById('svPEMuni').value.trim(),
-            barangay: document.getElementById('svPEBrgy').value.trim(),
-            addressDetail: document.getElementById('svPEAddr').value.trim(),
-            coverageAreas: Array.from(body.querySelectorAll('input[name="svPECov"]:checked')).map(c => c.value),
-            mobileService: document.getElementById('svPEMob').checked,
-            credentials: document.getElementById('svPECreds').value,
-            logoUpload: logoUp,
-            bannerUpload: bannerUp
-          }
-        });
+        const payload = {
+          fullName: document.getElementById('svPEFull').value.trim(),
+          businessName: document.getElementById('svPEBiz').value.trim(),
+          contactNumber: document.getElementById('svPEPhone').value.trim(),
+          yearsExperience: Number(document.getElementById('svPEExp').value) || 0,
+          description: document.getElementById('svPEDesc').value.trim(),
+          province: document.getElementById('svPEProv').value.trim(),
+          municipality: document.getElementById('svPEMuni').value.trim(),
+          barangay: document.getElementById('svPEBrgy').value.trim(),
+          addressDetail: document.getElementById('svPEAddr').value.trim(),
+          coverageAreas: Array.from(body.querySelectorAll('input[name="svPECov"]:checked')).map(c => c.value),
+          mobileService: document.getElementById('svPEMob').checked,
+          credentials: document.getElementById('svPECreds').value
+        };
+        if (logoUp) payload.logoUpload = await uploadPendingImage(logoUp, 'media-image');
+        if (bannerUp) payload.bannerUpload = await uploadPendingImage(bannerUp, 'media-image');
+        await api('/api/services/provider/profile', { method: 'PATCH', body: payload });
         toast('Business profile saved!', 'ok');
         mountProviderDashboard('profile', routeRenderSeq);
       } catch (err) { toast(err.message, 'bad'); }
@@ -3030,7 +3055,7 @@ const MMServices = (function () {
           if (aqImgs.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
           if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
           try {
-            aqImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+            aqImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f });
           } catch (err) {
             toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
           }
@@ -3043,6 +3068,8 @@ const MMServices = (function () {
         const btn = document.getElementById('svAqSubmit');
         if (btn) { btn.disabled = true; btn.textContent = 'Publishing…'; }
         try {
+          const aqImgPayload = [];
+          for (const img of aqImgs) aqImgPayload.push(await uploadPendingImage(img, 'media-image'));
           await api('/api/services/provider/services', {
             method: 'POST',
             body: {
@@ -3054,7 +3081,7 @@ const MMServices = (function () {
               description: document.getElementById('svAqDesc').value.trim(),
               contactInfo: document.getElementById('svAqContact').value.trim(),
               schedule: document.getElementById('svAqSched').value.trim(),
-              images: aqImgs,
+              images: aqImgPayload,
               featured: !!document.getElementById('svAqFeatured').checked,
               mobileService: true,
               submitForReview: true
@@ -3169,7 +3196,7 @@ const MMServices = (function () {
         if (editImgs.length >= 8) { toast('Maximum 8 service images allowed.', 'bad'); break; }
         if (f.size > 5 * 1024 * 1024) { toast(`${f.name} exceeds 5 MB.`, 'bad'); continue; }
         try {
-          editImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f) });
+          editImgs.push({ fileName: f.name, dataUrl: await readFileAsDataUrl(f), file: f });
         } catch (err) {
           toast(err && err.message ? err.message : `Could not read ${f.name}.`, 'bad');
         }
@@ -3186,6 +3213,8 @@ const MMServices = (function () {
       let cov = Array.from(document.querySelectorAll('input[name="svECov"]:checked')).map(c => c.value);
       if (!cov.length) cov = s.coverageAreas && s.coverageAreas.length ? s.coverageAreas : ['Boac'];
       try {
+        const editImgPayload = [];
+        for (const img of editImgs) editImgPayload.push(await uploadPendingImage(img, 'media-image'));
         await api('/api/services/provider/services/' + encodeURIComponent(s.id), {
           method: 'PATCH',
           body: {
@@ -3203,7 +3232,7 @@ const MMServices = (function () {
             credentials: document.getElementById('svECreds').value,
             mobileService: document.getElementById('svEMob').checked,
             featured: document.getElementById('svEFeatured').checked,
-            images: editImgs
+            images: editImgPayload
           }
         });
         closeModal();

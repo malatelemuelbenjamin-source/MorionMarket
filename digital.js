@@ -2059,11 +2059,11 @@ const MMDigital = (function () {
           verificationInfo: String(fd.get('verificationInfo'))
         };
         const av = $('#dpSellerAvatar')?.files?.[0];
-        if (av) { body.profileImageName = av.name; body.profileImageData = await readFileAsDataUrl(av); }
+        if (av) { body.profileImageName = av.name; body.profileImageUploadKey = await window.MMUpload.upload(av, 'media-image'); }
         const bn = $('#dpSellerBanner')?.files?.[0];
-        if (bn) { body.bannerImageName = bn.name; body.bannerImageData = await readFileAsDataUrl(bn); }
+        if (bn) { body.bannerImageName = bn.name; body.bannerImageUploadKey = await window.MMUpload.upload(bn, 'media-image'); }
         const vd = $('#dpSellerVerDoc')?.files?.[0];
-        if (vd) { body.verificationDocName = vd.name; body.verificationDocData = await readFileAsDataUrl(vd); }
+        if (vd) { body.verificationDocName = vd.name; body.verificationDocUploadKey = await window.MMUpload.upload(vd, 'media-image'); }
         await api('/api/digital/seller/apply', { method: 'POST', body });
         toast('Seller application submitted! Admin will review it shortly.', 'ok');
         mountSellerDashboard();
@@ -2415,7 +2415,7 @@ const MMDigital = (function () {
         const out = [];
         for (const it of items.slice(0, 8)) {
           if (it.existingUrl) out.push(it.existingUrl);
-          else if (it.file) out.push({ name: it.file.name, data: await readFileAsDataUrl(it.file) });
+          else if (it.file) out.push({ name: it.file.name, uploadKey: await window.MMUpload.upload(it.file, 'media-image') });
         }
         return out;
       };
@@ -2495,10 +2495,10 @@ const MMDigital = (function () {
               instructions: String(fd.get('instructions') || ''),
               featured: !!fd.get('featured'),
               thumbnailName: thumbFile.name,
-              thumbnailData: await readFileAsDataUrl(thumbFile),
+              thumbnailUploadKey: await window.MMUpload.upload(thumbFile, 'media-image'),
               previewImages,
               fileName: mainFile.name,
-              fileData: await readFileAsDataUrl(mainFile),
+              fileUploadKey: await window.MMUpload.upload(mainFile, 'digital-product-file'),
               submitForReview: submitMode === 'submit'
             }
           });
@@ -2545,9 +2545,9 @@ const MMDigital = (function () {
           storeDescription: String(fd.get('storeDescription'))
         };
         const img = $('#dpProfileImg')?.files?.[0];
-        if (img) { payload.profileImageName = img.name; payload.profileImageData = await readFileAsDataUrl(img); }
+        if (img) { payload.profileImageName = img.name; payload.profileImageUploadKey = await window.MMUpload.upload(img, 'media-image'); }
         const bnr = $('#dpProfileBanner')?.files?.[0];
-        if (bnr) { payload.bannerImageName = bnr.name; payload.bannerImageData = await readFileAsDataUrl(bnr); }
+        if (bnr) { payload.bannerImageName = bnr.name; payload.bannerImageUploadKey = await window.MMUpload.upload(bnr, 'media-image'); }
         await api('/api/digital/seller/profile', { method: 'PATCH', body: payload });
         toast('Store profile updated.', 'ok');
         mountSellerDashboard('profile');
@@ -2655,7 +2655,7 @@ const MMDigital = (function () {
         const nextPreviews = [];
         for (const it of editItems.slice(0, 8)) {
           if (it.existingUrl) nextPreviews.push(it.existingUrl);
-          else if (it.file) nextPreviews.push({ name: it.file.name, data: await readFileAsDataUrl(it.file) });
+          else if (it.file) nextPreviews.push({ name: it.file.name, uploadKey: await window.MMUpload.upload(it.file, 'media-image') });
         }
         const body = {
           name: String(fd.get('name')),
@@ -2667,9 +2667,9 @@ const MMDigital = (function () {
           previewImages: nextPreviews
         };
         const tf = $('#dpEditThumb')?.files?.[0];
-        if (tf) { body.thumbnailName = tf.name; body.thumbnailData = await readFileAsDataUrl(tf); }
+        if (tf) { body.thumbnailName = tf.name; body.thumbnailUploadKey = await window.MMUpload.upload(tf, 'media-image'); }
         const ff = $('#dpEditFile')?.files?.[0];
-        if (ff) { body.fileName = ff.name; body.fileData = await readFileAsDataUrl(ff); }
+        if (ff) { body.fileName = ff.name; body.fileUploadKey = await window.MMUpload.upload(ff, 'digital-product-file'); }
         await api('/api/digital/seller/products/' + encodeURIComponent(p.id), { method: 'PATCH', body });
         closeModal();
         toast('Product updated.', 'ok');
@@ -3095,9 +3095,9 @@ const MMDigital = (function () {
               instructions: String(fd.get('instructions') || ''),
               featured: !!fd.get('featured'),
               thumbnailName: tf.name,
-              thumbnailData: await readFileAsDataUrl(tf),
+              thumbnailUploadKey: await window.MMUpload.upload(tf, 'media-image'),
               fileName: ff.name,
-              fileData: await readFileAsDataUrl(ff),
+              fileUploadKey: await window.MMUpload.upload(ff, 'digital-product-file'),
               submitForReview: true
             }
           });
@@ -3292,7 +3292,7 @@ const MMDigital = (function () {
         const nextPreviews = [];
         for (const it of editItems.slice(0, 8)) {
           if (it.existingUrl) nextPreviews.push(it.existingUrl);
-          else if (it.file) nextPreviews.push({ name: it.file.name, data: await readFileAsDataUrl(it.file) });
+          else if (it.file) nextPreviews.push({ name: it.file.name, uploadKey: await window.MMUpload.upload(it.file, 'media-image') });
         }
         const body = {
           name: String(fd.get('name')),
@@ -3305,9 +3305,9 @@ const MMDigital = (function () {
           previewImages: nextPreviews
         };
         const tf = $('#dpAdmEditThumb')?.files?.[0];
-        if (tf) { body.thumbnailName = tf.name; body.thumbnailData = await readFileAsDataUrl(tf); }
+        if (tf) { body.thumbnailName = tf.name; body.thumbnailUploadKey = await window.MMUpload.upload(tf, 'media-image'); }
         const ff = $('#dpAdmEditFile')?.files?.[0];
-        if (ff) { body.fileName = ff.name; body.fileData = await readFileAsDataUrl(ff); }
+        if (ff) { body.fileName = ff.name; body.fileUploadKey = await window.MMUpload.upload(ff, 'digital-product-file'); }
         await api('/api/digital/seller/products/' + encodeURIComponent(p.id), { method: 'PATCH', body });
         closeModal();
         toast('Digital product updated.', 'ok');

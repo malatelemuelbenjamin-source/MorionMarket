@@ -33,6 +33,8 @@ const {
   storeMediaImage,
   queueStorageUpload,
   fetchStoredObject,
+  fetchUploadedBuffer,
+  readUploadedMediaImage,
   addSharedNotification,
   adminHasCredential,
   hasRemoteStore,
@@ -575,16 +577,15 @@ function releaseFeeOnReject(target, adminEmail) {
   }
 }
 
-function storePrivateCv(ownerEmail, fileName, dataPayload) {
-  const { mime, buf } = decodeBase64Payload(dataPayload);
-  if (!buf.length) throw Object.assign(new Error('Uploaded resume/CV file is empty.'), { statusCode: 400 });
+function validateCvInput(fileName, mime, buf) {
+  if (!buf || !buf.length) throw Object.assign(new Error('Uploaded resume/CV file is empty.'), { statusCode: 400 });
   if (buf.length > MAX_CV_BYTES) throw Object.assign(new Error('Resume/CV exceeds the 10 MB limit.'), { statusCode: 400 });
   const rawBase = path.basename(sanitizeStr(fileName || 'resume.pdf', 120)).replace(/[^\w.\-() ]+/g, '_');
   const rawExt = path.extname(rawBase).toLowerCase();
   if (rawExt && BLOCKED_EXTS.has(rawExt)) {
     throw Object.assign(new Error('That file type is blocked for security.'), { statusCode: 400 });
   }
-  let info = ALLOWED_CV_MIMES.get(mime);
+  let info = ALLOWED_CV_MIMES.get(String(mime || '').toLowerCase());
   if (!info && rawExt && ALLOWED_CV_EXT_CT[rawExt]) {
     info = { ext: rawExt, contentType: ALLOWED_CV_EXT_CT[rawExt] };
   }
@@ -595,8 +596,12 @@ function storePrivateCv(ownerEmail, fileName, dataPayload) {
   if (errMsg && !['.doc', '.docx'].includes(info.ext)) {
     throw Object.assign(new Error(errMsg), { statusCode: 400 });
   }
+  return { rawBase, info };
+}
+
+function persistPrivateCv(ownerEmail, rawBase, info, buf, existingKey) {
   ensureDirs();
-  const storageKey = 'cv_' + crypto.randomUUID() + info.ext;
+  const storageKey = existingKey || ('cv_' + crypto.randomUUID() + info.ext);
   const target = path.resolve(VAULT_DIR, storageKey);
   if (!target.startsWith(VAULT_DIR + path.sep)) {
     throw Object.assign(new Error('Invalid CV storage path.'), { statusCode: 400 });
@@ -616,13 +621,30 @@ function storePrivateCv(ownerEmail, fileName, dataPayload) {
   return doc;
 }
 
-function resolveUploadedImage(val, label) {
+function storePrivateCv(ownerEmail, fileName, dataPayload) {
+  const { mime, buf } = decodeBase64Payload(dataPayload);
+  const v = validateCvInput(fileName, mime, buf);
+  return persistPrivateCv(ownerEmail, v.rawBase, v.info, buf);
+}
+
+// Direct upload path: the browser already placed the CV in Storage; validate again here.
+async function storePrivateCvUpload(ownerEmail, fileName, mime, uploadKey) {
+  const key = path.basename(String(uploadKey || ''));
+  const buf = await fetchUploadedBuffer('vault', key);
+  const v = validateCvInput(fileName, mime, buf);
+  return persistPrivateCv(ownerEmail, v.rawBase, v.info, buf, key);
+}
+
+async function resolveUploadedImage(val, label) {
   if (!val) return '';
   if (typeof val === 'string') {
     const clean = safeMediaOrHttpsUrl(val);
     if (clean) return clean;
     if (val.startsWith('data:image/')) return storeMediaImage((label || 'image') + '.jpg', val);
     return '';
+  }
+  if (typeof val === 'object' && val.uploadKey) {
+    return readUploadedMediaImage(val.uploadKey);
   }
   if (typeof val === 'object' && val.data) {
     return storeMediaImage(val.name || ((label || 'image') + '.jpg'), val.data);
@@ -1348,7 +1370,11 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
 
       let cvDocId = '';
       let cvFileName = '';
-      if (body.cvFile && body.cvFile.data) {
+      if (body.cvFile && body.cvFile.uploadKey) {
+        const doc = await storePrivateCvUpload(user.email, body.cvFile.name, body.cvFile.mime || '', body.cvFile.uploadKey);
+        cvDocId = doc.id;
+        cvFileName = doc.fileName;
+      } else if (body.cvFile && body.cvFile.data) {
         const doc = storePrivateCv(user.email, body.cvFile.name, body.cvFile.data);
         cvDocId = doc.id;
         cvFileName = doc.fileName;
@@ -1470,10 +1496,14 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       const fullName = sanitizeStr(body.fullName, 120);
       if (fullName.length < 2) return sendJson(res, 400, { error: 'Full name is required.' });
       let sk = getSeekerByEmail(user.email);
-      const photoUrl = body.photo !== undefined ? resolveUploadedImage(body.photo, 'avatar') : (sk ? sk.photoUrl : '');
+      const photoUrl = body.photo !== undefined ? await resolveUploadedImage(body.photo, 'avatar') : (sk ? sk.photoUrl : '');
       let cvDocId = sk ? sk.cvDocId : '';
       let cvFileName = sk ? sk.cvFileName : '';
-      if (body.cvFile && body.cvFile.data) {
+      if (body.cvFile && body.cvFile.uploadKey) {
+        const doc = await storePrivateCvUpload(user.email, body.cvFile.name, body.cvFile.mime || '', body.cvFile.uploadKey);
+        cvDocId = doc.id;
+        cvFileName = doc.fileName;
+      } else if (body.cvFile && body.cvFile.data) {
         const doc = storePrivateCv(user.email, body.cvFile.name, body.cvFile.data);
         cvDocId = doc.id;
         cvFileName = doc.fileName;
@@ -1627,7 +1657,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       }
       let emp = getEmployerByEmail(user.email);
       const isNew = !emp;
-      const logoUrl = body.logo !== undefined ? resolveUploadedImage(body.logo, 'logo') : (emp ? emp.logoUrl : '');
+      const logoUrl = body.logo !== undefined ? await resolveUploadedImage(body.logo, 'logo') : (emp ? emp.logoUrl : '');
       const allowedTypes = ['business', 'local_employer', 'organization', 'government', 'individual'];
       const accountType = allowedTypes.includes(body.accountType) ? body.accountType : 'business';
       const next = {
@@ -1719,7 +1749,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       if (body.id) {
         job = jdb.jobs.find(j => j.id === body.id && normEmail(j.ownerEmail) === user.email);
         if (!job) return sendJson(res, 404, { error: 'Job listing not found.' });
-        const nextImg = body.image !== undefined ? resolveUploadedImage(body.image, 'job') : job.imageUrl;
+        const nextImg = body.image !== undefined ? await resolveUploadedImage(body.image, 'job') : job.imageUrl;
         Object.assign(job, fields, { imageUrl: nextImg, updatedAt: nowIso() });
         if (directPublish && body.featured !== undefined) job.featured = !!body.featured;
         if (directPublish && body.urgent !== undefined) job.urgent = !!body.urgent;
@@ -1741,7 +1771,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           addJobHistory(job.id, user.email, 'edited', 'Updated job listing details (no extra listing charge).');
         }
       } else {
-        const imageUrl = body.image ? resolveUploadedImage(body.image, 'job') : (emp.logoUrl || '');
+        const imageUrl = body.image ? await resolveUploadedImage(body.image, 'job') : (emp.logoUrl || '');
         const now = nowIso();
         job = {
           id: makeId('job'),
@@ -1938,7 +1968,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       let images = [];
       if (Array.isArray(body.images)) {
         for (const item of body.images.slice(0, MAX_AD_IMAGES)) {
-          const u = resolveUploadedImage(item, 'ad');
+          const u = await resolveUploadedImage(item, 'ad');
           if (u) images.push(u);
         }
       }
@@ -2132,7 +2162,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           const cleaned = validateJobPayload(merged, false, true, job.ownerEmail || ADMIN_EMAIL);
           delete cleaned.submissionKey;
           Object.assign(job, cleaned);
-          if (body.image !== undefined) job.imageUrl = body.image ? resolveUploadedImage(body.image, 'job') : '';
+          if (body.image !== undefined) job.imageUrl = body.image ? await resolveUploadedImage(body.image, 'job') : '';
           if (body.featured !== undefined) job.featured = !!body.featured;
           if (body.urgent !== undefined) job.urgent = !!body.urgent;
           addJobHistory(job.id, user.email, 'edited_by_admin', 'Listing details edited by administrator.');
@@ -2194,7 +2224,7 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
           if (Array.isArray(body.images)) {
             const imgs = [];
             for (const item of body.images.slice(0, 6)) {
-              const u = resolveUploadedImage(item, 'ad');
+              const u = await resolveUploadedImage(item, 'ad');
               if (u) imgs.push(u);
             }
             ad.images = imgs;
