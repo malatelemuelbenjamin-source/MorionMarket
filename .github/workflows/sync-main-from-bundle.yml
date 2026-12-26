@@ -1,0 +1,15 @@
+name: sync-main-from-bundle
+on:
+  push:
+    branches: [freebuff-sync]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch "$GITHUB_WORKSPACE/sync.bundle" HEAD:refs/heads/sync-tmp
+      - run: git push origin refs/heads/sync-tmp:refs/heads/main
