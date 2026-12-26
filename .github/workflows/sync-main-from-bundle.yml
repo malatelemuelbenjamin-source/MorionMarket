@@ -11,5 +11,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - run: cat "$GITHUB_WORKSPACE"/sync.bundle.part* | base64 -d > "$GITHUB_WORKSPACE/sync.bundle"
+      - run: git bundle verify "$GITHUB_WORKSPACE/sync.bundle"
       - run: git fetch "$GITHUB_WORKSPACE/sync.bundle" HEAD:refs/heads/sync-tmp
       - run: git push origin refs/heads/sync-tmp:refs/heads/main
