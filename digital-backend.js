@@ -273,6 +273,102 @@ function queueRemoteSyncServiceCategories(categories, deletedId) {
   });
 }
 
+/* ---------- persistent file storage (Supabase Storage) ---------- */
+// Uploaded images and documents live in Supabase Storage so they survive a
+// server restart or redeploy. The local disk copy is only a fast cache.
+const PORTAL_STORAGE_BUCKETS = { media: 'portal-media', vault: 'portal-vault' };
+const bucketReady = { 'portal-media': false, 'portal-vault': false };
+
+async function ensureStorageBucket(bucket, isPublic) {
+  if (bucketReady[bucket]) return true;
+  try {
+    const head = await fetch(`${SUPABASE_URL}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+      headers: remoteHeaders()
+    });
+    if (head.ok) { bucketReady[bucket] = true; return true; }
+    const created = await fetch(`${SUPABASE_URL}/storage/v1/bucket`, {
+      method: 'POST',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ id: bucket, name: bucket, public: !!isPublic })
+    });
+    if (created.ok || created.status === 409) { bucketReady[bucket] = true; return true; }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+function queueStorageUpload(kind, key, buf) {
+  if (!hasRemoteStore() || !key || !buf || !buf.length) return;
+  const bucket = PORTAL_STORAGE_BUCKETS[kind];
+  const isPublic = kind === 'media';
+  if (!bucket) return;
+  const seq = ++remoteWriteSeq;
+  pendingRemoteWrites += 1;
+  remoteFlushChain = remoteFlushChain.then(async () => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      await ensureStorageBucket(bucket, isPublic);
+      const target = `${SUPABASE_URL}/storage/v1/object/${bucket}/${encodeURIComponent(key)}`;
+      const headers = remoteHeaders({ 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' });
+      let res = await fetch(target, { method: 'POST', headers, body: buf, signal: ctrl.signal });
+      if (res.status === 404) {
+        bucketReady[bucket] = false;
+        await ensureStorageBucket(bucket, isPublic);
+        res = await fetch(target, { method: 'POST', headers, body: buf, signal: ctrl.signal });
+      }
+      if (!res.ok) {
+        markRemoteWriteFailed(seq);
+        console.warn('[MorionMarket] Storage upload failed:', bucket, res.status);
+      }
+    } catch (err) {
+      markRemoteWriteFailed(seq);
+      console.warn('[MorionMarket] Storage upload error:', err && err.message);
+    } finally {
+      clearTimeout(timer);
+      pendingRemoteWrites = Math.max(0, pendingRemoteWrites - 1);
+    }
+  });
+}
+
+function queueStorageDelete(kind, key) {
+  if (!hasRemoteStore() || !key) return;
+  const bucket = PORTAL_STORAGE_BUCKETS[kind];
+  if (!bucket) return;
+  pendingRemoteWrites += 1;
+  remoteFlushChain = remoteFlushChain.then(async () => {
+    try {
+      await ensureStorageBucket(bucket, kind === 'media');
+      await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${encodeURIComponent(key)}`, {
+        method: 'DELETE',
+        headers: remoteHeaders()
+      });
+    } catch (e) { /* best effort */ }
+    finally { pendingRemoteWrites = Math.max(0, pendingRemoteWrites - 1); }
+  });
+}
+
+async function fetchStoredObject(kind, key) {
+  if (!hasRemoteStore() || !key) return null;
+  const bucket = PORTAL_STORAGE_BUCKETS[kind];
+  if (!bucket) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${bucket}/${encodeURIComponent(key)}`, {
+      headers: remoteHeaders(),
+      signal: ctrl.signal
+    });
+    if (!res.ok) return null;
+    return Buffer.from(await res.arrayBuffer());
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function flushRemoteSaves() {
   if (pendingRemoteWrites > 0) {
     try { await remoteFlushChain; } catch (e) { /* logged above */ }
@@ -851,6 +947,7 @@ function storeVaultFile(fileName, dataPayload) {
     throw Object.assign(new Error('Invalid storage path.'), { statusCode: 400 });
   }
   fs.writeFileSync(target, buf, { mode: 0o600 });
+  queueStorageUpload('vault', storageKey, buf);
   const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
   return {
     storageKey,
@@ -884,6 +981,7 @@ function storeMediaImage(fileName, dataPayload) {
     throw Object.assign(new Error('Invalid media path.'), { statusCode: 400 });
   }
   fs.writeFileSync(target, buf, { mode: 0o600 });
+  queueStorageUpload('media', mediaId, buf);
   return '/api/digital/media/' + encodeURIComponent(mediaId);
 }
 
@@ -894,6 +992,7 @@ function deleteVaultFile(storageKey) {
   if (target.startsWith(VAULT_DIR + path.sep) && fs.existsSync(target)) {
     try { fs.unlinkSync(target); } catch (e) { /* ignore */ }
   }
+  queueStorageDelete('vault', safeKey);
 }
 
 /* ---------- audit, notifications & credit ledger ---------- */
@@ -1308,11 +1407,21 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     const rawId = safeDecode(urlPath.slice('/api/digital/media/'.length));
     const safeId = path.basename(rawId);
     const target = path.resolve(MEDIA_DIR, safeId);
-    if (!safeId || safeId === '.' || safeId === '..' || !target.startsWith(MEDIA_DIR + path.sep) || !fs.existsSync(target) || !fs.statSync(target).isFile()) {
-      return sendJson(res, 404, { error: 'Image not found.' });
-    }
     const ext = path.extname(safeId).toLowerCase();
     const ctype = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const localOk = !!(safeId && safeId !== '.' && safeId !== '..' && target.startsWith(MEDIA_DIR + path.sep) && fs.existsSync(target) && fs.statSync(target).isFile());
+    if (!localOk) {
+      // The local disk cache is gone after a restart. Read the saved copy from Storage.
+      const stored = await fetchStoredObject('media', safeId);
+      if (!stored) return sendJson(res, 404, { error: 'Image not found.' });
+      res.writeHead(200, {
+        'Content-Type': ctype,
+        'Content-Length': stored.length,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=86400'
+      });
+      return res.end(stored);
+    }
     res.writeHead(200, {
       'Content-Type': ctype,
       'X-Content-Type-Options': 'nosniff',
@@ -1360,7 +1469,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
     const safeKey = path.basename(product.storageKey);
     const target = path.resolve(VAULT_DIR, safeKey);
-    if (!target.startsWith(VAULT_DIR + path.sep) || !fs.existsSync(target)) {
+    const localOk = target.startsWith(VAULT_DIR + path.sep) && fs.existsSync(target);
+    const fileData = localOk ? fs.readFileSync(target) : await fetchStoredObject('vault', safeKey);
+    if (!fileData) {
       return sendJson(res, 404, { error: 'Stored file could not be located.' });
     }
 
@@ -1388,9 +1499,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       'Content-Disposition': `attachment; filename="${safeFileName}"`,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store, private',
-      'Content-Length': fs.statSync(target).size
+      'Content-Length': fileData.length
     });
-    fs.createReadStream(target).pipe(res);
+    res.end(fileData);
     return;
   }
 
@@ -2836,6 +2947,9 @@ const shared = {
   decodeBase64Payload,
   validateSafeBuffer,
   storeMediaImage,
+  queueStorageUpload,
+  queueStorageDelete,
+  fetchStoredObject,
   deleteVaultFile,
   addSharedNotification,
   adminHasCredential,

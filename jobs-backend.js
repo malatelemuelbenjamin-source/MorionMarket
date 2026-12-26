@@ -31,6 +31,8 @@ const {
   decodeBase64Payload,
   validateSafeBuffer,
   storeMediaImage,
+  queueStorageUpload,
+  fetchStoredObject,
   addSharedNotification,
   adminHasCredential,
   hasRemoteStore,
@@ -600,6 +602,7 @@ function storePrivateCv(ownerEmail, fileName, dataPayload) {
     throw Object.assign(new Error('Invalid CV storage path.'), { statusCode: 400 });
   }
   fs.writeFileSync(target, buf, { mode: 0o600 });
+  queueStorageUpload('vault', storageKey, buf);
   const doc = {
     id: makeId('jcv'),
     ownerEmail: normEmail(ownerEmail),
@@ -1055,14 +1058,15 @@ async function handleJobsApi(req, res, urlPath, urlObj) {
       }
       const safeKey = path.basename(doc.storageKey || '');
       const target = path.resolve(VAULT_DIR, safeKey);
-      if (!safeKey || !target.startsWith(VAULT_DIR + path.sep) || !fs.existsSync(target)) {
+      const localOk = !!(safeKey && target.startsWith(VAULT_DIR + path.sep) && fs.existsSync(target));
+      const data = localOk ? fs.readFileSync(target) : await fetchStoredObject('vault', safeKey);
+      if (!data) {
         return sendJson(res, 404, { error: 'Stored resume file is unavailable.' });
       }
       const isInline = doc.contentType.startsWith('image/') || doc.contentType === 'application/pdf';
       const downloadMode = urlObj.searchParams.get('download') === '1';
       const disposition = (!downloadMode && isInline) ? 'inline' : 'attachment';
       const safeName = path.basename(doc.fileName || 'resume.pdf').replace(/["\r\n]/g, '_');
-      const data = fs.readFileSync(target);
       res.writeHead(200, {
         'Content-Type': doc.contentType || 'application/octet-stream',
         'Content-Length': data.length,
