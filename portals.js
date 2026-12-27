@@ -72,8 +72,29 @@ function viewSeller() {
         </div>
       </div></section>`;
     }
+    // The admin may have just approved this store. Pull fresh data (throttled)
+    // so an open tab opens the dashboard without a manual page reload.
+    const lastTry = Number(window.__mmSellerRefreshAt || 0);
+    if (window.MMDB && MMDB.online && typeof MMDB.refresh === 'function' && Date.now() - lastTry > 8000) {
+      window.__mmSellerRefreshAt = Date.now();
+      MMDB.refresh({ force: true }).then(ok => {
+        if (ok && myStore() && routeInfo().path.split('/')[0].toLowerCase() === 'seller') render();
+      }).catch(() => {});
+    }
+    const myReqs = state.requests.filter(r => normEmail(r.email) === normEmail(u.email));
+    if (myReqs.some(r => r.status === 'approved')) {
+      return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
+        <p style="font-size:46px;margin:0">🏪</p>
+        <h2>Your store is approved</h2>
+        <p style="color:var(--muted)">Your request is approved. Your store dashboard is loading. If this message stays, check again.</p>
+        <div class="split-actions" style="justify-content:center">
+          <button class="btn" type="button" id="sellerCheckAgain">Check again</button>
+          <a class="btn line" href="#/account">Go to my account</a>
+        </div>
+      </div></section>`;
+    }
     if (role !== 'seller') {
-      return portalDenied('Seller portal', 'This portal is for approved store owners. Send a store request first.');
+      return portalDenied('Seller portal', 'This portal is for approved store owners. Sign in with the same email you used in your store request. If the admin just approved your store, open this page again.');
     }
     return `<section class="block wrap"><div class="panel" style="text-align:center;max-width:560px;margin:0 auto">
       <p style="font-size:46px;margin:0">🏪</p>
@@ -609,6 +630,15 @@ function deliverUpdatePromo() {
 }
 
 function portalMounted() {
+  const checkAgain = $('#sellerCheckAgain');
+  if (checkAgain) {
+    checkAgain.addEventListener('click', async () => {
+      if (window.MMDB && MMDB.online && typeof MMDB.refresh === 'function') {
+        try { await MMDB.refresh({ force: true }); } catch (e) { /* ignore */ }
+      }
+      render();
+    });
+  }
   const sakay = $('#sakayBook');
   if (sakay) {
     sakayUpdateFare();

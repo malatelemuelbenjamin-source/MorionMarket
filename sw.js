@@ -1,5 +1,5 @@
 // MorionMarket Service Worker — network-first shell updates with offline fallback, without touching live API or APK downloads.
-const CACHE_NAME = 'mm-shell-v25';
+const CACHE_NAME = 'mm-shell-v26';
 
 const SHELL_URLS = [
   '/',
@@ -40,8 +40,8 @@ const SHELL_URLS = [
   '/services.js?v=13',
   '/jobs.js?v=11',
   '/jobs-admin.js?v=11',
-  '/app.js?v=38',
-  '/portals.js?v=20',
+  '/app.js?v=39',
+  '/portals.js?v=21',
   '/admin.js?v=32',
   '/phone.js?v=1',
   '/motion.js?v=5',

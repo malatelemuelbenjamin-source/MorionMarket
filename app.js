@@ -862,6 +862,7 @@ function viewAccount() {
       <div><h2 style="margin:0">${esc(u.name || 'Buyer')}</h2>
         <p style="margin:0;color:var(--muted)">${esc(u.email)} · ${esc(roleOf(u))}</p></div>
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
+        ${(typeof myStore === 'function' && myStore()) ? '<a class="btn sm" href="#/seller">My store dashboard</a>' : ''}
         ${isAdmin() ? '<a class="btn sm" href="#/admin">Admin dashboard</a>' : ''}
         <a class="btn line sm" href="#/promotions">Promotions</a>
         <button class="btn line sm" data-signout>Sign out</button>
@@ -931,8 +932,8 @@ function viewAccount() {
       <div class="rowlist">
         ${myReq.length ? myReq.map(r => `<div class="mini">
           <span class="thumb">${catOf(r.cat).ico}</span>
-          <div><b>${esc(r.store)}</b><small>${esc(r.town)} · sent ${esc(r.date)}</small></div>
-          <div class="spacer">${badge(r.status)}</div>
+          <div><b>${esc(r.store)}</b><small>${esc(r.town)} · sent ${esc(r.date)}${r.status === 'approved' ? ' · approved — open your store dashboard' : ''}</small></div>
+          <div class="spacer">${badge(r.status)}${r.status === 'approved' ? ' <a class="btn sm" href="#/seller">Open store</a>' : ''}</div>
         </div>`).join('') : '<p style="color:var(--muted)">No request yet.</p>'}
       </div>
       <button class="btn sm sun" data-sell="1" style="margin-top:12px">New store request</button>
