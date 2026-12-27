@@ -100,7 +100,7 @@ window.MM_CONFIG = {
 Buyers create their own account on the site. After a buyer signs up:
 
 - Buyer sign-up creates the account already confirmed (email confirmation is bypassed on purpose, because the Supabase built-in mailer rate-limits sign-ups). No verification email is sent and no MFA step is required. The new buyer appears in the admin **People** tab within the live refresh cycle.
-- **Seller:** they send a store request. Approve it in the admin dashboard. The store is created with their email as owner, so they get the seller portal and can edit the store.
+- **Seller:** they send a store request from the Sell form. It appears in the admin **Requests** tab. Approve it in the admin dashboard. The store is created with the email from the request as owner. The owner then clicks **Sign in**, enters that email and a password, and Supabase sends a confirmation email. After opening the link in that email, the owner signs in again and the store dashboard opens by itself.
 - **Rider / Sakay driver:** they apply from the rider or Sakay page. Approve the application in the admin **Requests** tab.
 
 ### Photos

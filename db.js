@@ -803,6 +803,72 @@ window.MMDB = (function () {
     }
   }
 
+  /* ---------- store owner sign-in: account with confirmation email ---------- */
+  function emailRedirectUrl() {
+    try { if (typeof location !== 'undefined' && location.origin) return location.origin + '/'; } catch (e) { /* ignore */ }
+    return undefined;
+  }
+
+  // An approved store owner with no account yet: create the Supabase account
+  // through the normal sign-up so Supabase sends the confirmation email. The
+  // account stays inactive until the owner opens the link in that email.
+  async function signUpForOwner(email, pass, name) {
+    if (!online || !client) return { ok: false, error: 'Supabase is not set up yet.' };
+    const em = normEmail(email);
+    const opts = { data: { name: name || em.split('@')[0] } };
+    const redirect = emailRedirectUrl();
+    if (redirect) opts.emailRedirectTo = redirect;
+    let data, error;
+    try {
+      const out = await client.auth.signUp({ email: em, password: pass, options: opts });
+      data = out.data; error = out.error;
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'Could not create the account.' };
+    }
+    if (error) {
+      const m = String(error.message || '');
+      if (/rate limit|too many/i.test(m)) return { ok: false, error: 'Too many emails sent. Wait a few minutes and try again.' };
+      if (/already|registered|exists/i.test(m)) return { ok: false, exists: true, error: 'This email already has an account. Check the password, or use Forgot password.' };
+      if (/password/i.test(m) && /(least|characters|weak|length)/i.test(m)) return { ok: false, error: 'Use a password of 6 or more characters.' };
+      return { ok: false, error: m || 'Could not create the account.' };
+    }
+    // Supabase hides existing accounts: an existing email comes back with an
+    // empty identities list and no session.
+    const identities = data && data.user && Array.isArray(data.user.identities) ? data.user.identities : null;
+    if (!data || !data.session) {
+      if (identities && identities.length === 0) {
+        return { ok: false, exists: true, error: 'This email already has an account. Check the password, or use Forgot password.' };
+      }
+      return { ok: true, needsConfirm: true };
+    }
+    // Email confirmation is off on this project: the user is signed in already.
+    const emr = normEmail((data.user && data.user.email) || em);
+    state.session = { email: emr, role: 'buyer' };
+    saveLocal();
+    try { await refresh(); } catch (e) { /* ignore */ }
+    return { ok: true, needsConfirm: false };
+  }
+
+  async function resendConfirmation(email) {
+    if (!online || !client) return { ok: false, error: 'Confirmation email needs the live database.' };
+    const em = normEmail(email);
+    if (!em) return { ok: false, error: 'Enter your email first.' };
+    try {
+      const opts = {};
+      const redirect = emailRedirectUrl();
+      if (redirect) opts.emailRedirectTo = redirect;
+      const { error } = await client.auth.resend({ type: 'signup', email: em, options: opts });
+      if (error) {
+        const m = String(error.message || '');
+        if (/rate limit|too many/i.test(m)) return { ok: false, error: 'Too many emails sent. Wait a few minutes and try again.' };
+        return { ok: false, error: m || 'Could not resend the confirmation email.' };
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'Could not resend the confirmation email.' };
+    }
+  }
+
   /* ---------- write back ---------- */
   function queuePush() {
     if (!online) return;
@@ -1307,7 +1373,7 @@ window.MMDB = (function () {
 
   return {
     hasKeys, init, refresh, refreshLive, signIn, signUp, signOut, adoptSession, queuePush, flushPush,
-    requestPasswordReset, updatePassword,
+    requestPasswordReset, updatePassword, signUpForOwner, resendConfirmation,
     get online() { return online; },
     get client() { return client; },
     // A shop photo goes to Storage. The database keeps only the public URL.

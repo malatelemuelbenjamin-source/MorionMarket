@@ -1140,7 +1140,40 @@ function openAuth(tab, noteOrCb) {
 
     // Live mode: Supabase handles regular buyer/seller/provider/employer accounts.
     if (window.MMDB && MMDB.online) {
-      const out = mode === 'up' ? await MMDB.signUp(email, pass, name) : await MMDB.signIn(email, pass);
+      let out;
+      if (mode === 'up') {
+        out = await MMDB.signUp(email, pass, name);
+      } else {
+        out = await MMDB.signIn(email, pass);
+        if (!out.ok) {
+          const errText = String(out.error || '');
+          // The email belongs to an approved store (or an approved store request).
+          const ownsApprovedStore = state.stores.some(s => normEmail(s.ownerEmail) === email)
+            || state.requests.some(r => r.status === 'approved' && normEmail(r.email) === email);
+          if (/not confirmed/i.test(errText)) {
+            openEmailConfirmModal(email, 'confirm');
+            return;
+          }
+          if (ownsApprovedStore && /invalid login credentials|invalid credentials/i.test(errText) && typeof MMDB.signUpForOwner === 'function') {
+            // First sign-in after approval: create the account so Supabase sends
+            // the confirmation email. The password becomes the store password.
+            const btn = form.querySelector('[type=submit]');
+            if (btn) { btn.disabled = true; btn.textContent = 'Sending confirmation…'; }
+            const made = await MMDB.signUpForOwner(email, pass, name);
+            if (btn) { btn.disabled = false; btn.textContent = 'Sign in'; }
+            if (made && made.ok) {
+              if (made.needsConfirm) { openEmailConfirmModal(email, 'sent'); return; }
+              out = { ok: true };
+            } else {
+              toast((made && made.error) || 'Could not create the account.', 'bad');
+              return;
+            }
+          } else {
+            toast(out.error || 'Sign in failed.', 'bad');
+            return;
+          }
+        }
+      }
       if (!out.ok) {
         toast(out.error || 'Sign in failed.', 'bad');
         return;
@@ -1160,6 +1193,7 @@ function openAuth(tab, noteOrCb) {
       renderHeader();
       toast(`Welcome, ${String(me.name || 'friend').split(' ')[0]}!`, 'ok');
       if (onSuccess) onSuccess();
+      else if (roleOf(me) === 'seller' && !stayInPortal) go('#/seller');
       else render();
       return;
     }
@@ -1208,6 +1242,30 @@ function openAuth(tab, noteOrCb) {
 }
 
 /* ---------- forgot password / set new password ---------- */
+function openEmailConfirmModal(email, kind) {
+  const sent = kind === 'sent';
+  openModal(`
+    <div class="modal-body">
+      <h3>${sent ? 'Check your email to confirm' : 'Confirm your email first'}</h3>
+      <p class="sub">${sent
+        ? `We sent a confirmation link to <b>${esc(email)}</b>. Open the link in that email to confirm your store account. Check the Spam folder too.`
+        : `<b>${esc(email)}</b> has an account, but the email is not confirmed yet. Open the confirmation link we sent, or send a new one.`}</p>
+      <p class="formnote">After you confirm, sign in again with the same email and password. Your store dashboard opens by itself.</p>
+      <div class="modal-actions">
+        <button class="btn line" type="button" id="emConfBack">Back to sign in</button>
+        <button class="btn" type="button" id="emConfSend">${sent ? 'Resend email' : 'Send confirmation email'}</button>
+      </div>
+    </div>`);
+  $('#emConfBack')?.addEventListener('click', () => openAuth('in'));
+  $('#emConfSend')?.addEventListener('click', async () => {
+    const btn = $('#emConfSend');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const res = await MMDB.resendConfirmation(email);
+    if (btn) { btn.disabled = false; btn.textContent = sent ? 'Resend email' : 'Send confirmation email'; }
+    toast(res && res.ok ? 'Confirmation email sent. Check your inbox.' : ((res && res.error) || 'Could not send the email.'), res && res.ok ? 'ok' : 'bad');
+  });
+}
+
 function openPasswordReset(mode, prefill) {
   const setNew = mode === 'set';
   const live = !!(window.MMDB && MMDB.online);
@@ -1367,7 +1425,7 @@ function openSell() {
     state.requests.push(req);
     save();
     closeModal();
-    toast('Request sent. The admin will review it.', 'ok');
+    toast('Request sent to the admin. After approval, sign in with this email to open your store.', 'ok');
     if (location.hash === '#/account') render();
   });
 }
