@@ -864,6 +864,7 @@ function viewAccount() {
       <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap">
         ${(typeof myStore === 'function' && myStore()) ? '<a class="btn sm" href="#/seller">My store dashboard</a>' : ''}
         ${isAdmin() ? '<a class="btn sm" href="#/admin">Admin dashboard</a>' : ''}
+        <button class="btn line sm" type="button" data-changepass="1">Change password</button>
         <a class="btn line sm" href="#/promotions">Promotions</a>
         <button class="btn line sm" data-signout>Sign out</button>
       </div>
@@ -1049,7 +1050,7 @@ function openAuth(tab, noteOrCb) {
       <form id="authForm" data-mode="${t}">
         <label class="field" data-only="up"><span>Your name</span><input name="name" placeholder="Juan Dela Cruz"></label>
         <label class="field"><span>Email</span><input name="email" type="email" placeholder="you@email.com" required></label>
-        <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 4 characters" required></label>
+        <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 6 characters" required></label>
         <p class="formnote" data-only="in" style="margin:0 0 4px"><button type="button" id="forgotPassBtn" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer">Forgot password?</button></p>
         <p class="formnote">${window.MMDB && MMDB.online
           ? 'Your account is protected by Supabase Auth.'
@@ -1077,7 +1078,7 @@ function openAuth(tab, noteOrCb) {
     const pass = String(fd.get('pass') || '');
     const name = String(fd.get('name') || '').trim();
     const mode = form.dataset.mode;
-    if (!email || pass.length < 4) { toast('Use a valid email and a password of 4 or more characters.', 'bad'); return; }
+    if (!email || pass.length < 6) { toast('Use a valid email and a password of 6 or more characters.', 'bad'); return; }
 
     const curHead = routeInfo().path.split('/')[0].toLowerCase();
     const stayInPortal = !!curHead && !['account', 'admin'].includes(curHead);
@@ -1524,6 +1525,11 @@ document.addEventListener('click', e => {
   if (t.closest('#dpNotifBtn')) {
     e.preventDefault();
     if (typeof MMDigital === 'object') MMDigital.openNotificationsModal();
+    return;
+  }
+  if (t.closest('[data-changepass]')) {
+    e.preventDefault();
+    openPasswordReset('set');
     return;
   }
   if (t.closest('#footSell') || t.closest('#navSell')) { openSell(); return; }

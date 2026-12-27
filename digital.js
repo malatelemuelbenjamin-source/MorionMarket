@@ -486,7 +486,7 @@ const MMDigital = (function () {
         <h2 style="margin-top:0">${esc(title)}</h2>
         <p style="color:var(--muted)">Recognized administrator: <b>${esc(u.email)}</b>. Enter your admin password once to unlock Digital Portal controls.</p>
         <form id="dpAdminQuickUnlock">
-          <label class="field"><span>Admin Password</span><input id="dpAdminQuickPass" type="password" minlength="4" required placeholder="Enter admin password" autocomplete="current-password"></label>
+          <label class="field"><span>Admin Password</span><input id="dpAdminQuickPass" type="password" minlength="6" required placeholder="Enter admin password" autocomplete="current-password"></label>
           <div class="split-actions">
             <button class="btn" type="submit" id="dpAdminQuickBtn">Unlock Portal</button>
           </div>
@@ -3456,10 +3456,16 @@ const MMDigital = (function () {
     return renderAdminShell();
   }
 
+  // Admin tool: set a temporary password for an account (store owner recovery fallback).
+  async function adminSetTempPassword(email) {
+    return api('/api/digital/admin/temp-password', { method: 'POST', body: { email } });
+  }
+
   return {
     getToken: () => sessionToken,
     getUser: () => sessionUser,
     isOwnerEmail,
+    adminSetTempPassword,
     syncSession,
     onAuthSuccess,
     onSignOut,

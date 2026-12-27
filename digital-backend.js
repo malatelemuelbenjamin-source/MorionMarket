@@ -1448,6 +1448,96 @@ function adminHasCredential() {
   return !!(process.env.ADMIN_PASSCODE || (db.adminCredential && db.adminCredential.hash));
 }
 
+/* ---------- temporary password (admin recovery fallback) ---------- */
+function makeTempPassword() {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = letters + digits;
+  const chars = [
+    letters[crypto.randomInt(letters.length)], letters[crypto.randomInt(letters.length)],
+    digits[crypto.randomInt(digits.length)], digits[crypto.randomInt(digits.length)]
+  ];
+  while (chars.length < 10) chars.push(all[crypto.randomInt(all.length)]);
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const t = chars[i]; chars[i] = chars[j]; chars[j] = t;
+  }
+  return chars.join('');
+}
+
+async function findSupabaseUserByEmail(email) {
+  if (!hasRemoteStore()) return null;
+  const target = normEmail(email);
+  if (!target) return null;
+  for (let page = 1; page <= 20; page++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users?page=${page}&per_page=200`, {
+        headers: remoteHeaders({ Accept: 'application/json' }),
+        signal: ctrl.signal
+      });
+      if (!res.ok) return null;
+      const body = await res.json().catch(() => ({}));
+      const users = Array.isArray(body.users) ? body.users : (Array.isArray(body) ? body : []);
+      const hit = users.find(u => normEmail(u && u.email) === target);
+      if (hit) return hit;
+      if (users.length < 200) return null;
+    } catch (e) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+async function createSupabaseUserWithPassword(email, password, name) {
+  if (!hasRemoteStore()) return { ok: false, error: 'Password reset is not set up on the server.' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 9000);
+  try {
+    const r = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ email, password, email_confirm: true, user_metadata: { name: name || email.split('@')[0] } }),
+      signal: ctrl.signal
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = String(data.msg || data.message || data.error || ('HTTP ' + r.status));
+      if (r.status === 422 || /already|registered|exists/i.test(msg)) return { ok: false, error: 'An account already exists for this email. Try again.' };
+      return { ok: false, error: msg };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: 'Could not create the account. Try again.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function setSupabaseUserPassword(userId, password) {
+  if (!hasRemoteStore() || !userId || !password) return { ok: false, error: 'Password reset is not set up on the server.' };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      headers: remoteHeaders({ Accept: 'application/json' }),
+      body: JSON.stringify({ password, email_confirm: true }),
+      signal: ctrl.signal
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: String(data.msg || data.message || data.error || ('HTTP ' + res.status)) };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: 'Could not set the temporary password. Try again.' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Owner accounts can sign in with either the portal admin password or their
 // real Supabase account password. Check the password against Supabase Auth.
 async function verifyOwnerSupabasePassword(email, password) {
@@ -1723,7 +1813,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       const body = await readJsonBody(req, 16 * 1024);
       if (!fwdIp && !checkRateLimit(localAuthKey('claim', 'admin'), 15, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const password = String(body.password || '');
-      if (password.length < 4) return sendJson(res, 400, { error: 'Admin password must be at least 4 characters.' });
+      if (password.length < 6) return sendJson(res, 400, { error: 'Admin password must be at least 6 characters.' });
       const { salt, hash } = hashPassword(password);
       const claimEmail = isAdminEmail(body.email) ? normEmail(body.email) : ADMIN_EMAIL;
       db.adminCredential = { salt, hash, claimedAt: nowIso() };
@@ -1751,8 +1841,8 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       if (!fwdIp && !checkRateLimit(localAuthKey('signup', email), 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const password = String(body.password || '');
       const name = sanitizeStr(body.name || (email ? email.split('@')[0] : 'Member'), 120);
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 4) {
-        return sendJson(res, 400, { error: 'Use a valid email and a password of 4 or more characters.' });
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 6) {
+        return sendJson(res, 400, { error: 'Use a valid email and a password of 6 or more characters.' });
       }
       if (isAdminEmail(email)) {
         return sendJson(res, 403, { error: 'Owner account cannot be registered here.' });
@@ -1794,8 +1884,8 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
       if (!fwdIp && !checkRateLimit(localAuthKey('register', email), 20, 60000)) return sendJson(res, 429, { error: 'Too many attempts.' });
       const password = String(body.password || '');
       const name = sanitizeStr(body.name || email.split('@')[0], 120);
-      if (!email || !email.includes('@') || password.length < 4) {
-        return sendJson(res, 400, { error: 'Valid email and password (4+ characters) required.' });
+      if (!email || !email.includes('@') || password.length < 6) {
+        return sendJson(res, 400, { error: 'Valid email and password (6+ characters) required.' });
       }
       if (isAdminEmail(email)) {
         return sendJson(res, 403, { error: 'Owner account cannot be registered via standard signup.' });
@@ -1829,7 +1919,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           portalPassOk = a.length === b.length && crypto.timingSafeEqual(a, b);
         } else if (db.adminCredential && db.adminCredential.hash) {
           portalPassOk = verifyPassword(password, db.adminCredential.salt, db.adminCredential.hash);
-        } else if (body.autoClaim && password.length >= 4) {
+        } else if (body.autoClaim && password.length >= 6) {
           const { salt, hash } = hashPassword(password);
           db.adminCredential = { salt, hash, claimedAt: nowIso() };
           addAudit(email, 'admin_claim', 'auth', email, 'Initial admin password claimed via login', {});
@@ -1841,9 +1931,9 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
           portalPassOk = await verifyOwnerSupabasePassword(email, password);
         }
         if (!portalPassOk) {
-          if (!hasPortalPass && password.length < 4) {
+          if (!hasPortalPass && password.length < 6) {
             return sendJson(res, 403, {
-              error: 'First-time admin setup requires a password of at least 4 characters.',
+              error: 'First-time admin setup requires a password of at least 6 characters.',
               needsAdminClaim: true
             });
           }
@@ -1864,7 +1954,7 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
 
       let rec = db.users[email];
       if (!rec) {
-        if (body.bootstrapFromDemo && password.length >= 4) {
+        if (body.bootstrapFromDemo && password.length >= 6) {
           const { salt, hash } = hashPassword(password);
           rec = { email, name: name || email.split('@')[0], salt, hash, createdAt: nowIso() };
           db.users[email] = rec;
@@ -2792,6 +2882,32 @@ async function handleDigitalApi(req, res, urlPath, urlObj) {
     if (urlPath.startsWith('/api/digital/admin/')) {
       if (!user.isAdmin) {
         return sendJson(res, 403, { error: 'Forbidden: administrator access required.' });
+      }
+
+      // Recovery fallback: set a temporary password for an account. If no
+      // Supabase account exists for the email yet, create it. The admin gives
+      // the temporary password to the owner, who signs in and then changes it.
+      if (method === 'POST' && urlPath === '/api/digital/admin/temp-password') {
+        if (!checkRateLimit('temppass:' + user.email, 40, 60000)) return sendJson(res, 429, { error: 'Too many password resets. Wait a moment.' });
+        const body = await readJsonBody(req, 16 * 1024);
+        const email = normEmail(body.email);
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return sendJson(res, 400, { error: 'Use a valid account email.' });
+        if (isAdminEmail(email)) return sendJson(res, 403, { error: 'Owner account password cannot be reset here.' });
+        if (!hasRemoteStore()) return sendJson(res, 503, { error: 'Password reset is not set up on the server.' });
+        const tempPassword = makeTempPassword();
+        const found = await findSupabaseUserByEmail(email);
+        let created = false;
+        if (found) {
+          const upd = await setSupabaseUserPassword(found.id, tempPassword);
+          if (!upd.ok) return sendJson(res, 502, { error: upd.error || 'Could not set the temporary password.' });
+        } else {
+          const made = await createSupabaseUserWithPassword(email, tempPassword, email.split('@')[0]);
+          if (!made.ok) return sendJson(res, 502, { error: made.error || 'Could not create the account.' });
+          created = true;
+        }
+        addAudit(user.email, created ? 'create_account_temp_password' : 'set_temp_password', 'account', email, created ? 'Account created with a temporary password by admin' : 'Temporary password set by admin', {});
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, email, tempPassword, created });
       }
 
       if (method === 'GET' && urlPath === '/api/digital/admin/overview') {

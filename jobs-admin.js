@@ -46,7 +46,7 @@ window.MMJobsAdmin = (function () {
             <form id="jbaQuickUnlockForm" class="jb-list" style="margin-top:10px">
               <div class="jb-field">
                 <label for="jbaUnlockPass">Admin Password</label>
-                <input id="jbaUnlockPass" type="password" minlength="4" required placeholder="Enter admin password" autocomplete="current-password">
+                <input id="jbaUnlockPass" type="password" minlength="6" required placeholder="Enter admin password" autocomplete="current-password">
               </div>
               <div class="split-actions">
                 <button class="btn" type="submit" id="jbaUnlockBtn">Unlock Admin Access</button>

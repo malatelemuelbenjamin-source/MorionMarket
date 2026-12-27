@@ -551,7 +551,7 @@ function admPeople() {
               <td>${esc(u.name)}</td><td>${esc(u.email)}</td>
               <td><span class="badge ${liveRole === 'admin' ? 'approved' : 'pending'}">${esc(liveRole)}</span></td>
               <td>${isAdminEmail(u.email) ? '<span style="color:var(--muted);font-size:12px">owner</span>'
-                : `<button class="btn sm line" data-adm="deluser" data-id="${esc(u.email)}">Remove</button>`}</td>
+                : `<button class="btn sm line" data-adm="temppass" data-id="${esc(u.email)}">Set temp password</button> <button class="btn sm line" data-adm="deluser" data-id="${esc(u.email)}">Remove</button>`}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -881,6 +881,49 @@ function declineRequest(id) {
   });
 }
 
+/* ---------- temporary password (recovery fallback) ---------- */
+function openTempPasswordModal(email) {
+  const target = String(email || '').trim().toLowerCase();
+  if (!target) return;
+  const own = state.stores.filter(s => normEmail(s.ownerEmail) === target).map(s => s.name);
+  const who = own.length ? ` (owner of ${own.join(', ')})` : '';
+  openConfirmModal('Set a temporary password?', `Set a temporary password for ${target}${who}? The old password stops working. Give the temporary password to the account owner. If there is no account yet for this email, one is created.`, async () => {
+    if (typeof MMDigital !== 'object' || typeof MMDigital.adminSetTempPassword !== 'function') {
+      toast('Password reset is not available right now.', 'bad');
+      return;
+    }
+    toast('Setting the temporary password…');
+    try {
+      const out = await MMDigital.adminSetTempPassword(target);
+      if (!out || !out.tempPassword) { toast('Could not set the temporary password.', 'bad'); return; }
+      showTempPasswordResult(out.email || target, out.tempPassword, !!out.created);
+    } catch (err) {
+      toast((err && err.message) || 'Could not set the temporary password.', 'bad');
+    }
+  }, 'Set password');
+}
+
+function showTempPasswordResult(email, tempPassword, created) {
+  openModal(`<div class="modal-body">
+    <h3>Temporary password ready</h3>
+    <p class="sub">${created ? 'The account was created for ' : 'A new temporary password is ready for '}<b>${esc(email)}</b>. Give this password to the account owner. They sign in with this email and this password.</p>
+    <div class="product"><span>Temporary password</span><b id="tempPassValue" style="font-family:monospace;font-size:16px;letter-spacing:.5px">${esc(tempPassword)}</b></div>
+    <p class="formnote">Ask them to open Account → Change password after they sign in, and set their own password. This password is shown only now.</p>
+    <div class="modal-actions">
+      <button class="btn line" type="button" id="tempPassCopy">Copy password</button>
+      <button class="btn" type="button" id="tempPassClose">Done</button>
+    </div>
+  </div>`);
+  $('#tempPassCopy')?.addEventListener('click', async () => {
+    try {
+      if (typeof copyText === 'function') await copyText(tempPassword);
+      else if (navigator.clipboard) await navigator.clipboard.writeText(tempPassword);
+      toast('Password copied.', 'ok');
+    } catch (e) { toast('Copy it by hand, please.', 'bad'); }
+  });
+  $('#tempPassClose')?.addEventListener('click', closeModal);
+}
+
 /* ---------- admin edit forms ---------- */
 function openAppEdit(kind, email) {
   const list = kind === 'driver' ? state.drivers : state.riders;
@@ -1091,6 +1134,8 @@ document.addEventListener('click', e => {
       if (typeof MMDB.deleteApplication === 'function') MMDB.deleteApplication(kind, email).catch(() => {});
       toast('Application deleted.');
     }, 'Delete');
+  } else if (act === 'temppass') {
+    openTempPasswordModal(id);
   } else if (act === 'deluser') {
     openConfirmModal('Remove account?', `Remove ${id} from the accounts list?`, () => {
       state.users = state.users.filter(u => normEmail(u.email) !== normEmail(id));
