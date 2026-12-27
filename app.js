@@ -1050,7 +1050,7 @@ function openAuth(tab, noteOrCb) {
       <form id="authForm" data-mode="${t}">
         <label class="field" data-only="up"><span>Your name</span><input name="name" placeholder="Juan Dela Cruz"></label>
         <label class="field"><span>Email</span><input name="email" type="email" placeholder="you@email.com" required></label>
-        <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 6 characters" required></label>
+        <label class="field"><span>Password</span><input name="pass" type="password" placeholder="Your password" required></label>
         <p class="formnote" data-only="in" style="margin:0 0 4px"><button type="button" id="forgotPassBtn" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer">Forgot password?</button></p>
         <p class="formnote">${window.MMDB && MMDB.online
           ? 'Your account is protected by Supabase Auth.'
@@ -1067,6 +1067,8 @@ function openAuth(tab, noteOrCb) {
     const onlyIn = $('[data-only="in"]', form);
     if (onlyIn) onlyIn.hidden = mode !== 'in';
     form.querySelector('[type=submit]').textContent = mode === 'up' ? 'Create account' : 'Sign in';
+    const passInput = form.querySelector('[name="pass"]');
+    if (passInput) passInput.placeholder = mode === 'up' ? 'At least 6 characters' : 'Your password';
   };
   setTab(t);
   $$('[data-authtab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.authtab)));
@@ -1078,7 +1080,12 @@ function openAuth(tab, noteOrCb) {
     const pass = String(fd.get('pass') || '');
     const name = String(fd.get('name') || '').trim();
     const mode = form.dataset.mode;
-    if (!email || pass.length < 6) { toast('Use a valid email and a password of 6 or more characters.', 'bad'); return; }
+    // Sign-in lets the server check the password, so an older shorter password still works.
+    // Creating an account needs at least 6 characters.
+    if (!email || (mode === 'up' ? pass.length < 6 : !pass)) {
+      toast(mode === 'up' ? 'Use a valid email and a password of 6 or more characters.' : 'Enter your email and password.', 'bad');
+      return;
+    }
 
     const curHead = routeInfo().path.split('/')[0].toLowerCase();
     const stayInPortal = !!curHead && !['account', 'admin'].includes(curHead);

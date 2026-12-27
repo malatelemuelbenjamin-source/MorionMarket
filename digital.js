@@ -486,7 +486,7 @@ const MMDigital = (function () {
         <h2 style="margin-top:0">${esc(title)}</h2>
         <p style="color:var(--muted)">Recognized administrator: <b>${esc(u.email)}</b>. Enter your admin password once to unlock Digital Portal controls.</p>
         <form id="dpAdminQuickUnlock">
-          <label class="field"><span>Admin Password</span><input id="dpAdminQuickPass" type="password" minlength="6" required placeholder="Enter admin password" autocomplete="current-password"></label>
+          <label class="field"><span>Admin Password</span><input id="dpAdminQuickPass" type="password" required placeholder="Enter admin password" autocomplete="current-password"></label>
           <div class="split-actions">
             <button class="btn" type="submit" id="dpAdminQuickBtn">Unlock Portal</button>
           </div>

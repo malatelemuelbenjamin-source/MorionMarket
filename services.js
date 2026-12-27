@@ -464,7 +464,7 @@ const MMServices = (function () {
           <form id="svAdminQuickUnlock">
             <div class="sv-field" style="margin-bottom:12px">
               <label for="svAdminQuickPass">Admin Password</label>
-              <input id="svAdminQuickPass" type="password" minlength="6" required placeholder="Enter admin password" autocomplete="current-password">
+              <input id="svAdminQuickPass" type="password" required placeholder="Enter admin password" autocomplete="current-password">
             </div>
             <div class="split-actions">
               <button class="btn" type="submit" id="svAdminQuickBtn">Unlock Verified Services</button>
