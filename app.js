@@ -1050,6 +1050,7 @@ function openAuth(tab, noteOrCb) {
         <label class="field" data-only="up"><span>Your name</span><input name="name" placeholder="Juan Dela Cruz"></label>
         <label class="field"><span>Email</span><input name="email" type="email" placeholder="you@email.com" required></label>
         <label class="field"><span>Password</span><input name="pass" type="password" placeholder="At least 4 characters" required></label>
+        <p class="formnote" data-only="in" style="margin:0 0 4px"><button type="button" id="forgotPassBtn" style="background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer">Forgot password?</button></p>
         <p class="formnote">${window.MMDB && MMDB.online
           ? 'Your account is protected by Supabase Auth.'
           : 'Demo sign-in: details stay in this browser only. Do not use a real password.'}</p>
@@ -1062,10 +1063,13 @@ function openAuth(tab, noteOrCb) {
     $$('[data-authtab]').forEach(b => b.classList.toggle('on', b.dataset.authtab === mode));
     const onlyUp = $('[data-only="up"]', form);
     onlyUp.hidden = mode !== 'up';
+    const onlyIn = $('[data-only="in"]', form);
+    if (onlyIn) onlyIn.hidden = mode !== 'in';
     form.querySelector('[type=submit]').textContent = mode === 'up' ? 'Create account' : 'Sign in';
   };
   setTab(t);
   $$('[data-authtab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.authtab)));
+  $('#forgotPassBtn')?.addEventListener('click', () => openPasswordReset('request', String(form.email.value || '').trim()));
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const fd = new FormData(form);
@@ -1192,6 +1196,85 @@ function openAuth(tab, noteOrCb) {
     if (onSuccess) onSuccess();
     else if (owner && !stayInPortal) go('#/admin');
     else render();
+  });
+}
+
+/* ---------- forgot password / set new password ---------- */
+function openPasswordReset(mode, prefill) {
+  const setNew = mode === 'set';
+  const live = !!(window.MMDB && MMDB.online);
+  openModal(`
+    <div class="modal-body">
+      <h3>${setNew ? 'Set a new password' : 'Forgot your password?'}</h3>
+      <p class="sub">${setNew
+        ? 'Type a new password for your account. You stay signed in after you save it.'
+        : 'Enter your account email. We send a reset link to that email. Open the link, then set a new password.'}</p>
+      ${!live ? '<p class="formnote">Password reset works only when the live database is connected.</p>' : ''}
+      ${setNew ? `<form id="pwResetForm">
+        <label class="field"><span>New password</span><input name="pass" type="password" minlength="6" required placeholder="At least 6 characters" autocomplete="new-password"></label>
+        <label class="field"><span>Repeat new password</span><input name="pass2" type="password" minlength="6" required placeholder="Repeat the password" autocomplete="new-password"></label>
+        <div class="modal-actions"><button class="btn" type="submit">Save new password</button></div>
+      </form>` : `<form id="pwForgotForm">
+        <label class="field"><span>Account email</span><input name="email" type="email" required value="${esc(prefill || '')}" placeholder="you@email.com" autocomplete="email"></label>
+        <p class="formnote">Use the same email you used in your store request. That is the email your store dashboard is linked to.</p>
+        <div class="modal-actions">
+          <button class="btn line" type="button" id="pwBackSignin">Back to sign in</button>
+          <button class="btn" type="submit">Send reset link</button>
+        </div>
+      </form>`}
+    </div>`);
+  if (setNew) {
+    $('#pwResetForm')?.addEventListener('submit', async e => {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const p1 = String(fd.get('pass') || '');
+      const p2 = String(fd.get('pass2') || '');
+      if (p1.length < 6) { toast('Use a password of 6 or more characters.', 'bad'); return; }
+      if (p1 !== p2) { toast('The two passwords do not match.', 'bad'); return; }
+      if (!(window.MMDB && MMDB.online) || typeof MMDB.updatePassword !== 'function') {
+        toast('Password reset needs the live database.', 'bad');
+        return;
+      }
+      const btn = e.target.querySelector('[type=submit]');
+      if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+      const out = await MMDB.updatePassword(p1);
+      if (!out.ok) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save new password'; }
+        toast(out.error || 'Could not save the new password.', 'bad');
+        return;
+      }
+      closeModal();
+      toast('Password saved. You are signed in.', 'ok');
+      renderHeader();
+      render();
+    });
+    return;
+  }
+  $('#pwBackSignin')?.addEventListener('click', () => openAuth('in'));
+  $('#pwForgotForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const email = String(fd.get('email') || '').trim();
+    if (!(window.MMDB && MMDB.online) || typeof MMDB.requestPasswordReset !== 'function') {
+      toast('Password reset needs the live database.', 'bad');
+      return;
+    }
+    const btn = e.target.querySelector('[type=submit]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    const out = await MMDB.requestPasswordReset(email);
+    if (!out.ok) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Send reset link'; }
+      toast(out.error || 'Could not send the reset email.', 'bad');
+      return;
+    }
+    openModal(`
+      <div class="modal-body">
+        <h3>Check your email</h3>
+        <p class="sub">If an account exists for <b>${esc(email)}</b>, a reset link is on its way. Open the link, then set a new password. Check the Spam folder too.</p>
+        <p class="formnote">After you set a new password, sign in with the same email you used in your store request. Your store dashboard opens by itself.</p>
+        <div class="modal-actions"><button class="btn" type="button" id="pwDone">Back to sign in</button></div>
+      </div>`);
+    $('#pwDone')?.addEventListener('click', () => openAuth('in'));
   });
 }
 
@@ -1489,6 +1572,8 @@ window.addEventListener('hashchange', render);
 window.addEventListener('popstate', render);
 
 (async function boot() {
+  const recoveryLink = /(^|[#&?])type=recovery(&|$)/.test(String(location.hash || '') + '&' + String(location.search || ''));
+  if (recoveryLink) window.__mmRecoveryPending = true;
   if (window.MMDB && MMDB.hasKeys()) {
     try {
       await MMDB.init();
@@ -1508,6 +1593,11 @@ window.addEventListener('popstate', render);
   window.__mmBooted = true;
   renderHeader();
   render();
+  if (window.__mmRecoveryPending) {
+    window.__mmRecoveryPending = false;
+    openPasswordReset('set');
+  }
+  window.addEventListener('mm-password-recovery', () => { window.__mmRecoveryPending = false; openPasswordReset('set'); });
   if (typeof MMMessages === 'object' && typeof MMMessages.init === 'function') {
     try { MMMessages.init().catch(err => console.warn('Messaging init:', err && err.message ? err.message : err)); } catch (err) { /* ignore */ }
   }

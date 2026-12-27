@@ -114,6 +114,11 @@ window.MMDB = (function () {
         state.session = null;
         adminCache = null;
         saveLocal();
+      } else if (event === 'PASSWORD_RECOVERY' && session && session.user && session.user.email) {
+        const em = normEmail(session.user.email);
+        state.session = { email: em, role: 'buyer' };
+        saveLocal();
+        try { window.dispatchEvent(new CustomEvent('mm-password-recovery')); } catch (e) { /* ignore */ }
       } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session && session.user && session.user.email) {
         const em = normEmail(session.user.email);
         state.session = { email: em, role: (state.session && state.session.email === em && state.session.role) || 'buyer' };
@@ -753,6 +758,51 @@ window.MMDB = (function () {
     return true;
   }
 
+  /* ---------- password reset (email link) ---------- */
+  async function requestPasswordReset(email) {
+    if (!online || !client) return { ok: false, error: 'Password reset needs the live database.' };
+    const em = normEmail(email);
+    if (!em || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return { ok: false, error: 'Use a valid email address.' };
+    try {
+      let opts;
+      try { if (typeof location !== 'undefined' && location.origin) opts = { redirectTo: location.origin + '/' }; } catch (e) { /* ignore */ }
+      const { error } = await client.auth.resetPasswordForEmail(em, opts);
+      if (error) {
+        const m = String(error.message || '');
+        if (/rate limit|too many/i.test(m)) return { ok: false, error: 'Too many reset emails. Wait a few minutes and try again.' };
+        return { ok: false, error: m || 'Could not send the reset email.' };
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'Could not send the reset email.' };
+    }
+  }
+
+  async function updatePassword(pass) {
+    if (!online || !client) return { ok: false, error: 'Password reset needs the live database.' };
+    const p = String(pass || '');
+    if (p.length < 6) return { ok: false, error: 'Use a password of 6 or more characters.' };
+    try {
+      const { data, error } = await client.auth.updateUser({ password: p });
+      if (error) {
+        const m = String(error.message || '');
+        if (/different from the old/i.test(m)) return { ok: false, error: 'Use a password that is different from your old password.' };
+        if (/auth session missing|session.*(not found|expired)|invalid.*session/i.test(m)) return { ok: false, error: 'Open the reset link from your email again. The link is old or already used.' };
+        return { ok: false, error: m || 'Could not save the new password.' };
+      }
+      const em = normEmail((data && data.user && data.user.email) || (state.session && state.session.email));
+      if (em) {
+        state.session = { email: em, role: (state.session && state.session.email === em && state.session.role) || 'buyer' };
+        try { if (await checkIsAdmin(em)) state.session.role = 'admin'; } catch (e) { /* ignore */ }
+        saveLocal();
+        try { await recordSecurityEvent('password_reset', em, 'Password reset from email link'); } catch (e) { /* ignore */ }
+      }
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e && e.message) || 'Could not save the new password.' };
+    }
+  }
+
   /* ---------- write back ---------- */
   function queuePush() {
     if (!online) return;
@@ -1257,6 +1307,7 @@ window.MMDB = (function () {
 
   return {
     hasKeys, init, refresh, refreshLive, signIn, signUp, signOut, adoptSession, queuePush, flushPush,
+    requestPasswordReset, updatePassword,
     get online() { return online; },
     get client() { return client; },
     // A shop photo goes to Storage. The database keeps only the public URL.
