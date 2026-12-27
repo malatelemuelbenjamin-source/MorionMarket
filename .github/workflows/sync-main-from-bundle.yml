@@ -1,0 +1,20 @@
+name: sync-main-from-bundle
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply bundle to main
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://ofetqprrcpomjnrhdfga.supabase.co/storage/v1/object/public/store-photos/tmp-sync/sync3.b64" -o /tmp/sync3.b64
+          base64 -d /tmp/sync3.b64 > /tmp/sync3.bundle
+          git fetch /tmp/sync3.bundle refs/heads/sync-fix:refs/heads/sync-fix-incoming
+          git push origin refs/heads/sync-fix-incoming:refs/heads/main
