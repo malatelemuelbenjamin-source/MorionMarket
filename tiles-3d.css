@@ -1,0 +1,184 @@
+/* MorionMarket — 3D animated icon pods for the home town and category tiles.
+   Loaded after premium.css. Markup is added by tiles-3d.js. */
+
+.ico.d3-ico {
+  --d3g: linear-gradient(150deg, #fff8ee, #fde3c6 56%, #f2b876);
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 14px;
+  background: var(--d3g);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .95),
+    inset 0 -7px 12px -8px rgba(130, 62, 22, .45),
+    inset 0 0 0 1px rgba(255, 255, 255, .5),
+    0 10px 16px -10px rgba(120, 50, 20, .55);
+  perspective: 280px;
+  transform-style: preserve-3d;
+  transition: transform .38s cubic-bezier(.22, 1, .36, 1), box-shadow .3s ease;
+  overflow: visible;
+}
+.ico.d3-ico::after {
+  content: "";
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: -5px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(110, 42, 12, .32), transparent);
+  pointer-events: none;
+  z-index: -1;
+}
+.d3-float {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: d3Bob 3.6s ease-in-out infinite;
+  animation-delay: calc(var(--d3i, 0) * -.42s);
+}
+.d3-emoji {
+  position: relative;
+  display: block;
+  line-height: 1;
+  font-size: 25px;
+  transform: translateZ(14px);
+  filter: drop-shadow(0 4px 4px rgba(96, 32, 10, .3));
+  transition: transform .35s cubic-bezier(.22, 1, .36, 1);
+  pointer-events: none;
+  user-select: none;
+}
+.d3-ring {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1.6px solid rgba(176, 32, 47, .22);
+  border-top-color: rgba(242, 169, 28, .95);
+  border-right-color: rgba(176, 32, 47, .45);
+  transform: rotateX(72deg);
+  animation: d3Orbit 6.8s linear infinite;
+  animation-delay: calc(var(--d3i, 0) * -.6s);
+  pointer-events: none;
+}
+.d3-shine {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+.d3-shine::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .8) 47%, transparent 62%);
+  transform: translateX(-130%);
+  transition: transform .65s cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes d3Bob {
+  0%, 100% { transform: translate3d(0, 1px, 9px); }
+  50% { transform: translate3d(0, -2.5px, 17px); }
+}
+@keyframes d3Orbit {
+  from { transform: rotateX(72deg) rotateZ(0deg); }
+  to { transform: rotateX(72deg) rotateZ(360deg); }
+}
+.cat .ico.d3-ico {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 14px;
+}
+@media (hover: hover) {
+  .cats > .cat:hover .d3-ico,
+  .towns > .town:hover .d3-ico {
+    transform: rotateX(-8deg) rotateY(14deg) translateY(-1px) scale(1.07);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, .95),
+      inset 0 -7px 12px -8px rgba(130, 62, 22, .4),
+      inset 0 0 0 1px rgba(255, 255, 255, .55),
+      0 16px 22px -12px rgba(120, 50, 20, .6);
+  }
+  .cats > .cat:hover .d3-emoji,
+  .towns > .town:hover .d3-emoji {
+    transform: translateZ(22px) scale(1.12) rotate(-3deg);
+  }
+  .cats > .cat:hover .d3-shine::before,
+  .towns > .town:hover .d3-shine::before {
+    transform: translateX(130%);
+  }
+}
+
+/* town tiles: 3D town seal cards */
+.town.d3-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 132px;
+  padding: 14px 14px 13px;
+  border-radius: 16px;
+  background:
+    radial-gradient(80% 90% at 100% 0%, rgba(242, 169, 28, .16), transparent 70%),
+    radial-gradient(rgba(176, 32, 47, .055) 1px, transparent 1.3px) 0 0 / 12px 12px,
+    linear-gradient(165deg, #fff, #fffaf3);
+  border-color: rgba(232, 219, 205, .95);
+  box-shadow: 0 10px 22px -20px rgba(58, 10, 18, .45);
+  overflow: hidden;
+  min-width: 0;
+}
+.town.d3-tile:hover {
+  transform: translateY(-3px);
+  border-color: rgba(176, 32, 47, .35);
+  box-shadow: 0 14px 26px -18px rgba(58, 10, 18, .45);
+}
+.town.d3-tile .d3-ico {
+  width: 58px;
+  height: 58px;
+  border-radius: 17px;
+}
+.town.d3-tile .d3-ico .d3-emoji { font-size: 30px; }
+.town.d3-tile .d3-ico .d3-shine { border-radius: 17px; }
+.town.d3-tile b {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.town.d3-tile .n {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7), 0 4px 8px -6px rgba(58, 10, 18, .35);
+}
+.town.d3-tile.d3-a1 .d3-ico { --d3g: linear-gradient(150deg, #fff8ea, #ffe2b6 56%, #f5b45f); }
+.town.d3-tile.d3-a2 .d3-ico { --d3g: linear-gradient(150deg, #fff3ef, #ffd8cf 56%, #f2998b); }
+.town.d3-tile.d3-a3 .d3-ico { --d3g: linear-gradient(150deg, #f7fbf1, #e1f0ca 56%, #a9cf7c); }
+.town.d3-tile.d3-a4 .d3-ico { --d3g: linear-gradient(150deg, #f8f4ff, #e9dfff 56%, #c0abf0); }
+.town.d3-tile.d3-a5 .d3-ico { --d3g: linear-gradient(150deg, #effafa, #d0eef0 56%, #7fcfd2); }
+.town.d3-tile.d3-a6 .d3-ico { --d3g: linear-gradient(150deg, #fff6e4, #ffe3be 56%, #f8c57c); }
+
+@media (max-width: 680px) {
+  .town.d3-tile { min-height: 116px; padding: 12px; gap: 8px; }
+  .town.d3-tile .d3-ico { width: 50px; height: 50px; border-radius: 15px; }
+  .town.d3-tile .d3-ico .d3-shine { border-radius: 15px; }
+  .town.d3-tile .d3-ico .d3-emoji { font-size: 26px; }
+  .cat .ico.d3-ico { width: 46px; height: 46px; flex: 0 0 46px; }
+  .d3-ring { animation: none; transform: rotateX(72deg) rotateZ(35deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .d3-float, .d3-ring { animation: none; }
+  .ico.d3-ico, .d3-emoji, .d3-shine::before { transition: none; }
+  .cats > .cat:hover .d3-ico, .towns > .town:hover .d3-ico,
+  .cats > .cat:hover .d3-emoji, .towns > .town:hover .d3-emoji { transform: none; }
+  .d3-shine { display: none; }
+}
