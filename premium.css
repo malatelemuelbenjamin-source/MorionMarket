@@ -28,42 +28,100 @@
 }
 .sf-hero-inner { z-index: 2; }
 
-.sf-scene { position: absolute; inset: 0; z-index: 1; pointer-events: none; perspective: 900px; transform-style: preserve-3d; }
-.sf-orb { position: absolute; border-radius: 50%; filter: blur(2px); opacity: .78; }
-.sf-orb-a { width: 150px; height: 150px; right: 22%; top: 8%; background: radial-gradient(circle at 35% 30%, #ffe6b0, rgba(255, 177, 92, .35) 45%, transparent 70%); animation: sfFloat 7s ease-in-out infinite; }
-.sf-orb-b { width: 90px; height: 90px; right: 9%; bottom: 14%; background: radial-gradient(circle at 35% 30%, #ffd0d6, rgba(255, 86, 110, .32) 50%, transparent 72%); animation: sfFloat 9s ease-in-out infinite reverse; }
+/* The 3D scene is a fixed 380px stage anchored to the right edge of the
+   content column, so the cards and cube keep the same layout on every screen. */
+.sf-scene {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: max(18px, calc((100% - 1180px) / 2 + 18px));
+  width: 380px;
+  z-index: 1;
+  pointer-events: none;
+  perspective: 900px;
+  transform-style: preserve-3d;
+}
+.sf-scene::after {
+  content: "";
+  position: absolute;
+  right: 60px;
+  bottom: 16px;
+  width: 220px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(30, 6, 10, .32), transparent 70%);
+  filter: blur(6px);
+}
+.sf-orb { position: absolute; border-radius: 50%; }
+.sf-orb-a {
+  width: 260px;
+  height: 260px;
+  right: 10px;
+  top: -12px;
+  opacity: .5;
+  filter: blur(18px);
+  background: radial-gradient(circle at 45% 40%, rgba(255, 214, 150, .5), rgba(255, 177, 92, .16) 50%, transparent 72%);
+  animation: sfFloat 10s ease-in-out infinite;
+}
+.sf-orb-b {
+  width: 130px;
+  height: 130px;
+  left: 0;
+  bottom: 0;
+  opacity: .4;
+  filter: blur(14px);
+  background: radial-gradient(circle at 45% 40%, rgba(255, 190, 200, .45), rgba(255, 86, 110, .12) 55%, transparent 75%);
+  animation: sfFloat 12s ease-in-out infinite reverse;
+}
 .sf-ring {
   position: absolute;
-  right: 7%;
+  right: 68px;
   top: 50%;
-  width: 150px;
-  height: 150px;
-  margin-top: -75px;
+  width: 160px;
+  height: 160px;
+  margin-top: -80px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, .35);
-  box-shadow: 0 0 24px rgba(255, 210, 150, .35), inset 0 0 24px rgba(255, 210, 150, .2);
-  animation: sfRingSpin 12s linear infinite;
+  border: 2px solid rgba(255, 255, 255, .4);
+  box-shadow: 0 0 26px rgba(255, 214, 160, .32), inset 0 0 26px rgba(255, 214, 160, .16);
+  animation: sfRingSpin 14s linear infinite;
 }
-@keyframes sfRingSpin { from { transform: rotateX(68deg) rotateZ(0deg); } to { transform: rotateX(68deg) rotateZ(360deg); } }
-.sf-cube { position: absolute; right: 12%; top: 50%; width: 86px; height: 86px; margin-top: -43px; transform-style: preserve-3d; animation: sfCubeSpin 16s linear infinite; }
+@keyframes sfRingSpin {
+  from { transform: rotateX(70deg) rotateZ(0deg); }
+  to { transform: rotateX(70deg) rotateZ(360deg); }
+}
+.sf-cube {
+  position: absolute;
+  left: 232px;
+  top: 50%;
+  width: 82px;
+  height: 82px;
+  margin: -41px 0 0 -41px;
+  transform-style: preserve-3d;
+  animation: sfCubeSpin 18s linear infinite;
+}
 .sf-cube-face {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 34px;
+  font-size: 30px;
   border-radius: 14px;
-  background: linear-gradient(145deg, rgba(255, 255, 255, .95), rgba(255, 235, 214, .84));
-  border: 1px solid rgba(255, 255, 255, .75);
-  box-shadow: inset 0 0 18px rgba(158, 27, 43, .12), 0 8px 20px rgba(40, 8, 14, .25);
+  background: linear-gradient(145deg, #fffdf8, #ffeedd);
+  border: 1px solid rgba(255, 255, 255, .9);
+  box-shadow: inset 0 0 16px rgba(158, 27, 43, .1), 0 5px 14px rgba(40, 8, 14, .16);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
-.sf-cube-face.f1 { transform: translateZ(43px); }
-.sf-cube-face.f2 { transform: rotateY(90deg) translateZ(43px); }
-.sf-cube-face.f3 { transform: rotateY(180deg) translateZ(43px); }
-.sf-cube-face.f4 { transform: rotateY(-90deg) translateZ(43px); }
-.sf-cube-face.f5 { transform: rotateX(90deg) translateZ(43px); }
-.sf-cube-face.f6 { transform: rotateX(-90deg) translateZ(43px); }
-@keyframes sfCubeSpin { from { transform: rotateX(-18deg) rotateY(0deg); } to { transform: rotateX(-18deg) rotateY(360deg); } }
+.sf-cube-face.f1 { transform: translateZ(41px); }
+.sf-cube-face.f2 { transform: rotateY(90deg) translateZ(41px); }
+.sf-cube-face.f3 { transform: rotateY(180deg) translateZ(41px); }
+.sf-cube-face.f4 { transform: rotateY(-90deg) translateZ(41px); }
+.sf-cube-face.f5 { transform: rotateX(90deg) translateZ(41px); }
+.sf-cube-face.f6 { transform: rotateX(-90deg) translateZ(41px); }
+@keyframes sfCubeSpin {
+  from { transform: rotateX(-16deg) rotateY(0deg); }
+  to { transform: rotateX(-16deg) rotateY(360deg); }
+}
 
 .sf-float {
   position: absolute;
@@ -72,22 +130,23 @@
   gap: 8px;
   padding: 7px 11px 7px 8px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, .93);
+  background: rgba(255, 255, 255, .95);
+  border: 1px solid rgba(255, 255, 255, .8);
   color: #3a1c1c;
-  box-shadow: 0 14px 30px -12px rgba(40, 8, 14, .55);
+  box-shadow: 0 16px 32px -14px rgba(40, 8, 14, .55);
   backdrop-filter: blur(8px);
   transform-style: preserve-3d;
   animation: sfFloat 6s ease-in-out infinite;
 }
-.sf-float-img { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: #fdf1e2; font-size: 20px; }
+.sf-float-img { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: #fdf1e2; font-size: 20px; }
 .sf-float-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.sf-float-txt { display: grid; line-height: 1.1; max-width: 118px; }
+.sf-float-txt { display: grid; line-height: 1.1; max-width: 112px; }
 .sf-float-txt b { font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-float-txt small { font-size: 11px; font-weight: 700; color: var(--brand, #9e1b2b); }
-.sf-float-1 { right: 4%; top: 12%; animation-delay: .2s; translate: 0 0; }
-.sf-float-2 { right: 23%; bottom: 10%; animation-delay: 1.4s; }
-.sf-float-3 { right: 2%; bottom: 27%; animation-delay: 2.3s; }
-@keyframes sfFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+.sf-float-1 { left: 0; top: 20px; }
+.sf-float-2 { left: 18px; bottom: 16px; animation-delay: 1.3s; }
+.sf-float-3 { right: 0; bottom: 10px; animation-delay: 2.2s; }
+@keyframes sfFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 
 .sf-pcard {
   position: relative;
@@ -97,6 +156,7 @@
   will-change: transform;
 }
 .sf-pcard:hover {
+  transform: perspective(900px) rotateX(calc(var(--rx, 0deg) * .7)) rotateY(calc(var(--ry, 0deg) * .7));
   translate: 0 -6px;
   box-shadow: 0 22px 40px -18px rgba(60, 25, 20, .32), 0 6px 16px -8px rgba(158, 27, 43, .2);
   border-color: rgba(176, 32, 47, .32);
@@ -119,14 +179,16 @@
   transform: perspective(900px) rotateX(calc(var(--rx, 0deg) * .5)) rotateY(calc(var(--ry, 0deg) * .5));
   transition: transform .2s cubic-bezier(.22, 1, .36, 1), box-shadow .3s ease;
 }
-.sf-dcard[data-sf-tilt]:hover { translate: 0 -5px; }
+.sf-dcard[data-sf-tilt]:hover {
+  transform: perspective(900px) rotateX(calc(var(--rx, 0deg) * .5)) rotateY(calc(var(--ry, 0deg) * .5));
+  translate: 0 -5px;
+}
 
 @media (max-width: 900px) {
   .sf-hero { transform: none; }
-  .sf-scene { transform: scale(.62); transform-origin: 100% 45%; opacity: .62; }
-  .sf-float-1 { right: 3%; top: 6%; }
-  .sf-float-2 { right: 20%; bottom: 6%; }
-  .sf-float-3 { display: none; }
+  .sf-scene { right: 0; width: 380px; transform: scale(.6); transform-origin: 100% 45%; opacity: .62; }
+  .sf-float { display: none; }
+  .sf-scene::after { display: none; }
 }
 @media (max-width: 680px) {
   .sf-pcard, .sf-pcard:hover, .sf-dcard[data-sf-tilt], .sf-dcard[data-sf-tilt]:hover { transform: none; translate: none; }
@@ -137,8 +199,15 @@
   .sf-pcard, .sf-pcard:hover, .sf-dcard[data-sf-tilt], .sf-dcard[data-sf-tilt]:hover { transform: none; translate: none; }
   .sf-glare { display: none; }
 }
-@media (min-width: 901px) {
-  .sf-hero-inner { padding-right: 220px; }
+@media (min-width: 901px) and (max-width: 1279px) {
+  .sf-hero-inner { padding-right: 190px; }
+  .sf-hero-text { max-width: 400px; }
+  .sf-scene { transform: scale(.74); transform-origin: 100% 50%; }
+}
+@media (min-width: 1280px) {
+  .sf-hero { min-height: 280px; }
+  .sf-hero-inner { padding-right: 240px; }
+  .sf-hero-text { max-width: 620px; }
 }
 
 /* ========== platform-wide design polish ========== */
