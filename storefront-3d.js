@@ -10,8 +10,12 @@
 
   function heroScene(store) {
     const c = typeof catOf === 'function' ? catOf(store.cat) : { ico: '🛍️' };
+    const logo = store.photo && typeof safeImgSrc === 'function' ? safeImgSrc(store.photo) : '';
     const icons = [c.ico, '🛒', '⭐', '📍', '✅', '🎭'];
-    const faces = icons.map((ic, i) => `<span class="sf-cube-face f${i + 1}">${ic}</span>`).join('');
+    const faces = icons.map((ic, i) => {
+      const inner = logo && (i === 0 || i === 2) ? `<img src="${escFn(logo)}" alt="">` : ic;
+      return `<span class="sf-cube-face f${i + 1}">${inner}</span>`;
+    }).join('');
     const list = (store.products || [])
       .map((p, i) => ({ p, i }))
       .filter(x => x.p && x.p[0] && x.p[4] !== false)
@@ -25,11 +29,23 @@
         <span class="sf-float-txt"><b>${name}</b><small>${price}</small></span>
       </div>`;
     }).join('');
+    const rating = typeof storeRating === 'function' ? Number(storeRating(store)) || 0 : 0;
+    const verified = typeof isVerified === 'function' && isVerified(store);
+    const chip = rating > 0
+      ? `★ <b>${rating.toFixed(1)}</b>`
+      : verified ? `✔ <b>Verified</b>` : `🏪 <b>Local</b>`;
     return `<div class="sf-scene" aria-hidden="true">
-      <span class="sf-orb sf-orb-a"></span>
-      <span class="sf-orb sf-orb-b"></span>
-      <span class="sf-ring"></span>
+      <span class="sf-stage"></span>
+      <span class="sf-glow"></span>
+      <span class="sf-orbit sf-orbit-a"></span>
+      <span class="sf-orbit sf-orbit-b"></span>
+      <span class="sf-spark s1"></span>
+      <span class="sf-spark s2"></span>
+      <span class="sf-spark s3"></span>
+      <span class="sf-spark s4"></span>
+      <span class="sf-spark s5"></span>
       <div class="sf-cube">${faces}</div>
+      <span class="sf-chip-float">${chip}</span>
       ${cards}
     </div>`;
   }
@@ -50,7 +66,7 @@
 
     view.querySelectorAll('.sf-pcard, .sf-dcard').forEach(el => {
       if (!el.hasAttribute('data-sf-tilt')) el.setAttribute('data-sf-tilt', '');
-      if (el.classList.contains('sf-pcard') && !el.querySelector('.sf-glare')) {
+      if (!el.querySelector('.sf-glare')) {
         const g = document.createElement('span');
         g.className = 'sf-glare';
         g.setAttribute('aria-hidden', 'true');
